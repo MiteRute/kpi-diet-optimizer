@@ -1,0 +1,88 @@
+package com.dietoptimizer.controller;
+
+import com.dietoptimizer.dto.plan.*;
+import com.dietoptimizer.security.UserPrincipal;
+import com.dietoptimizer.service.MealPlanService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("/api/plans")
+@RequiredArgsConstructor
+@Tag(name = "Meal Plans & Shopping Cart")
+public class MealPlanController {
+
+    private final MealPlanService mealPlanService;
+
+    @PostMapping("/generate")
+    @Operation(summary = "Generate an optimized 7-day meal plan and shopping cart via CP-SAT solver")
+    public MealPlanResponse generatePlan(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestBody(required = false) GeneratePlanRequest request
+    ) {
+        return mealPlanService.generatePlan(principal.getId(), request != null ? request.startDate() : null);
+    }
+
+    @GetMapping
+    @Operation(summary = "List current user's saved meal plans")
+    public List<MealPlanSummaryResponse> listPlans(@AuthenticationPrincipal UserPrincipal principal) {
+        return mealPlanService.listPlans(principal.getId());
+    }
+
+    @GetMapping("/{id}")
+    @Operation(summary = "Get a saved meal plan with items and shopping cart")
+    public MealPlanResponse getPlan(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long id
+    ) {
+        return mealPlanService.getPlan(principal.getId(), id);
+    }
+
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "Delete a saved meal plan")
+    public void deletePlan(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long id
+    ) {
+        mealPlanService.deletePlan(principal.getId(), id);
+    }
+
+    @PostMapping("/{id}/items/{itemId}/swap-preview")
+    @Operation(summary = "Preview macros, cost, and leftover deltas of swapping a meal without saving")
+    public SwapPreviewResponse previewSwap(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long id,
+            @PathVariable Long itemId,
+            @Valid @RequestBody SwapRecipeRequest request
+    ) {
+        return mealPlanService.previewSwap(principal.getId(), id, itemId, request.newRecipeId());
+    }
+
+    @PutMapping("/{id}/items/{itemId}")
+    @Operation(summary = "Confirm swapping a meal and recalculate plan stats and shopping cart")
+    public MealPlanResponse confirmSwap(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long id,
+            @PathVariable Long itemId,
+            @Valid @RequestBody SwapRecipeRequest request
+    ) {
+        return mealPlanService.confirmSwap(principal.getId(), id, itemId, request.newRecipeId());
+    }
+
+    @PostMapping("/{id}/cart/refresh-prices")
+    @Operation(summary = "Refresh cart product prices via PriceProvider and check weekly budget")
+    public RefreshPricesResponse refreshCartPrices(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long id
+    ) {
+        return mealPlanService.refreshCartPrices(principal.getId(), id);
+    }
+}

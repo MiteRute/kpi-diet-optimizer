@@ -1,0 +1,73 @@
+# ==============================================================================
+# Java / Gradle
+# ==============================================================================
+*.class
+*.jar
+*.war
+*.nar
+*.ear
+*.zip
+*.tar.gz
+*.rar
+hs_err_pid*
+replay_pid*
+
+.gradle/
+**/build/
+**/out/
+!**/gradle/wrapper/gradle-wrapper.jar
+!**/src/main/**/build/
+!**/src/test/**/build/
+
+# ==============================================================================
+# Android / Kotlin / Mobile
+# ==============================================================================
+*.apk
+*.aab
+*.ap_
+*.dex
+*.hprof
+local.properties
+proguard/
+captures/
+.externalNativeBuild/
+.cxx/
+**/release/
+**/debug/
+*.jks
+*.keystore
+
+# ==============================================================================
+# IDEs & Editors (.idea, IntelliJ, Android Studio, VS Code)
+# ==============================================================================
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+*.swp
+*.swo
+*~
+
+# ==============================================================================
+# Docker, Logs & Environment
+# ==============================================================================
+*.log
+logs/
+docker-compose.override.yml
+.env
+.env.*
+!.env.example
+
+# ==============================================================================
+# OS / System Files
+# ==============================================================================
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+desktop.ini
+$RECYCLE.BIN/
