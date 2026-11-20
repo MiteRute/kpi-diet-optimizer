@@ -1,0 +1,273 @@
+package com.dietoptimizer.android.data.remote
+
+import com.google.gson.annotations.SerializedName
+
+// ==================== Enums ====================
+
+enum class MealType {
+    BREAKFAST,
+    LUNCH,
+    DINNER,
+    SNACK
+}
+
+enum class PrepType {
+    READY_MADE,
+    SEMI_FINISHED,
+    FROM_SCRATCH
+}
+
+enum class PlanStatus {
+    FEASIBLE,
+    INFEASIBLE
+}
+
+// ==================== Auth ====================
+
+data class RegisterRequest(
+    val email: String,
+    val password: String
+)
+
+data class LoginRequest(
+    val email: String,
+    val password: String
+)
+
+data class AuthResponse(
+    val token: String,
+    val userId: Long,
+    val email: String,
+    val role: String
+)
+
+// ==================== Profile ====================
+
+data class ProfileRequest(
+    val targetCalories: Int,
+    val minProtein: Int,
+    val maxProtein: Int,
+    val minFat: Int,
+    val maxFat: Int,
+    val minCarbs: Int,
+    val maxCarbs: Int,
+    val maxWeeklyBudgetUah: Double,
+    val maxCookTimeMin: Int,
+    val mealsPerDay: Int,
+    val allowedPrepTypes: Set<PrepType>,
+    val excludedProductIds: Set<Long>,
+    val priorityCost: Int,
+    val priorityMacros: Int,
+    val priorityTime: Int,
+    val priorityVariety: Int
+)
+
+data class ProfileResponse(
+    val id: Long,
+    val userId: Long,
+    val targetCalories: Int,
+    val minProtein: Int,
+    val maxProtein: Int,
+    val minFat: Int,
+    val maxFat: Int,
+    val minCarbs: Int,
+    val maxCarbs: Int,
+    val maxWeeklyBudgetUah: Double,
+    val maxCookTimeMin: Int,
+    val mealsPerDay: Int,
+    val allowedPrepTypes: Set<PrepType> = emptySet(),
+    val excludedProductIds: Set<Long> = emptySet(),
+    val priorityCost: Int,
+    val priorityMacros: Int,
+    val priorityTime: Int,
+    val priorityVariety: Int
+)
+
+// ==================== Pantry ====================
+
+data class PantryItemRequest(
+    val productId: Long,
+    val quantityG: Int
+)
+
+data class PantryUpdateRequest(
+    val items: List<PantryItemRequest>
+)
+
+data class PantryItemResponse(
+    val id: Long,
+    val productId: Long,
+    val productName: String,
+    val packageSizeG: Int,
+    val quantityG: Int
+)
+
+// ==================== Catalog ====================
+
+data class ProductResponse(
+    val id: Long,
+    val name: String,
+    val packageSizeG: Int,
+    val priceUah: Double,
+    val caloriesPer100g: Double,
+    val proteinPer100g: Double,
+    val fatPer100g: Double,
+    val carbsPer100g: Double,
+    val priceUpdatedAt: String?,
+    val source: String?,
+    @SerializedName("isPriceStale")
+    val isPriceStale: Boolean = false
+)
+
+data class RecipeIngredientResponse(
+    val productId: Long,
+    val productName: String,
+    val amountG: Int
+)
+
+data class RecipeResponse(
+    val id: Long,
+    val name: String,
+    val mealType: MealType,
+    val prepType: PrepType,
+    val cookTimeMin: Int,
+    val portionWeightG: Int,
+    val tags: List<String> = emptyList(),
+    val calories: Double,
+    val protein: Double,
+    val fat: Double,
+    val carbs: Double,
+    val ingredients: List<RecipeIngredientResponse> = emptyList()
+)
+
+// ==================== Meal Plans & Cart ====================
+
+data class GeneratePlanRequest(
+    val startDate: String? = null
+)
+
+data class PlanWarningDto(
+    val code: String,
+    val message: String,
+    val dayOfWeek: Int? = null,
+    val recipeId: Long? = null,
+    val productId: Long? = null
+)
+
+data class InfeasibilityReportDto(
+    val primaryReason: String,
+    val estimatedMinBudgetUah: Double? = null,
+    val userMaxBudgetUah: Double? = null,
+    val secondaryFactors: List<String> = emptyList(),
+    val suggestions: List<String> = emptyList()
+)
+
+data class MealPlanItemResponse(
+    val id: Long,
+    val dayOfWeek: Int,
+    val mealType: MealType,
+    val slotIndex: Int,
+    val recipeId: Long,
+    val recipeName: String,
+    val prepType: PrepType,
+    val cookTimeMin: Int,
+    val portionWeightG: Int,
+    val calories: Double,
+    val protein: Double,
+    val fat: Double,
+    val carbs: Double
+)
+
+data class ShoppingCartItemResponse(
+    val id: Long? = null,
+    val productId: Long,
+    val productName: String,
+    val packageSizeG: Int,
+    val unitPriceUah: Double,
+    val packagesToBuy: Int,
+    val totalNeededG: Int,
+    val pantryUsedG: Int,
+    val leftoverG: Int,
+    val totalCostUah: Double,
+    @SerializedName("isPriceStale")
+    val isPriceStale: Boolean = false
+)
+
+data class MealPlanSummaryResponse(
+    val id: Long,
+    val startDate: String,
+    val status: PlanStatus,
+    val totalCostUah: Double,
+    val avgCalories: Double,
+    val avgProtein: Double,
+    val avgFat: Double,
+    val avgCarbs: Double,
+    val totalCookTimeMin: Int,
+    val createdAt: String? = null
+)
+
+data class MealPlanResponse(
+    val id: Long? = null,
+    val startDate: String,
+    val status: PlanStatus,
+    val totalCostUah: Double,
+    val avgCalories: Double,
+    val avgProtein: Double,
+    val avgFat: Double,
+    val avgCarbs: Double,
+    val totalCookTimeMin: Int,
+    val warnings: List<PlanWarningDto> = emptyList(),
+    val infeasibilityReport: InfeasibilityReportDto? = null,
+    val items: List<MealPlanItemResponse> = emptyList(),
+    val shoppingCart: List<ShoppingCartItemResponse> = emptyList(),
+    val createdAt: String? = null
+)
+
+data class SwapRecipeRequest(
+    val newRecipeId: Long
+)
+
+data class DailyMacrosDto(
+    val calories: Double,
+    val protein: Double,
+    val fat: Double,
+    val carbs: Double
+)
+
+data class SwapPreviewResponse(
+    val itemId: Long,
+    val dayOfWeek: Int,
+    val currentRecipeId: Long,
+    val currentRecipeName: String,
+    val newRecipeId: Long,
+    val newRecipeName: String,
+    val currentDayMacros: DailyMacrosDto,
+    val newDayMacros: DailyMacrosDto,
+    val deltaDayMacros: DailyMacrosDto,
+    val currentWeeklyCostUah: Double,
+    val newWeeklyCostUah: Double,
+    val deltaWeeklyCostUah: Double,
+    val currentTotalLeftoverG: Int,
+    val newTotalLeftoverG: Int,
+    val deltaTotalLeftoverG: Int,
+    val exceedsBudget: Boolean,
+    val projectedCart: List<ShoppingCartItemResponse> = emptyList()
+)
+
+data class RefreshPricesResponse(
+    val planId: Long,
+    val previousTotalCostUah: Double,
+    val newTotalCostUah: Double,
+    val deltaCostUah: Double,
+    val maxWeeklyBudgetUah: Double? = null,
+    val exceedsBudget: Boolean,
+    val usedFallbackSnapshot: Boolean,
+    val warning: String? = null,
+    val shoppingCart: List<ShoppingCartItemResponse> = emptyList()
+)
+
+data class BackendErrorResponse(
+    val status: Int? = null,
+    val error: String? = null,
+    val details: Map<String, String>? = null
+)
