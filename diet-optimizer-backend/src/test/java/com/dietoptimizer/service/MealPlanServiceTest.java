@@ -1,0 +1,366 @@
+package com.dietoptimizer.service;
+
+import com.dietoptimizer.dto.plan.CarryOverLeftoversResponse;
+import com.dietoptimizer.dto.plan.InfeasibilityReportDto;
+import com.dietoptimizer.dto.plan.MealPlanResponse;
+import com.dietoptimizer.dto.profile.ProfileRequest;
+import com.dietoptimizer.model.*;
+import com.dietoptimizer.model.enums.MealType;
+import com.dietoptimizer.model.enums.PlanStatus;
+import com.dietoptimizer.model.enums.PrepType;
+import com.dietoptimizer.model.enums.ShelfLifeCategory;
+import com.dietoptimizer.optimization.DietOptimizationResult;
+import com.dietoptimizer.optimization.DietOptimizationResult.CartLine;
+import com.dietoptimizer.optimization.DietOptimizationResult.SelectedMeal;
+import com.dietoptimizer.optimization.DietOptimizationSolver;
+import com.dietoptimizer.optimization.NutritionCalculator;
+import com.dietoptimizer.price.PriceProvider;
+import com.dietoptimizer.repository.*;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.*;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
+class MealPlanServiceTest {
+
+    @Mock private MealPlanRepository mealPlanRepository;
+    @Mock private MealPlanItemRepository mealPlanItemRepository;
+    @Mock private NutritionProfileRepository profileRepository;
+    @Mock private PantryItemRepository pantryItemRepository;
+    @Mock private ProductRepository productRepository;
+    @Mock private RecipeRepository recipeRepository;
+    @Mock private UserRepository userRepository;
+    @Mock private DietOptimizationSolver solver;
+    @Mock private PriceProvider priceProvider;
+
+    private CatalogService catalogService;
+    private MealPlanService mealPlanService;
+
+    private User user;
+    private NutritionProfile profile;
+    private Product oats;
+    private Product eggs;
+    private Product chicken;
+    private Recipe breakfastRecipe;
+
+    @BeforeEach
+    void setUp() {
+        catalogService = new CatalogService(productRepository, recipeRepository, priceProvider);
+        mealPlanService = new MealPlanService(
+                mealPlanRepository,
+                mealPlanItemRepository,
+                profileRepository,
+                pantryItemRepository,
+                productRepository,
+                recipeRepository,
+                userRepository,
+                solver,
+                priceProvider,
+                catalogService,
+                new ObjectMapper()
+        );
+
+        user = User.builder().id(1L).email("test@kpi.ua").passwordHash("hash").build();
+        profile = NutritionProfile.builder()
+                .id(1L)
+                .user(user)
+                .targetCalories(2000)
+                .minProtein(100).maxProtein(160)
+                .minFat(50).maxFat(80)
+                .minCarbs(150).maxCarbs(260)
+                .maxWeeklyBudgetUah(new BigDecimal("1800.00"))
+                .maxCookTimeMin(30)
+                .mealsPerDay(3)
+                .allowedPrepTypesRaw("READY_MADE,SEMI_FINISHED,FROM_SCRATCH")
+                .excludedProductIdsRaw("")
+                .priorityCost(3).priorityMacros(3).priorityTime(3).priorityVariety(3)
+                .build();
+
+        oats = Product.builder()
+                .id(14L).name("Вівсяні пластівці").packageSizeG(800).priceUah(new BigDecimal("39.90"))
+                .caloriesPer100g(new BigDecimal("331.00"))
+                .proteinPer100g(new BigDecimal("12.30"))
+                .fatPer100g(new BigDecimal("6.20"))
+                .carbsPer100g(new BigDecimal("61.80"))
+                .fiberPer100g(new BigDecimal("10.60"))
+                .allergenTagsRaw("GLUTEN")
+                .shelfLifeCategory(ShelfLifeCategory.LONG)
+                .isPerishable(false)
+                .displayUnit("г").unitWeightG(1)
+                .priceUpdatedAt(LocalDateTime.now())
+                .build();
+
+        eggs = Product.builder()
+                .id(6L).name("Яйця курячі С1").packageSizeG(600).priceUah(new BigDecimal("64.90"))
+                .caloriesPer100g(new BigDecimal("150.20"))
+                .proteinPer100g(new BigDecimal("12.60"))
+                .fatPer100g(new BigDecimal("10.60"))
+                .carbsPer100g(new BigDecimal("1.10"))
+                .fiberPer100g(BigDecimal.ZERO)
+                .allergenTagsRaw("EGGS")
+                .shelfLifeCategory(ShelfLifeCategory.MEDIUM)
+                .isPerishable(false)
+                .displayUnit("шт").unitWeightG(60)
+                .priceUpdatedAt(LocalDateTime.now())
+                .build();
+
+        chicken = Product.builder()
+                .id(1L).name("Куряче філе").packageSizeG(700).priceUah(new BigDecimal("139.00"))
+                .caloriesPer100g(new BigDecimal("113.10"))
+                .proteinPer100g(new BigDecimal("23.60"))
+                .fatPer100g(new BigDecimal("1.90"))
+                .carbsPer100g(new BigDecimal("0.40"))
+                .fiberPer100g(BigDecimal.ZERO)
+                .allergenTagsRaw("MEAT")
+                .shelfLifeCategory(ShelfLifeCategory.SHORT)
+                .isPerishable(true)
+                .displayUnit("г").unitWeightG(1)
+                .priceUpdatedAt(LocalDateTime.now())
+                .build();
+
+        breakfastRecipe = Recipe.builder()
+                .id(1L).name("Вівсянка").mealType(MealType.BREAKFAST).prepType(PrepType.FROM_SCRATCH)
+                .cookTimeMin(10).portionWeightG(100).tagsRaw("VEGETARIAN")
+                .ingredients(new ArrayList<>())
+                .build();
+        breakfastRecipe.getIngredients().add(
+                RecipeIngredient.builder().id(1L).recipe(breakfastRecipe).product(oats).amountG(100).build()
+        );
+    }
+
+    @Test
+    @DisplayName("NutritionCalculator uses exact 4-9-4 formula with 2 kcal/g fiber and computes reference TEF")
+    void shouldComputeExactFiberCaloriesAndReferenceTef() {
+        // 100g oats: 4*12.3 + 9*6.2 + 4*(61.8 - 10.6) + 2*10.6 = 49.2 + 55.8 + 204.8 + 21.2 = 331.00
+        BigDecimal oatsKcal = NutritionCalculator.calculateCalories(
+                new BigDecimal("12.30"), new BigDecimal("6.20"), new BigDecimal("61.80"), new BigDecimal("10.60")
+        );
+        assertThat(oatsKcal).isEqualByComparingTo("331.00");
+
+        // Reference TEF: round(140*4*0.25 + (220-30)*4*0.07 + 65*9*0.02) = round(140 + 53.2 + 11.7) = 205
+        BigDecimal avgCal = NutritionCalculator.calculateCalories(
+                new BigDecimal("140"), new BigDecimal("65"), new BigDecimal("220"), new BigDecimal("30")
+        );
+        assertThat(avgCal).isEqualByComparingTo("1965.00");
+
+        BigDecimal tef = NutritionCalculator.calculateTefKcal(
+                new BigDecimal("140"), new BigDecimal("65"), new BigDecimal("220"), new BigDecimal("30")
+        );
+        assertThat(tef).isEqualByComparingTo("205");
+
+        BigDecimal effective = NutritionCalculator.calculateEffectiveKcal(avgCal, tef);
+        assertThat(effective).isEqualByComparingTo("1760.00");
+    }
+
+    @Test
+    @DisplayName("Does NOT persist INFEASIBLE plans and does NOT delete previous valid plans")
+    void shouldNotPersistInfeasiblePlanOrDeletePreviousValidPlan() {
+        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(profileRepository.findByUserId(1L)).thenReturn(Optional.of(profile));
+        when(productRepository.findAllByOrderByIdAsc()).thenReturn(List.of(oats));
+        when(recipeRepository.findAllWithIngredients()).thenReturn(List.of(breakfastRecipe));
+        when(pantryItemRepository.findByUserIdOrderByProductNameAsc(1L)).thenReturn(List.of());
+
+        InfeasibilityReportDto report = new InfeasibilityReportDto(
+                "Бюджету недостатньо",
+                new BigDecimal("1200.00"),
+                new BigDecimal("500.00"),
+                List.of("Фактор 1"),
+                List.of("Збільште бюджет")
+        );
+        when(solver.solve(any())).thenReturn(DietOptimizationResult.infeasible(report));
+
+        MealPlanResponse response = mealPlanService.generatePlan(1L, LocalDate.now());
+
+        assertThat(response.id()).isNull();
+        assertThat(response.status()).isEqualTo(PlanStatus.INFEASIBLE);
+        assertThat(response.infeasibilityReport()).isEqualTo(report);
+        verify(mealPlanRepository, never()).save(any());
+        verify(mealPlanRepository, never()).deleteAll(any());
+        verify(mealPlanRepository, never()).delete(any());
+    }
+
+    @Test
+    @DisplayName("Overwrites existing plan from the same calendar day while preserving past-week archive plans")
+    void shouldOverwriteSameDayPlanAndPreservePastArchivePlans() {
+        LocalDate today = LocalDate.now();
+        MealPlan sameDayPlan = MealPlan.builder()
+                .id(10L).user(user).startDate(today).status(PlanStatus.FEASIBLE)
+                .createdAt(today.atTime(9, 0))
+                .build();
+        MealPlan lastWeekPlan = MealPlan.builder()
+                .id(9L).user(user).startDate(today.minusDays(7)).status(PlanStatus.FEASIBLE)
+                .createdAt(today.minusDays(7).atTime(12, 0))
+                .build();
+
+        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(profileRepository.findByUserId(1L)).thenReturn(Optional.of(profile));
+        when(productRepository.findAllByOrderByIdAsc()).thenReturn(List.of(oats));
+        when(recipeRepository.findAllWithIngredients()).thenReturn(List.of(breakfastRecipe));
+        when(pantryItemRepository.findByUserIdOrderByProductNameAsc(1L)).thenReturn(List.of());
+        when(mealPlanRepository.findByUserIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(sameDayPlan, lastWeekPlan));
+
+        List<SelectedMeal> meals = new ArrayList<>();
+        for (int d = 1; d <= 7; d++) {
+            meals.add(new SelectedMeal(d, MealType.BREAKFAST, 0, 1L, Map.of()));
+        }
+        DietOptimizationResult feasibleResult = new DietOptimizationResult(
+                PlanStatus.FEASIBLE,
+                new BigDecimal("39.90"),
+                new BigDecimal("331.00"),
+                new BigDecimal("12.30"),
+                new BigDecimal("6.20"),
+                new BigDecimal("61.80"),
+                new BigDecimal("10.60"),
+                new BigDecimal("28"),
+                new BigDecimal("303.00"),
+                70,
+                meals,
+                List.of(new CartLine(14L, 1, 700, 0, 100, new BigDecimal("39.90"), false, false, ShelfLifeCategory.LONG)),
+                List.of(),
+                null
+        );
+        when(solver.solve(any())).thenReturn(feasibleResult);
+        when(mealPlanRepository.save(any(MealPlan.class))).thenAnswer(inv -> {
+            MealPlan p = inv.getArgument(0);
+            p.setId(11L);
+            return p;
+        });
+
+        MealPlanResponse response = mealPlanService.generatePlan(1L, today);
+
+        assertThat(response.id()).isEqualTo(11L);
+        assertThat(response.status()).isEqualTo(PlanStatus.FEASIBLE);
+        assertThat(response.avgDailyFiberG()).isEqualByComparingTo("10.60");
+        assertThat(response.avgCalories()).isEqualByComparingTo("331.00");
+        assertThat(response.days()).hasSize(7);
+        assertThat(response.days().getFirst().fiberG()).isEqualByComparingTo("10.60");
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<MealPlan>> deletedCaptor = ArgumentCaptor.forClass(List.class);
+        verify(mealPlanRepository).deleteAll(deletedCaptor.capture());
+        assertThat(deletedCaptor.getValue())
+                .extracting(MealPlan::getId)
+                .containsExactly(10L);
+        verify(mealPlanRepository).save(any(MealPlan.class));
+    }
+
+    @Test
+    @DisplayName("Carries over only MEDIUM and LONG shelf-life leftovers (>0g) into home pantry, adding to existing quantities")
+    void shouldCarryOverOnlyMediumAndLongLeftoversToPantry() {
+        MealPlan plan = MealPlan.builder()
+                .id(55L).user(user).startDate(LocalDate.now()).status(PlanStatus.FEASIBLE)
+                .cartItems(new ArrayList<>())
+                .build();
+
+        // LONG with 250g leftover (already have 100g in pantry -> becomes 350g)
+        plan.getCartItems().add(ShoppingCartItem.builder()
+                .id(1L).plan(plan).product(oats).packagesToBuy(1).totalNeededG(550).pantryUsedG(0).leftoverG(250)
+                .totalCostUah(new BigDecimal("39.90")).build());
+        // MEDIUM with 180g leftover (new in pantry -> created with 180g)
+        plan.getCartItems().add(ShoppingCartItem.builder()
+                .id(2L).plan(plan).product(eggs).packagesToBuy(1).totalNeededG(420).pantryUsedG(0).leftoverG(180)
+                .totalCostUah(new BigDecimal("64.90")).build());
+        // SHORT with 120g leftover (must be SKIPPED)
+        plan.getCartItems().add(ShoppingCartItem.builder()
+                .id(3L).plan(plan).product(chicken).packagesToBuy(1).totalNeededG(580).pantryUsedG(0).leftoverG(120)
+                .totalCostUah(new BigDecimal("139.00")).build());
+
+        PantryItem existingOats = PantryItem.builder().id(100L).user(user).product(oats).quantityG(100).build();
+        List<PantryItem> updatedAfterSave = List.of(
+                PantryItem.builder().id(100L).user(user).product(oats).quantityG(350).build(),
+                PantryItem.builder().id(101L).user(user).product(eggs).quantityG(180).build()
+        );
+
+        when(mealPlanRepository.findByIdAndUserId(55L, 1L)).thenReturn(Optional.of(plan));
+        when(pantryItemRepository.findByUserIdOrderByProductNameAsc(1L))
+                .thenReturn(List.of(existingOats))
+                .thenReturn(updatedAfterSave);
+
+        CarryOverLeftoversResponse response = mealPlanService.carryOverLeftovers(1L, 55L);
+
+        assertThat(response.planId()).isEqualTo(55L);
+        assertThat(response.alreadyCarriedOver()).isFalse();
+        assertThat(response.carriedItemsCount()).isEqualTo(2);
+        assertThat(response.totalCarriedGrams()).isEqualTo(430);
+        assertThat(response.pantry()).hasSize(2);
+        assertThat(plan.getLeftoversCarriedOver()).isTrue();
+        verify(mealPlanRepository).save(plan);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<PantryItem>> savedCaptor = ArgumentCaptor.forClass(List.class);
+        verify(pantryItemRepository).saveAll(savedCaptor.capture());
+        List<PantryItem> savedItems = savedCaptor.getValue();
+        assertThat(savedItems).hasSize(2);
+        assertThat(savedItems)
+                .anySatisfy(pi -> {
+                    assertThat(pi.getProduct().getId()).isEqualTo(14L);
+                    assertThat(pi.getQuantityG()).isEqualTo(350);
+                })
+                .anySatisfy(pi -> {
+                    assertThat(pi.getProduct().getId()).isEqualTo(6L);
+                    assertThat(pi.getQuantityG()).isEqualTo(180);
+                })
+                .noneMatch(pi -> pi.getProduct().getId().equals(1L));
+
+        // Second call must be strictly idempotent: no duplicate additions to pantry
+        reset(pantryItemRepository, mealPlanRepository);
+        when(mealPlanRepository.findByIdAndUserId(55L, 1L)).thenReturn(Optional.of(plan));
+        when(pantryItemRepository.findByUserIdOrderByProductNameAsc(1L)).thenReturn(updatedAfterSave);
+
+        CarryOverLeftoversResponse secondResponse = mealPlanService.carryOverLeftovers(1L, 55L);
+
+        assertThat(secondResponse.planId()).isEqualTo(55L);
+        assertThat(secondResponse.alreadyCarriedOver()).isTrue();
+        assertThat(secondResponse.carriedItemsCount()).isEqualTo(0);
+        assertThat(secondResponse.totalCarriedGrams()).isEqualTo(0);
+        assertThat(secondResponse.pantry()).hasSize(2);
+        verify(pantryItemRepository, never()).saveAll(any());
+        verify(mealPlanRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("ProfileService rejects weekly budgets outside 100..50000 UAH and PantryService clears all pantry items")
+    void shouldValidateProfileBudgetBoundsAndClearPantry() {
+        ProfileService profileService = new ProfileService(profileRepository, userRepository);
+        ProfileRequest tooLow = new ProfileRequest(
+                2000, 100, 160, 50, 80, 150, 260,
+                new BigDecimal("5.00"), 30, 3,
+                EnumSet.of(PrepType.FROM_SCRATCH), Set.of(),
+                3, 3, 3, 3
+        );
+        ProfileRequest tooHigh = new ProfileRequest(
+                2000, 100, 160, 50, 80, 150, 260,
+                new BigDecimal("60000.00"), 30, 3,
+                EnumSet.of(PrepType.FROM_SCRATCH), Set.of(),
+                3, 3, 3, 3
+        );
+
+        assertThatThrownBy(() -> profileService.updateProfile(1L, tooLow))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("100");
+        assertThatThrownBy(() -> profileService.updateProfile(1L, tooHigh))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("50 000");
+
+        PantryService pantryService = new PantryService(pantryItemRepository, productRepository, userRepository);
+        pantryService.clearPantry(1L);
+        verify(pantryItemRepository).deleteByUserId(1L);
+    }
+}

@@ -19,6 +19,8 @@ public record SwapPreviewResponse(
         Integer currentTotalLeftoverG,
         Integer newTotalLeftoverG,
         Integer deltaTotalLeftoverG,
+        Integer perishableLeftoverGrams,
+        Integer perishableLeftoverDeltaGrams,
         boolean exceedsBudget,
         List<ShoppingCartItemResponse> projectedCart
 ) {

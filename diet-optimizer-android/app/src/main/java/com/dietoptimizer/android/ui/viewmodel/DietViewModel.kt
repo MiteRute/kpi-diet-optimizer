@@ -5,12 +5,15 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.dietoptimizer.android.data.remote.*
 import com.dietoptimizer.android.data.repository.DietRepository
+import com.dietoptimizer.android.data.repository.SessionExpiredException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 data class ProfileDraft(
     val targetCalories: Int = 2000,
@@ -59,7 +62,7 @@ data class ProfileDraft(
             maxFat = p.maxFat,
             minCarbs = p.minCarbs,
             maxCarbs = p.maxCarbs,
-            maxWeeklyBudgetUah = p.maxWeeklyBudgetUah.toInt().coerceAtLeast(100),
+            maxWeeklyBudgetUah = p.maxWeeklyBudgetUah.roundToInt(),
             maxCookTimeMin = p.maxCookTimeMin,
             mealsPerDay = p.mealsPerDay.coerceIn(3, 5),
             allowedPrepTypes = p.allowedPrepTypes.ifEmpty { PrepType.entries.toSet() },
@@ -85,6 +88,7 @@ data class DietUiState(
     val isSwapping: Boolean = false,
     val isPreviewLoading: Boolean = false,
     val isSavingPantry: Boolean = false,
+    val isCarryingOverLeftovers: Boolean = false,
 
     val errorMessage: String? = null,
     val infoMessage: String? = null,
@@ -111,7 +115,14 @@ class DietViewModel(
     private val _uiState = MutableStateFlow(DietUiState())
     val uiState: StateFlow<DietUiState> = _uiState.asStateFlow()
 
+    private var dataLoadJob: Job? = null
+
     init {
+        viewModelScope.launch {
+            repository.sessionExpiredEvents.collect {
+                handleSessionExpired()
+            }
+        }
         viewModelScope.launch {
             val token = repository.loadInitialToken()
             val loggedIn = !token.isNullOrBlank()
@@ -125,6 +136,25 @@ class DietViewModel(
                 _uiState.update { it.copy(userEmail = email) }
             }
         }
+    }
+
+    private fun handleSessionExpired() {
+        dataLoadJob?.cancel()
+        if (!_uiState.value.isLoggedIn && _uiState.value.authError == SESSION_EXPIRED_MESSAGE) return
+        _uiState.value = DietUiState(
+            isAuthInitialized = true,
+            isLoggedIn = false,
+            authError = SESSION_EXPIRED_MESSAGE
+        )
+    }
+
+    private fun handleAuthenticatedFailure(err: Throwable, onOtherFailure: (String?) -> Unit) {
+        if (err is SessionExpiredException) {
+            handleSessionExpired()
+            return
+        }
+        if (!_uiState.value.isLoggedIn) return
+        onOtherFailure(err.message)
     }
 
     fun clearMessages() {
@@ -175,6 +205,7 @@ class DietViewModel(
 
     fun logout(onLoggedOut: () -> Unit) {
         viewModelScope.launch {
+            dataLoadJob?.cancel()
             repository.logout()
             _uiState.value = DietUiState(isAuthInitialized = true, isLoggedIn = false)
             onLoggedOut()
@@ -182,7 +213,8 @@ class DietViewModel(
     }
 
     fun loadInitialUserData() {
-        viewModelScope.launch {
+        dataLoadJob?.cancel()
+        dataLoadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingData = true, errorMessage = null) }
 
             val profileDeferred = async { repository.getProfile() }
@@ -197,12 +229,26 @@ class DietViewModel(
             val pantryRes = pantryDeferred.await()
             val plansRes = plansDeferred.await()
 
+            val allResults = listOf(profileRes, productsRes, recipesRes, pantryRes, plansRes)
+            if (allResults.any { it.exceptionOrNull() is SessionExpiredException }) {
+                handleSessionExpired()
+                return@launch
+            }
+            if (!_uiState.value.isLoggedIn) return@launch
+
             val plans = plansRes.getOrDefault(emptyList())
-            val latestPlan = if (plans.isNotEmpty()) {
-                repository.getPlan(plans.first().id).getOrNull()
+            val latestPlanRes = if (plans.isNotEmpty()) {
+                repository.getPlan(plans.first().id)
             } else {
                 null
             }
+            if (latestPlanRes?.exceptionOrNull() is SessionExpiredException) {
+                handleSessionExpired()
+                return@launch
+            }
+            if (!_uiState.value.isLoggedIn) return@launch
+
+            val latestPlan = latestPlanRes?.getOrNull()
 
             _uiState.update { state ->
                 val loadedProfile = profileRes.getOrNull()
@@ -236,16 +282,27 @@ class DietViewModel(
                 _uiState.update { it.copy(errorMessage = "Оберіть хоча б один тип приготування") }
                 return@launch
             }
+            if (draft.maxWeeklyBudgetUah !in 100..50_000) {
+                _uiState.update { it.copy(errorMessage = "Тижневий бюджет має бути від 100 до 50 000 ₴") }
+                return@launch
+            }
+            val products = _uiState.value.products
+            if (products.isNotEmpty() && products.all { draft.excludedProductIds.contains(it.id) }) {
+                _uiState.update { it.copy(errorMessage = "Не можна виключити всі продукти — залиште хоча б частину для формування раціону") }
+                return@launch
+            }
 
             _uiState.update { it.copy(isGeneratingPlan = true, errorMessage = null, lastRefreshPricesResponse = null) }
 
             val profileUpdate = repository.updateProfile(draft.toRequest())
             if (profileUpdate.isFailure) {
-                _uiState.update {
-                    it.copy(
-                        isGeneratingPlan = false,
-                        errorMessage = profileUpdate.exceptionOrNull()?.message
-                    )
+                handleAuthenticatedFailure(profileUpdate.exceptionOrNull() ?: Exception()) { msg ->
+                    _uiState.update {
+                        it.copy(
+                            isGeneratingPlan = false,
+                            errorMessage = msg
+                        )
+                    }
                 }
                 return@launch
             }
@@ -256,6 +313,7 @@ class DietViewModel(
             repository.generatePlan()
                 .onSuccess { plan ->
                     val history = repository.getPlans().getOrDefault(_uiState.value.planHistory)
+                    if (!_uiState.value.isLoggedIn) return@onSuccess
                     _uiState.update {
                         it.copy(
                             isGeneratingPlan = false,
@@ -270,8 +328,10 @@ class DietViewModel(
                     onResult(plan.status)
                 }
                 .onFailure { err ->
-                    _uiState.update {
-                        it.copy(isGeneratingPlan = false, errorMessage = err.message)
+                    handleAuthenticatedFailure(err) { msg ->
+                        _uiState.update {
+                            it.copy(isGeneratingPlan = false, errorMessage = msg)
+                        }
                     }
                 }
         }
@@ -286,6 +346,7 @@ class DietViewModel(
             _uiState.update { it.copy(isLoadingData = true, errorMessage = null) }
             repository.getPlan(planId)
                 .onSuccess { plan ->
+                    if (!_uiState.value.isLoggedIn) return@onSuccess
                     _uiState.update {
                         it.copy(
                             isLoadingData = false,
@@ -297,7 +358,9 @@ class DietViewModel(
                     onOpened()
                 }
                 .onFailure { err ->
-                    _uiState.update { it.copy(isLoadingData = false, errorMessage = err.message) }
+                    handleAuthenticatedFailure(err) { msg ->
+                        _uiState.update { it.copy(isLoadingData = false, errorMessage = msg) }
+                    }
                 }
         }
     }
@@ -312,6 +375,7 @@ class DietViewModel(
                     } else {
                         _uiState.value.activePlan
                     }
+                    if (!_uiState.value.isLoggedIn) return@onSuccess
                     _uiState.update {
                         it.copy(
                             planHistory = remaining,
@@ -321,7 +385,9 @@ class DietViewModel(
                     }
                 }
                 .onFailure { err ->
-                    _uiState.update { it.copy(errorMessage = err.message) }
+                    handleAuthenticatedFailure(err) { msg ->
+                        _uiState.update { it.copy(errorMessage = msg) }
+                    }
                 }
         }
     }
@@ -331,6 +397,7 @@ class DietViewModel(
             _uiState.update { it.copy(isSavingPantry = true, errorMessage = null) }
             repository.updatePantry(items)
                 .onSuccess { updated ->
+                    if (!_uiState.value.isLoggedIn) return@onSuccess
                     _uiState.update {
                         it.copy(
                             isSavingPantry = false,
@@ -340,7 +407,9 @@ class DietViewModel(
                     }
                 }
                 .onFailure { err ->
-                    _uiState.update { it.copy(isSavingPantry = false, errorMessage = err.message) }
+                    handleAuthenticatedFailure(err) { msg ->
+                        _uiState.update { it.copy(isSavingPantry = false, errorMessage = msg) }
+                    }
                 }
         }
     }
@@ -354,10 +423,13 @@ class DietViewModel(
             _uiState.update { it.copy(isPreviewLoading = true, pendingSwapRecipeId = newRecipeId, errorMessage = null) }
             repository.previewSwap(planId, itemId, newRecipeId)
                 .onSuccess { preview ->
+                    if (!_uiState.value.isLoggedIn) return@onSuccess
                     _uiState.update { it.copy(isPreviewLoading = false, swapPreview = preview) }
                 }
                 .onFailure { err ->
-                    _uiState.update { it.copy(isPreviewLoading = false, errorMessage = err.message) }
+                    handleAuthenticatedFailure(err) { msg ->
+                        _uiState.update { it.copy(isPreviewLoading = false, errorMessage = msg) }
+                    }
                 }
         }
     }
@@ -368,6 +440,7 @@ class DietViewModel(
             repository.confirmSwap(planId, itemId, newRecipeId)
                 .onSuccess { updatedPlan ->
                     val history = repository.getPlans().getOrDefault(_uiState.value.planHistory)
+                    if (!_uiState.value.isLoggedIn) return@onSuccess
                     _uiState.update {
                         it.copy(
                             isSwapping = false,
@@ -375,13 +448,16 @@ class DietViewModel(
                             planHistory = history,
                             swapPreview = null,
                             pendingSwapRecipeId = null,
+                            lastRefreshPricesResponse = null,
                             infoMessage = "Страву успішно замінено, кошик перераховано"
                         )
                     }
                     onSwapped()
                 }
                 .onFailure { err ->
-                    _uiState.update { it.copy(isSwapping = false, errorMessage = err.message) }
+                    handleAuthenticatedFailure(err) { msg ->
+                        _uiState.update { it.copy(isSwapping = false, errorMessage = msg) }
+                    }
                 }
         }
     }
@@ -393,6 +469,7 @@ class DietViewModel(
                 .onSuccess { resp ->
                     val updatedPlan = repository.getPlan(planId).getOrNull()
                     val products = repository.getProducts().getOrDefault(_uiState.value.products)
+                    if (!_uiState.value.isLoggedIn) return@onSuccess
                     _uiState.update { state ->
                         state.copy(
                             isRefreshingPrices = false,
@@ -407,7 +484,63 @@ class DietViewModel(
                     }
                 }
                 .onFailure { err ->
-                    _uiState.update { it.copy(isRefreshingPrices = false, errorMessage = err.message) }
+                    handleAuthenticatedFailure(err) { msg ->
+                        _uiState.update { it.copy(isRefreshingPrices = false, errorMessage = msg) }
+                    }
+                }
+        }
+    }
+
+    fun clearPantry() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingPantry = true, errorMessage = null) }
+            repository.clearPantry()
+                .onSuccess {
+                    if (!_uiState.value.isLoggedIn) return@onSuccess
+                    _uiState.update {
+                        it.copy(
+                            isSavingPantry = false,
+                            pantry = emptyList(),
+                            infoMessage = "Домашні запаси очищено"
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    handleAuthenticatedFailure(err) { msg ->
+                        _uiState.update { it.copy(isSavingPantry = false, errorMessage = msg) }
+                    }
+                }
+        }
+    }
+
+    fun carryOverLeftovers(planId: Long) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCarryingOverLeftovers = true, errorMessage = null) }
+            repository.carryOverLeftovers(planId)
+                .onSuccess { resp ->
+                    if (!_uiState.value.isLoggedIn) return@onSuccess
+                    val message = when {
+                        resp.alreadyCarriedOver -> "Залишки цього плану вже перенесено в домашні запаси"
+                        resp.carriedItemsCount > 0 ->
+                            "Перенесено залишки (${resp.carriedItemsCount} поз., ${resp.totalCarriedGrams}\u00A0г) у домашні запаси"
+                        else -> "Немає залишків для перенесення у домашні запаси"
+                    }
+                    _uiState.update { state ->
+                        val updatedActivePlan = state.activePlan?.let { active ->
+                            if (active.id == planId) active.copy(leftoversCarriedOver = true) else active
+                        }
+                        state.copy(
+                            isCarryingOverLeftovers = false,
+                            activePlan = updatedActivePlan,
+                            pantry = resp.pantry,
+                            infoMessage = message
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    handleAuthenticatedFailure(err) { msg ->
+                        _uiState.update { it.copy(isCarryingOverLeftovers = false, errorMessage = msg) }
+                    }
                 }
         }
     }
@@ -423,6 +556,10 @@ class DietViewModel(
             }
         }
         return sum
+    }
+
+    companion object {
+        private const val SESSION_EXPIRED_MESSAGE = "Сесія закінчилася. Увійдіть ще раз"
     }
 
     class Factory(private val repository: DietRepository) : ViewModelProvider.Factory {

@@ -18,5 +18,6 @@ public record RecipeResponse(
         BigDecimal protein,
         BigDecimal fat,
         BigDecimal carbs,
+        BigDecimal fiberG,
         List<RecipeIngredientResponse> ingredients
 ) {}

@@ -24,7 +24,7 @@ public class GlobalExceptionHandler {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("timestamp", LocalDateTime.now());
         body.put("status", HttpStatus.BAD_REQUEST.value());
-        body.put("error", "Validation failed");
+        body.put("error", "Помилка валідації даних");
         body.put("details", fieldErrors);
         return ResponseEntity.badRequest().body(body);
     }

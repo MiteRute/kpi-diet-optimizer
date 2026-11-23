@@ -23,6 +23,9 @@ interface DietApiService {
     @PUT("api/pantry")
     suspend fun updatePantry(@Body request: PantryUpdateRequest): List<PantryItemResponse>
 
+    @DELETE("api/pantry")
+    suspend fun clearPantry(): Response<Unit>
+
     @GET("api/products")
     suspend fun getProducts(@Query("q") query: String? = null): List<ProductResponse>
 
@@ -61,4 +64,7 @@ interface DietApiService {
 
     @POST("api/plans/{id}/cart/refresh-prices")
     suspend fun refreshCartPrices(@Path("id") planId: Long): RefreshPricesResponse
+
+    @POST("api/plans/{id}/carry-over-leftovers")
+    suspend fun carryOverLeftovers(@Path("id") planId: Long): CarryOverLeftoversResponse
 }

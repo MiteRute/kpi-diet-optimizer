@@ -4,6 +4,7 @@ import com.dietoptimizer.model.enums.MealType;
 import com.dietoptimizer.model.enums.PrepType;
 
 import java.math.BigDecimal;
+import java.util.Map;
 
 public record MealPlanItemResponse(
         Long id,
@@ -18,5 +19,7 @@ public record MealPlanItemResponse(
         BigDecimal calories,
         BigDecimal protein,
         BigDecimal fat,
-        BigDecimal carbs
+        BigDecimal carbs,
+        BigDecimal fiberG,
+        Map<Long, Integer> ingredientAdjustments
 ) {}

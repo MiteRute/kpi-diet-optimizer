@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Centered fork & knife inside the 66% adaptive-icon safe zone (x,y in 24..84 of 108x108 viewport) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Left: Fork centered around x=41, y=30..78 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M34,30 C34,29 35.8,29 35.8,30 L35.8,44 L39.1,44 L39.1,30 C39.1,29 41.9,29 41.9,30 L41.9,44 L45.2,44 L45.2,30 C45.2,29 47,29 47,30 L47,46 C47,50.5 44.6,53.4 42.3,54.4 L42.3,76 C42.3,77.2 41.4,78 40.5,78 C39.6,78 38.7,77.2 38.7,76 L38.7,54.4 C36.4,53.4 34,50.5 34,46 Z" />
+    <!-- Right: Knife centered around x=65, y=30..78 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M62,30 C67.8,30 72,35.2 72,42.5 L72,54.5 C72,56.2 70.6,57.5 68.8,57.5 L67.2,57.5 L67.2,76 C67.2,77.2 66.2,78 65,78 C63.8,78 62.8,77.2 62.8,76 L62.8,57.5 L61.5,57.5 C60.7,57.5 60,56.8 60,56 L60,32 C60,30.9 60.9,30 62,30 Z" />
+</vector>

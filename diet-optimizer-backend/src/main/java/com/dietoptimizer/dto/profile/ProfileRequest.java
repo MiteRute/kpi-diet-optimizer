@@ -14,7 +14,10 @@ public record ProfileRequest(
         @NotNull @Min(0) Integer maxFat,
         @NotNull @Min(0) Integer minCarbs,
         @NotNull @Min(0) Integer maxCarbs,
-        @NotNull @DecimalMin(value = "1.00") BigDecimal maxWeeklyBudgetUah,
+        @NotNull
+        @DecimalMin(value = "100.00", message = "Тижневий бюджет має бути щонайменше 100 ₴")
+        @DecimalMax(value = "50000.00", message = "Тижневий бюджет не може перевищувати 50 000 ₴")
+        BigDecimal maxWeeklyBudgetUah,
         @NotNull @Min(0) @Max(300) Integer maxCookTimeMin,
         @NotNull @Min(3) @Max(5) Integer mealsPerDay,
         @NotEmpty Set<PrepType> allowedPrepTypes,

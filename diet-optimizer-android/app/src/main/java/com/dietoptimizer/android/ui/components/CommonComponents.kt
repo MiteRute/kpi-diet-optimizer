@@ -10,17 +10,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dietoptimizer.android.data.remote.MealType
@@ -38,21 +42,30 @@ private val numberFormatSymbols = DecimalFormatSymbols(Locale.US).apply {
     decimalSeparator = '.'
 }
 private val intGroupingFormat = DecimalFormat("#,###", numberFormatSymbols)
-private val priceFormat = DecimalFormat("#,##0.##", numberFormatSymbols)
+private val priceFormat = DecimalFormat("#,##0.00", numberFormatSymbols)
 
 fun formatInt(value: Int): String = intGroupingFormat.format(value)
 fun formatKcal(value: Double): String = intGroupingFormat.format(value.roundToInt())
-fun formatGrams(value: Double): String = "${value.roundToInt()} г"
-fun formatPrice(value: Double): String = "${priceFormat.format(value)} ₴"
+fun formatGrams(value: Double): String = "${value.roundToInt()}\u00A0г"
+fun formatPrice(value: Double): String = "${priceFormat.format(value)}\u00A0₴"
+
+fun formatProductAmount(grams: Int, displayUnit: String = "г", unitWeightG: Int = 1): String {
+    if (displayUnit == "шт" && unitWeightG > 0) {
+        val pieces = (grams.toDouble() / unitWeightG.toDouble()).roundToInt()
+        return "$pieces\u00A0шт"
+    }
+    val unit = displayUnit.ifBlank { "г" }
+    return "$grams\u00A0$unit"
+}
 fun formatDelta(value: Double, unit: String): String {
     val rounded = value.roundToInt()
     val sign = if (rounded > 0) "+" else ""
-    return "$sign$rounded $unit"
+    return "$sign$rounded\u00A0$unit"
 }
 
 fun formatPriceDelta(value: Double): String {
     val sign = if (value > 0.005) "+" else ""
-    return "$sign${priceFormat.format(value)} ₴"
+    return "$sign${priceFormat.format(value)}\u00A0₴"
 }
 
 fun MealType.ukLabel(): String = when (this) {
@@ -77,6 +90,16 @@ fun dayShortName(dayOfWeek: Int): String = when (dayOfWeek) {
     6 -> "Сб"
     7 -> "Нд"
     else -> "Д$dayOfWeek"
+}
+
+fun planDayShortWeekday(startDateIso: String?, planDayIndex: Int): String {
+    if (startDateIso.isNullOrBlank()) return dayShortName(planDayIndex)
+    return try {
+        val actualDate = LocalDate.parse(startDateIso).plusDays((planDayIndex - 1).toLong())
+        dayShortName(actualDate.dayOfWeek.value)
+    } catch (_: Exception) {
+        dayShortName(planDayIndex)
+    }
 }
 
 fun formatPlanDayDate(startDateIso: String?, dayOfWeek: Int): String {
@@ -139,13 +162,15 @@ fun PrimaryGreenButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    loading: Boolean = false
+    loading: Boolean = false,
+    contentPadding: PaddingValues = ButtonDefaults.ContentPadding
 ) {
     Button(
         onClick = onClick,
         enabled = enabled && !loading,
         modifier = modifier.height(52.dp),
         shape = RoundedCornerShape(14.dp),
+        contentPadding = contentPadding,
         colors = ButtonDefaults.buttonColors(
             containerColor = DietColors.PrimaryGreen,
             contentColor = Color.White,
@@ -162,7 +187,15 @@ fun PrimaryGreenButton(
             )
             Spacer(Modifier.width(10.dp))
         }
-        Text(text = text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+        Text(
+            text = text,
+            color = Color.White,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 15.sp,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -173,7 +206,8 @@ fun OutlinedDietButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     borderColor: Color = DietColors.CardBorder,
-    textColor: Color = DietColors.TextPrimary
+    textColor: Color = DietColors.TextPrimary,
+    contentPadding: PaddingValues = ButtonDefaults.ContentPadding
 ) {
     OutlinedButton(
         onClick = onClick,
@@ -181,12 +215,20 @@ fun OutlinedDietButton(
         modifier = modifier.height(52.dp),
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, borderColor),
+        contentPadding = contentPadding,
         colors = ButtonDefaults.outlinedButtonColors(
             containerColor = DietColors.CardSurface,
             contentColor = textColor
         )
     ) {
-        Text(text = text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            text = text,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 15.sp,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -261,7 +303,8 @@ fun PrioritySliderItem(
     title: String,
     subtitle: String,
     value: Int,
-    onValueChange: (Int) -> Unit
+    onValueChange: (Int) -> Unit,
+    enabled: Boolean = true
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -292,6 +335,7 @@ fun PrioritySliderItem(
         Slider(
             value = value.toFloat(),
             onValueChange = { onValueChange(it.roundToInt().coerceIn(1, 5)) },
+            enabled = enabled,
             valueRange = 1f..5f,
             steps = 3,
             colors = SliderDefaults.colors(
@@ -302,6 +346,118 @@ fun PrioritySliderItem(
                 inactiveTickColor = DietColors.CardBorder
             )
         )
+    }
+}
+
+@Composable
+fun EmptyPlanStateCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    buttonText: String,
+    onButtonClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(DietColors.AppBackground)
+            .statusBarsPadding()
+            .padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        DietCard(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = DietColors.PrimaryGreen,
+                    modifier = Modifier.size(44.dp)
+                )
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center,
+                    minLines = 3
+                )
+                Spacer(Modifier.height(18.dp))
+                PrimaryGreenButton(
+                    text = buttonText,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = onButtonClick
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun InfeasiblePlanStateCard(
+    title: String,
+    subtitle: String,
+    onViewDiagnostics: () -> Unit,
+    onSetupClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(DietColors.AppBackground)
+            .statusBarsPadding()
+            .padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        DietCard(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ErrorOutline,
+                    contentDescription = null,
+                    tint = DietColors.ErrorText,
+                    modifier = Modifier.size(44.dp)
+                )
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(18.dp))
+                PrimaryGreenButton(
+                    text = "Переглянути діагностику",
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = onViewDiagnostics
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedDietButton(
+                    text = "Налаштувати профіль",
+                    modifier = Modifier.fillMaxWidth(),
+                    borderColor = DietColors.PrimaryGreen,
+                    textColor = DietColors.PrimaryGreen,
+                    onClick = onSetupClick
+                )
+            }
+        }
     }
 }
 
@@ -385,17 +541,70 @@ fun DarkHeroCard(
 fun DarkHeroStatTile(
     label: String,
     value: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    labelMaxLines: Int = 1
 ) {
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
             .background(DietColors.DarkForestTile)
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(text = label, color = DietColors.DarkForestMutedText, fontSize = 12.sp)
+        Text(
+            text = label,
+            color = DietColors.DarkForestMutedText,
+            fontSize = 11.sp,
+            lineHeight = 14.sp,
+            maxLines = labelMaxLines,
+            overflow = TextOverflow.Ellipsis
+        )
         Spacer(Modifier.height(4.dp))
-        Text(text = value, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        Text(
+            text = value,
+            color = Color.White,
+            fontWeight = FontWeight.Bold,
+            fontSize = 15.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+fun SelectableDietChip(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    selectedBgColor: Color = DietColors.SoftGreenBg,
+    unselectedBgColor: Color = DietColors.AppBackground,
+    selectedBorderColor: Color = DietColors.PrimaryGreen,
+    unselectedBorderColor: Color = DietColors.CardBorder,
+    selectedTextColor: Color = DietColors.PrimaryGreen,
+    unselectedTextColor: Color = DietColors.TextPrimary,
+    fontSize: TextUnit = 13.sp,
+    horizontalPadding: Dp = 12.dp,
+    verticalPadding: Dp = 7.dp
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(50),
+        color = if (selected) selectedBgColor else unselectedBgColor,
+        border = BorderStroke(1.dp, if (selected) selectedBorderColor else unselectedBorderColor),
+        enabled = enabled,
+        onClick = onClick
+    ) {
+        Text(
+            text = text,
+            modifier = Modifier.padding(horizontal = horizontalPadding, vertical = verticalPadding),
+            color = if (selected) selectedTextColor else unselectedTextColor,
+            fontWeight = FontWeight.Medium,
+            fontSize = fontSize,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 
@@ -404,22 +613,80 @@ fun SoftPillBadge(
     text: String,
     bgColor: Color = DietColors.SoftGreenBg,
     borderColor: Color = DietColors.SoftGreenBorder,
-    textColor: Color = DietColors.PrimaryGreen
+    textColor: Color = DietColors.PrimaryGreen,
+    fontSize: TextUnit = 12.sp,
+    horizontalPadding: Dp = 10.dp,
+    verticalPadding: Dp = 5.dp
 ) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
             .background(bgColor)
             .border(1.dp, borderColor, RoundedCornerShape(50))
-            .padding(horizontal = 10.dp, vertical = 5.dp)
+            .padding(horizontal = horizontalPadding, vertical = verticalPadding)
     ) {
         Text(
             text = text,
             color = textColor,
-            fontSize = 12.sp,
+            fontSize = fontSize,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+fun DietSnackbarHost(
+    hostState: SnackbarHostState,
+    modifier: Modifier = Modifier
+) {
+    SnackbarHost(
+        hostState = hostState,
+        modifier = modifier
+    ) { data ->
+        key(data) {
+            val dismissState = rememberSwipeToDismissBoxState(
+                confirmValueChange = { value ->
+                    if (value == SwipeToDismissBoxValue.StartToEnd || value == SwipeToDismissBoxValue.EndToStart) {
+                        data.dismiss()
+                        true
+                    } else {
+                        false
+                    }
+                }
+            )
+            SwipeToDismissBox(
+                state = dismissState,
+                backgroundContent = {},
+                enableDismissFromStartToEnd = true,
+                enableDismissFromEndToStart = true
+            ) {
+                Snackbar(
+                    modifier = Modifier.padding(12.dp),
+                    containerColor = Color(0xFF10261A),
+                    contentColor = Color.White,
+                    actionContentColor = DietColors.SoftGreenBg,
+                    action = data.visuals.actionLabel?.let { actionLabel ->
+                        {
+                            TextButton(onClick = { data.performAction() }) {
+                                Text(
+                                    text = actionLabel,
+                                    color = DietColors.SoftGreenBg,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                ) {
+                    Text(
+                        text = data.visuals.message,
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodyMedium.copy(color = Color.White)
+                    )
+                }
+            }
+        }
     }
 }

@@ -22,6 +22,12 @@ enum class PlanStatus {
     INFEASIBLE
 }
 
+enum class ShelfLifeCategory {
+    SHORT,
+    MEDIUM,
+    LONG
+}
+
 // ==================== Auth ====================
 
 data class RegisterRequest(
@@ -113,11 +119,21 @@ data class ProductResponse(
     val proteinPer100g: Double,
     val fatPer100g: Double,
     val carbsPer100g: Double,
+    val fiberPer100g: Double = 0.0,
     val priceUpdatedAt: String?,
     val source: String?,
     @SerializedName("isPriceStale")
-    val isPriceStale: Boolean = false
-)
+    val isPriceStale: Boolean = false,
+    @SerializedName("isPerishable")
+    val isPerishable: Boolean = false,
+    val shelfLifeCategory: ShelfLifeCategory? = null,
+    val displayUnit: String = "г",
+    val unitWeightG: Int = 1,
+    val allergenTags: List<String> = emptyList()
+) {
+    fun effectiveShelfLife(): ShelfLifeCategory =
+        shelfLifeCategory ?: if (isPerishable) ShelfLifeCategory.SHORT else ShelfLifeCategory.LONG
+}
 
 data class RecipeIngredientResponse(
     val productId: Long,
@@ -137,6 +153,7 @@ data class RecipeResponse(
     val protein: Double,
     val fat: Double,
     val carbs: Double,
+    val fiberG: Double = 0.0,
     val ingredients: List<RecipeIngredientResponse> = emptyList()
 )
 
@@ -175,7 +192,26 @@ data class MealPlanItemResponse(
     val calories: Double,
     val protein: Double,
     val fat: Double,
-    val carbs: Double
+    val carbs: Double,
+    val fiberG: Double = 0.0,
+    val ingredientAdjustments: Map<Long, Int> = emptyMap()
+)
+
+data class MealPlanDayResponse(
+    val dayOfWeek: Int,
+    val calories: Double,
+    val protein: Double,
+    val fat: Double,
+    val carbs: Double,
+    val fiberG: Double = 0.0
+)
+
+data class CarryOverLeftoversResponse(
+    val planId: Long,
+    val alreadyCarriedOver: Boolean = false,
+    val carriedItemsCount: Int = 0,
+    val totalCarriedGrams: Int = 0,
+    val pantry: List<PantryItemResponse> = emptyList()
 )
 
 data class ShoppingCartItemResponse(
@@ -190,8 +226,16 @@ data class ShoppingCartItemResponse(
     val leftoverG: Int,
     val totalCostUah: Double,
     @SerializedName("isPriceStale")
-    val isPriceStale: Boolean = false
-)
+    val isPriceStale: Boolean = false,
+    @SerializedName("isPerishable")
+    val isPerishable: Boolean = false,
+    val shelfLifeCategory: ShelfLifeCategory? = null,
+    val displayUnit: String = "г",
+    val unitWeightG: Int = 1
+) {
+    fun effectiveShelfLife(): ShelfLifeCategory =
+        shelfLifeCategory ?: if (isPerishable) ShelfLifeCategory.SHORT else ShelfLifeCategory.LONG
+}
 
 data class MealPlanSummaryResponse(
     val id: Long,
@@ -211,14 +255,20 @@ data class MealPlanResponse(
     val startDate: String,
     val status: PlanStatus,
     val totalCostUah: Double,
+    val budgetLimitUah: Double? = null,
     val avgCalories: Double,
     val avgProtein: Double,
     val avgFat: Double,
     val avgCarbs: Double,
+    val avgDailyFiberG: Double = 0.0,
+    val avgDailyTefKcal: Double = 0.0,
+    val avgDailyEffectiveKcal: Double = 0.0,
     val totalCookTimeMin: Int,
+    val leftoversCarriedOver: Boolean = false,
     val warnings: List<PlanWarningDto> = emptyList(),
     val infeasibilityReport: InfeasibilityReportDto? = null,
     val items: List<MealPlanItemResponse> = emptyList(),
+    val days: List<MealPlanDayResponse> = emptyList(),
     val shoppingCart: List<ShoppingCartItemResponse> = emptyList(),
     val createdAt: String? = null
 )
@@ -250,6 +300,8 @@ data class SwapPreviewResponse(
     val currentTotalLeftoverG: Int,
     val newTotalLeftoverG: Int,
     val deltaTotalLeftoverG: Int,
+    val perishableLeftoverGrams: Int = 0,
+    val perishableLeftoverDeltaGrams: Int = 0,
     val exceedsBudget: Boolean,
     val projectedCart: List<ShoppingCartItemResponse> = emptyList()
 )

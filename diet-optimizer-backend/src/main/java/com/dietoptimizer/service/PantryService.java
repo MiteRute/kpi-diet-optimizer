@@ -37,7 +37,7 @@ public class PantryService {
     @Transactional
     public List<PantryItemResponse> updatePantry(Long userId, PantryUpdateRequest request) {
         User user = userRepository.findById(userId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Користувача не знайдено"));
 
         // Deduplicate by productId (last value wins) and discard 0g items
         Map<Long, Integer> quantityByProductId = new LinkedHashMap<>();
@@ -54,7 +54,7 @@ public class PantryService {
 
         for (Long productId : quantityByProductId.keySet()) {
             if (!productsById.containsKey(productId)) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown productId: " + productId);
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Невідомий продукт: " + productId);
             }
         }
 
@@ -74,6 +74,11 @@ public class PantryService {
         return pantryItemRepository.findByUserIdOrderByProductNameAsc(userId).stream()
                 .map(this::toResponse)
                 .toList();
+    }
+
+    @Transactional
+    public void clearPantry(Long userId) {
+        pantryItemRepository.deleteByUserId(userId);
     }
 
     private PantryItemResponse toResponse(PantryItem item) {

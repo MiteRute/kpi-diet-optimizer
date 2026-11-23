@@ -1,10 +1,14 @@
 package com.dietoptimizer.model;
 
+import com.dietoptimizer.model.enums.ShelfLifeCategory;
 import jakarta.persistence.*;
 import lombok.*;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 
 @Entity
 @Table(name = "products")
@@ -40,10 +44,45 @@ public class Product {
     @Column(name = "carbs_per_100g", nullable = false, precision = 6, scale = 2)
     private BigDecimal carbsPer100g;
 
+    @Column(name = "fiber_per_100g", nullable = false, precision = 6, scale = 2)
+    @Builder.Default
+    private BigDecimal fiberPer100g = BigDecimal.ZERO;
+
+    @Column(name = "allergen_tags", nullable = false, length = 128)
+    @Builder.Default
+    private String allergenTagsRaw = "";
+
     @Column(name = "price_updated_at", nullable = false)
     private LocalDateTime priceUpdatedAt;
 
     @Column(nullable = false, length = 50)
     @Builder.Default
     private String source = "SILPO_SNAPSHOT";
+
+    @Column(name = "is_perishable", nullable = false)
+    @Builder.Default
+    private Boolean isPerishable = false;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "shelf_life_category", nullable = false, length = 16)
+    @Builder.Default
+    private ShelfLifeCategory shelfLifeCategory = ShelfLifeCategory.SHORT;
+
+    @Column(name = "display_unit", nullable = false, length = 16)
+    @Builder.Default
+    private String displayUnit = "г";
+
+    @Column(name = "unit_weight_g", nullable = false)
+    @Builder.Default
+    private Integer unitWeightG = 1;
+
+    public List<String> getAllergenTags() {
+        if (allergenTagsRaw == null || allergenTagsRaw.isBlank()) {
+            return Collections.emptyList();
+        }
+        return Arrays.stream(allergenTagsRaw.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .toList();
+    }
 }

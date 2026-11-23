@@ -8,6 +8,8 @@ import com.dietoptimizer.model.Recipe;
 import com.dietoptimizer.model.RecipeIngredient;
 import com.dietoptimizer.model.enums.MealType;
 import com.dietoptimizer.model.enums.PrepType;
+import com.dietoptimizer.model.enums.ShelfLifeCategory;
+import com.dietoptimizer.optimization.NutritionCalculator;
 import com.dietoptimizer.price.PriceProvider;
 import com.dietoptimizer.repository.ProductRepository;
 import com.dietoptimizer.repository.RecipeRepository;
@@ -19,6 +21,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -51,42 +54,66 @@ public class CatalogService {
     }
 
     public MacroTotals computeRecipeMacros(Recipe recipe) {
-        BigDecimal cal = BigDecimal.ZERO;
+        return computeRecipeMacros(recipe, Map.of());
+    }
+
+    public MacroTotals computeRecipeMacros(Recipe recipe, Map<Long, Integer> extraGramsByProductId) {
         BigDecimal prot = BigDecimal.ZERO;
         BigDecimal fat = BigDecimal.ZERO;
         BigDecimal carbs = BigDecimal.ZERO;
+        BigDecimal fiber = BigDecimal.ZERO;
         BigDecimal hundred = BigDecimal.valueOf(100);
 
         for (RecipeIngredient ing : recipe.getIngredients()) {
             Product p = ing.getProduct();
-            BigDecimal factor = BigDecimal.valueOf(ing.getAmountG()).divide(hundred, 6, RoundingMode.HALF_UP);
-            cal = cal.add(p.getCaloriesPer100g().multiply(factor));
+            int extraG = extraGramsByProductId == null ? 0 : extraGramsByProductId.getOrDefault(p.getId(), 0);
+            int totalAmountG = ing.getAmountG() + Math.max(0, extraG);
+            BigDecimal factor = BigDecimal.valueOf(totalAmountG).divide(hundred, 6, RoundingMode.HALF_UP);
+            BigDecimal prodFiber = NutritionCalculator.clampFiber(p.getCarbsPer100g(), p.getFiberPer100g());
             prot = prot.add(p.getProteinPer100g().multiply(factor));
             fat = fat.add(p.getFatPer100g().multiply(factor));
             carbs = carbs.add(p.getCarbsPer100g().multiply(factor));
+            fiber = fiber.add(prodFiber.multiply(factor));
         }
 
+        BigDecimal cal = NutritionCalculator.calculateCalories(prot, fat, carbs, fiber);
+
         return new MacroTotals(
-                cal.setScale(2, RoundingMode.HALF_UP),
+                cal,
                 prot.setScale(2, RoundingMode.HALF_UP),
                 fat.setScale(2, RoundingMode.HALF_UP),
-                carbs.setScale(2, RoundingMode.HALF_UP)
+                carbs.setScale(2, RoundingMode.HALF_UP),
+                fiber.setScale(2, RoundingMode.HALF_UP)
         );
     }
 
     private ProductResponse toProductResponse(Product p) {
+        ShelfLifeCategory shelfLife = p.getShelfLifeCategory() != null
+                ? p.getShelfLifeCategory()
+                : (Boolean.TRUE.equals(p.getIsPerishable()) ? ShelfLifeCategory.SHORT : ShelfLifeCategory.LONG);
+        BigDecimal fiberPer100g = NutritionCalculator.clampFiber(p.getCarbsPer100g(), p.getFiberPer100g())
+                .setScale(2, RoundingMode.HALF_UP);
+        BigDecimal caloriesPer100g = NutritionCalculator.calculateCalories(
+                p.getProteinPer100g(), p.getFatPer100g(), p.getCarbsPer100g(), fiberPer100g
+        );
         return new ProductResponse(
                 p.getId(),
                 p.getName(),
                 p.getPackageSizeG(),
                 p.getPriceUah(),
-                p.getCaloriesPer100g(),
+                caloriesPer100g,
                 p.getProteinPer100g(),
                 p.getFatPer100g(),
                 p.getCarbsPer100g(),
+                fiberPer100g,
                 p.getPriceUpdatedAt(),
                 p.getSource(),
-                priceProvider.isPriceStale(p)
+                priceProvider.isPriceStale(p),
+                shelfLife == ShelfLifeCategory.SHORT,
+                shelfLife,
+                p.getDisplayUnit() != null ? p.getDisplayUnit() : "г",
+                p.getUnitWeightG() != null && p.getUnitWeightG() > 0 ? p.getUnitWeightG() : 1,
+                p.getAllergenTags()
         );
     }
 
@@ -112,6 +139,7 @@ public class CatalogService {
                 macros.protein(),
                 macros.fat(),
                 macros.carbs(),
+                macros.fiber(),
                 ingredients
         );
     }
@@ -120,6 +148,7 @@ public class CatalogService {
             BigDecimal calories,
             BigDecimal protein,
             BigDecimal fat,
-            BigDecimal carbs
+            BigDecimal carbs,
+            BigDecimal fiber
     ) {}
 }

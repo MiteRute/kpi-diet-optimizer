@@ -8,6 +8,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
@@ -34,5 +35,12 @@ public class PantryController {
             @Valid @RequestBody PantryUpdateRequest request
     ) {
         return pantryService.updatePantry(principal.getId(), request);
+    }
+
+    @DeleteMapping
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "Clear all home pantry items for current user")
+    public void clearPantry(@AuthenticationPrincipal UserPrincipal principal) {
+        pantryService.clearPantry(principal.getId());
     }
 }

@@ -55,6 +55,13 @@ public class MealPlan {
     @Column(name = "warnings_json", columnDefinition = "TEXT")
     private String warningsJson;
 
+    @Column(name = "leftovers_carried_over", nullable = false)
+    @Builder.Default
+    private Boolean leftoversCarriedOver = false;
+
+    @Column(name = "budget_limit_uah", precision = 10, scale = 2)
+    private BigDecimal budgetLimitUah;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     @Builder.Default
     private LocalDateTime createdAt = LocalDateTime.now();

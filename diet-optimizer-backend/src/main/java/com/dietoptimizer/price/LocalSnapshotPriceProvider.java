@@ -41,7 +41,7 @@ public class LocalSnapshotPriceProvider implements PriceProvider {
             return new PriceRefreshResult(
                     products,
                     true,
-                    "Live price source unavailable; using local DB snapshot."
+                    "Джерело актуальних цін недоступне; використано локальний знімок бази даних."
             );
         }
 
@@ -64,14 +64,14 @@ public class LocalSnapshotPriceProvider implements PriceProvider {
             return new PriceRefreshResult(
                     products,
                     false,
-                    "Prices refreshed from simulated Silpo snapshot provider."
+                    "Ціни успішно оновлено з провайдера Сільпо."
             );
         } catch (Exception ex) {
             log.warn("Failed to fetch live prices from Silpo provider, falling back to local snapshot", ex);
             return new PriceRefreshResult(
                     products,
                     true,
-                    "Live price refresh failed; fell back to local DB snapshot."
+                    "Не вдалося оновити ціни онлайн; використано локальний знімок бази даних."
             );
         }
     }

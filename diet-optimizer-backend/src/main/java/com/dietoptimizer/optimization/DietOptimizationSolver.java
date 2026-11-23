@@ -5,6 +5,7 @@ import com.dietoptimizer.dto.plan.PlanWarningDto;
 import com.dietoptimizer.model.enums.MealType;
 import com.dietoptimizer.model.enums.PlanStatus;
 import com.dietoptimizer.model.enums.PrepType;
+import com.dietoptimizer.model.enums.ShelfLifeCategory;
 import com.dietoptimizer.optimization.DietOptimizationInput.IngredientData;
 import com.dietoptimizer.optimization.DietOptimizationInput.ProductData;
 import com.dietoptimizer.optimization.DietOptimizationInput.RecipeData;
@@ -45,7 +46,7 @@ public class DietOptimizationSolver {
             case 3 -> List.of(MealType.BREAKFAST, MealType.LUNCH, MealType.DINNER);
             case 4 -> List.of(MealType.BREAKFAST, MealType.LUNCH, MealType.SNACK, MealType.DINNER);
             case 5 -> List.of(MealType.BREAKFAST, MealType.SNACK, MealType.LUNCH, MealType.SNACK, MealType.DINNER);
-            default -> throw new IllegalArgumentException("mealsPerDay must be between 3 and 5, got: " + mealsPerDay);
+            default -> throw new IllegalArgumentException("Кількість прийомів їжі має бути від 3 до 5, отримано: " + mealsPerDay);
         };
     }
 
@@ -112,12 +113,12 @@ public class DietOptimizationSolver {
         log.info("Primary CP-SAT solve finished with status={} in {}s", status, solver.wallTime());
 
         if (status == CpSolverStatus.OPTIMAL || status == CpSolverStatus.FEASIBLE) {
-            return extractFeasibleResult(input, slotTypes, primary, solver, productById, nutritionByRecipeId);
+            return extractFeasibleResult(input, slotTypes, primary, solver, nutritionByRecipeId);
         }
 
         // Infeasibility diagnosis: run second fast solve without weekly budget hard constraint
         InfeasibilityReportDto report = diagnoseInfeasibility(
-                input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts, nutritionByRecipeId, status
+                input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts, nutritionByRecipeId
         );
         return DietOptimizationResult.infeasible(report);
     }
@@ -151,18 +152,15 @@ public class DietOptimizationSolver {
             }
         }
 
-        // Decision variables p[i] in [0..50] for packages to buy
+        // Precompute ingredient usage expressions & upper bounds per product
         int numProducts = activeProducts.size();
-        IntVar[] p = new IntVar[numProducts];
         Map<Long, Integer> productIndexById = new HashMap<>();
         for (int i = 0; i < numProducts; i++) {
-            ProductData prod = activeProducts.get(i);
-            productIndexById.put(prod.id(), i);
-            p[i] = model.newIntVar(0, MAX_PACKAGES_PER_PRODUCT, "p_" + prod.id());
+            productIndexById.put(activeProducts.get(i).id(), i);
         }
 
-        // Precompute ingredient usage expressions per product
         LinearExprBuilder[] neededBuilders = new LinearExprBuilder[numProducts];
+        long[] maxPossibleNeed = new long[numProducts];
         for (int i = 0; i < numProducts; i++) {
             neededBuilders[i] = LinearExpr.newBuilder();
         }
@@ -170,27 +168,74 @@ public class DietOptimizationSolver {
         for (int d = 0; d < DAYS; d++) {
             for (int s = 0; s < numSlots; s++) {
                 RecipeData[] candidates = slotCandidates[s];
+                long[] maxSlotNeed = new long[numProducts];
                 for (int k = 0; k < candidates.length; k++) {
                     for (IngredientData ing : candidates[k].ingredients()) {
                         Integer prodIdx = productIndexById.get(ing.productId());
                         if (prodIdx != null) {
                             neededBuilders[prodIdx].addTerm(x[d][s][k], ing.amountG());
+                            if (ing.amountG() > maxSlotNeed[prodIdx]) {
+                                maxSlotNeed[prodIdx] = ing.amountG();
+                            }
                         }
                     }
+                }
+                for (int i = 0; i < numProducts; i++) {
+                    maxPossibleNeed[i] += maxSlotNeed[i];
                 }
             }
         }
 
+        // Decision variables p[i] for packages to buy (at least [0..50], expanded safely for small loose steps)
+        IntVar[] p = new IntVar[numProducts];
+        long[] maxPkgsPerProduct = new long[numProducts];
+        for (int i = 0; i < numProducts; i++) {
+            ProductData prod = activeProducts.get(i);
+            long minNeededUpper = (maxPossibleNeed[i] + prod.packageSizeG() - 1) / prod.packageSizeG();
+            long maxPkgs = Math.max(MAX_PACKAGES_PER_PRODUCT, minNeededUpper);
+            maxPkgsPerProduct[i] = maxPkgs;
+            p[i] = model.newIntVar(0, maxPkgs, "p_" + prod.id());
+        }
+
+        LinearExpr[] neededExprs = new LinearExpr[numProducts];
+        IntVar[] deficitVars = new IntVar[numProducts];
+
         // Hard constraint 2: Packaging & Pantry
-        // p[i] * package_size_g[i] + pantry_g[i] >= sum_{d,s,k}(x[d][s][k] * amount_g[r][i])
+        // deficit[i] = max(0, needed[i] - pantry[i]); p[i] * package_size_g[i] >= deficit[i]
         for (int i = 0; i < numProducts; i++) {
             ProductData prod = activeProducts.get(i);
             long pantryG = Math.max(0, pantryMap.getOrDefault(prod.id(), 0));
-            LinearExpr supply = LinearExpr.newBuilder()
-                    .addTerm(p[i], prod.packageSizeG())
-                    .add(pantryG)
-                    .build();
-            model.addGreaterOrEqual(supply, neededBuilders[i].build());
+            neededExprs[i] = neededBuilders[i].build();
+
+            if (!enforceBudgetAndFullObjective) {
+                LinearExpr supply = LinearExpr.newBuilder()
+                        .addTerm(p[i], prod.packageSizeG())
+                        .add(pantryG)
+                        .build();
+                model.addGreaterOrEqual(supply, neededExprs[i]);
+            } else {
+                long upperDeficit = Math.max(0L, maxPossibleNeed[i] - pantryG);
+                if (pantryG == 0L) {
+                    LinearExpr supply = LinearExpr.newBuilder()
+                            .addTerm(p[i], prod.packageSizeG())
+                            .build();
+                    model.addGreaterOrEqual(supply, neededExprs[i]);
+                } else {
+                    deficitVars[i] = model.newIntVar(0, upperDeficit, "def_" + prod.id());
+                    LinearExpr neededMinusPantry = LinearExpr.newBuilder()
+                            .add(neededExprs[i])
+                            .add(-pantryG)
+                            .build();
+                    model.addMaxEquality(
+                            deficitVars[i],
+                            new LinearArgument[]{LinearExpr.constant(0), neededMinusPantry}
+                    );
+                    model.addGreaterOrEqual(
+                            LinearExpr.newBuilder().addTerm(p[i], prod.packageSizeG()).build(),
+                            deficitVars[i]
+                    );
+                }
+            }
         }
 
         // Total cart cost expression in kopiyky
@@ -203,7 +248,7 @@ public class DietOptimizationSolver {
         if (!enforceBudgetAndFullObjective) {
             // Diagnostic mode: NO budget constraint, minimize ONLY total cart cost
             model.minimize(totalCostKopExpr);
-            return new SolveContext(model, x, slotCandidates, p, activeProducts, totalCostKopExpr);
+            return new SolveContext(model, x, slotCandidates, p, activeProducts);
         }
 
         // Hard constraint 3: Weekly Budget
@@ -216,16 +261,96 @@ public class DietOptimizationSolver {
         // Build multi-objective weighted sum of normalized integer penalties
         LinearExprBuilder objective = LinearExpr.newBuilder();
 
-        // 1) Cost penalty (priority_cost 1..5)
+        // 1) Cost penalty (priority_cost 1..5):
+        // Weekly budget is already a hard constraint; keep cost weight balanced so the solver
+        // does not sacrifice calorie/macro accuracy just to save a few hryvnias within budget.
         long budgetRef = Math.max(10_000L, maxWeeklyBudgetKop);
-        long costWeightPerKop = Math.max(1L, (input.priorityCost() * NORM_SCALE) / budgetRef);
+        long costWeightPerKop = Math.max(1L, (input.priorityCost() * 350_000L) / budgetRef);
         objective.addWeightedSum(new LinearArgument[]{totalCostKopExpr}, new long[]{costWeightPerKop});
 
-        // 2) Calories & Macros daily penalties (priority_macros 1..5)
-        long calWeight = Math.max(1L, (input.priorityMacros() * NORM_SCALE) / (DAYS * Math.max(200L, input.targetCalories())));
-        long protWeight = Math.max(1L, (input.priorityMacros() * NORM_SCALE * 2) / (DAYS * Math.max(30L, input.maxProtein())));
-        long fatWeight = Math.max(1L, (input.priorityMacros() * NORM_SCALE * 2) / (DAYS * Math.max(20L, input.maxFat())));
-        long carbsWeight = Math.max(1L, (input.priorityMacros() * NORM_SCALE * 2) / (DAYS * Math.max(50L, input.maxCarbs())));
+        // 1b) Three-tier shelf-life leftover & distinct-SKU consolidation penalties:
+        // - SHORT (2-6 days): minimal symbolic penalty on absorbable micro-leftovers (<= min(50g, 15% pkg),
+        //   unless sold in pieces 'шт'), strong linear penalty up to 30% of package size, and progressive
+        //   excess penalty above 30% of package size + moderate per-SKU penalty (usedPerishable[i]).
+        // - MEDIUM (1-3 weeks): moderate linear penalty (avoid unnecessary extra packs without panicking over 4-6 eggs).
+        // - LONG (grains, frozen, canned, oils): minimal symbolic penalty.
+        long shortMicroPenaltyPerGram = 15L;
+        long shortBasePenaltyPerGram = 190L + input.priorityCost() * 55L;
+        long shortExcessPenaltyPerGram = 220L + input.priorityCost() * 65L;
+        long shortSkuPenalty = 35_000L + input.priorityCost() * 15_000L;
+        long mediumPerGramPenalty = 45L + input.priorityCost() * 15L;
+        long longPerGramPenalty = 5L;
+
+        for (int i = 0; i < numProducts; i++) {
+            ProductData prod = activeProducts.get(i);
+            ShelfLifeCategory shelfLife = effectiveShelfLife(prod);
+            LinearExprBuilder leftoverBuilder = LinearExpr.newBuilder()
+                    .addTerm(p[i], prod.packageSizeG());
+            if (deficitVars[i] != null) {
+                leftoverBuilder.addTerm(deficitVars[i], -1);
+            } else {
+                leftoverBuilder.addTerm(neededExprs[i], -1);
+            }
+            LinearExpr leftoverExpr = leftoverBuilder.build();
+
+            if (shelfLife == ShelfLifeCategory.SHORT) {
+                long maxLeftover = maxPkgsPerProduct[i] * (long) prod.packageSizeG();
+                boolean isPieceUnit = "шт".equals(prod.displayUnit());
+                int microBase = isPieceUnit
+                        ? 0
+                        : Math.min(50, (int) Math.floor(0.15 * prod.packageSizeG()));
+                int highThreshold = Math.max(microBase, (int) Math.round(0.30 * prod.packageSizeG()));
+
+                IntVar leftoverVar = model.newIntVar(0, maxLeftover, "left_" + prod.id());
+                model.addEquality(leftoverVar, leftoverExpr);
+
+                IntVar excessAboveMicro = model.newIntVar(0, maxLeftover, "exMicro_" + prod.id());
+                if (isPieceUnit) {
+                    model.addEquality(excessAboveMicro, leftoverVar);
+                } else {
+                    // Absorbable micro-leftover threshold is min(50g, 15% of totalPurchasedGrams):
+                    // excessAboveMicro >= max(0, leftover - 50, leftover - 0.15 * packageSizeG * p[i])
+                    model.addGreaterOrEqual(
+                            excessAboveMicro,
+                            LinearExpr.newBuilder().add(leftoverVar).add(-50).build()
+                    );
+                    model.addGreaterOrEqual(
+                            LinearExpr.term(excessAboveMicro, 100),
+                            LinearExpr.newBuilder()
+                                    .addTerm(leftoverVar, 100)
+                                    .addTerm(p[i], -15L * prod.packageSizeG())
+                                    .build()
+                    );
+                }
+
+                IntVar excessAbove30Pct = model.newIntVar(0, maxLeftover, "exHigh_" + prod.id());
+                model.addGreaterOrEqual(
+                        excessAbove30Pct,
+                        LinearExpr.newBuilder().add(leftoverVar).add(-highThreshold).build()
+                );
+
+                objective.addTerm(leftoverVar, shortMicroPenaltyPerGram);
+                objective.addTerm(excessAboveMicro, shortBasePenaltyPerGram);
+                objective.addTerm(excessAbove30Pct, shortExcessPenaltyPerGram);
+
+                BoolVar usedPerishable = model.newBoolVar("usedPerish_" + prod.id());
+                model.addLessOrEqual(p[i], LinearExpr.term(usedPerishable, maxPkgsPerProduct[i]));
+                objective.addTerm(usedPerishable, shortSkuPenalty);
+            } else if (shelfLife == ShelfLifeCategory.MEDIUM) {
+                objective.addTerm(leftoverExpr, mediumPerGramPenalty);
+            } else {
+                objective.addTerm(leftoverExpr, longPerGramPenalty);
+            }
+        }
+
+        // 2) Calories & Macros daily penalties (priority_macros 1..5):
+        // Macro corridor bounds ([min..max] for protein, fat, carbs) carry higher marginal weight than calories
+        // so the solver strictly stays inside user P/F/C bounds (e.g. fat 50-75g) whenever mathematically feasible,
+        // while still strongly tracking targetCalories (even 2500-3000 kcal) within available budget.
+        long calWeight = Math.max(1L, (input.priorityMacros() * 6_500_000L) / (DAYS * Math.max(200L, input.targetCalories())));
+        long protWeight = Math.max(1L, (input.priorityMacros() * 11_000_000L) / (DAYS * Math.max(30L, input.maxProtein())));
+        long fatWeight = Math.max(1L, (input.priorityMacros() * 11_000_000L) / (DAYS * Math.max(20L, input.maxFat())));
+        long carbsWeight = Math.max(1L, (input.priorityMacros() * 9_500_000L) / (DAYS * Math.max(50L, input.maxCarbs())));
 
         for (int d = 0; d < DAYS; d++) {
             LinearExprBuilder dayCal = LinearExpr.newBuilder();
@@ -279,9 +404,9 @@ public class DietOptimizationSolver {
         // 3) Cook time penalty (priority_time 1..5):
         // heavily penalize recipes where cook_time_min > max_cook_time_min, and gently minimize total cook time
         long maxTimeRef = Math.max(10L, input.maxCookTimeMin());
-        long gentleTimeWeight = Math.max(1L, (input.priorityTime() * 150_000L) / (DAYS * numSlots * maxTimeRef));
-        long excessTimeWeight = Math.max(1L, (input.priorityTime() * 1_500_000L) / (DAYS * numSlots * maxTimeRef));
-        long fixedCookViolationPenalty = input.priorityTime() * 200_000L;
+        long gentleTimeWeight = Math.max(1L, (input.priorityTime() * 80_000L) / (DAYS * numSlots * maxTimeRef));
+        long excessTimeWeight = Math.max(1L, (input.priorityTime() * 900_000L) / (DAYS * numSlots * maxTimeRef));
+        long fixedCookViolationPenalty = input.priorityTime() * 120_000L;
 
         for (int d = 0; d < DAYS; d++) {
             for (int s = 0; s < numSlots; s++) {
@@ -300,17 +425,29 @@ public class DietOptimizationSolver {
             }
         }
 
-        // 4) Variety penalty (priority_variety 1..5): penalize repeating the same recipe more than twice per week
-        long repeatPenalty = input.priorityVariety() * 180_000L;
+        // 4) Variety penalties (priority_variety 1..5):
+        // (a) penalize repeating the same recipe more than twice per week
+        // (b) soft penalty for scheduling the same recipe on 2 consecutive days (never causes false INFEASIBLE)
+        long repeatPenalty = input.priorityVariety() == 1 ? 45_000L : input.priorityVariety() * 95_000L;
+        long consecutiveDayPenalty = input.priorityVariety() == 1 ? 20_000L : input.priorityVariety() * 65_000L;
+
         Map<Long, List<BoolVar>> varsByRecipeId = new LinkedHashMap<>();
+        Map<Long, List<List<BoolVar>>> varsByRecipeAndDay = new LinkedHashMap<>();
         for (RecipeData r : eligibleRecipes) {
             varsByRecipeId.put(r.id(), new ArrayList<>());
+            List<List<BoolVar>> perDay = new ArrayList<>(DAYS);
+            for (int d = 0; d < DAYS; d++) {
+                perDay.add(new ArrayList<>());
+            }
+            varsByRecipeAndDay.put(r.id(), perDay);
         }
         for (int d = 0; d < DAYS; d++) {
             for (int s = 0; s < numSlots; s++) {
                 RecipeData[] candidates = slotCandidates[s];
                 for (int k = 0; k < candidates.length; k++) {
-                    varsByRecipeId.get(candidates[k].id()).add(x[d][s][k]);
+                    Long rId = candidates[k].id();
+                    varsByRecipeId.get(rId).add(x[d][s][k]);
+                    varsByRecipeAndDay.get(rId).get(d).add(x[d][s][k]);
                 }
             }
         }
@@ -326,10 +463,28 @@ public class DietOptimizationSolver {
                 model.addGreaterOrEqual(repeatExcess, usageSum.build());
                 objective.addTerm(repeatExcess, repeatPenalty);
             }
+
+            List<List<BoolVar>> perDay = varsByRecipeAndDay.get(entry.getKey());
+            for (int d = 0; d < DAYS - 1; d++) {
+                List<BoolVar> todayVars = perDay.get(d);
+                List<BoolVar> nextDayVars = perDay.get(d + 1);
+                if (!todayVars.isEmpty() && !nextDayVars.isEmpty()) {
+                    BoolVar consecutive = model.newBoolVar("consec_d" + d + "_r" + entry.getKey());
+                    for (BoolVar u : todayVars) {
+                        for (BoolVar v : nextDayVars) {
+                            model.addGreaterOrEqual(
+                                    consecutive,
+                                    LinearExpr.newBuilder().add(u).add(v).add(-1).build()
+                            );
+                        }
+                    }
+                    objective.addTerm(consecutive, consecutiveDayPenalty);
+                }
+            }
         }
 
         model.minimize(objective.build());
-        return new SolveContext(model, x, slotCandidates, p, activeProducts, totalCostKopExpr);
+        return new SolveContext(model, x, slotCandidates, p, activeProducts);
     }
 
     private DietOptimizationResult extractFeasibleResult(
@@ -337,10 +492,10 @@ public class DietOptimizationSolver {
             List<MealType> slotTypes,
             SolveContext ctx,
             CpSolver solver,
-            Map<Long, ProductData> productById,
             Map<Long, RecipeNutrition> nutritionByRecipeId
     ) {
-        List<SelectedMeal> selectedMeals = new ArrayList<>();
+        record ChosenSlot(int dayOfWeek, MealType mealType, int slotIndex, RecipeData recipe) {}
+        List<ChosenSlot> chosenSlots = new ArrayList<>();
         List<PlanWarningDto> warnings = new ArrayList<>();
         Map<Long, Integer> neededByProductId = new LinkedHashMap<>();
 
@@ -348,6 +503,7 @@ public class DietOptimizationSolver {
         BigDecimal totalProt = BigDecimal.ZERO;
         BigDecimal totalFat = BigDecimal.ZERO;
         BigDecimal totalCarbs = BigDecimal.ZERO;
+        BigDecimal totalFiber = BigDecimal.ZERO;
         int totalCookTime = 0;
 
         for (int d = 0; d < DAYS; d++) {
@@ -356,7 +512,7 @@ public class DietOptimizationSolver {
                 for (int k = 0; k < candidates.length; k++) {
                     if (solver.value(ctx.x[d][s][k]) == 1L) {
                         RecipeData chosen = candidates[k];
-                        selectedMeals.add(new SelectedMeal(d + 1, slotTypes.get(s), s, chosen.id()));
+                        chosenSlots.add(new ChosenSlot(d + 1, slotTypes.get(s), s, chosen));
                         totalCookTime += chosen.cookTimeMin();
 
                         RecipeNutrition nut = nutritionByRecipeId.get(chosen.id());
@@ -364,12 +520,13 @@ public class DietOptimizationSolver {
                         totalProt = totalProt.add(nut.proteinExact());
                         totalFat = totalFat.add(nut.fatExact());
                         totalCarbs = totalCarbs.add(nut.carbsExact());
+                        totalFiber = totalFiber.add(nut.fiberExact());
 
                         if (chosen.cookTimeMin() > input.maxCookTimeMin()) {
                             warnings.add(new PlanWarningDto(
                                     "COOK_TIME_EXCEEDED",
-                                    String.format("Day %d (%s): '%s' takes %d min (limit %d min).",
-                                            d + 1, slotTypes.get(s), chosen.name(),
+                                    String.format("День %d (%s): страва «%s» готується %d хв (ліміт %d хв).",
+                                            d + 1, mealTypeUk(slotTypes.get(s)), chosen.name(),
                                             chosen.cookTimeMin(), input.maxCookTimeMin()),
                                     d + 1,
                                     chosen.id(),
@@ -387,8 +544,11 @@ public class DietOptimizationSolver {
         }
 
         Map<Long, Integer> pantryMap = input.pantryGramsByProductId() == null ? Map.of() : input.pantryGramsByProductId();
+        Map<Integer, Map<Long, Integer>> adjustmentsBySlotIdx = new HashMap<>();
         List<CartLine> cartLines = new ArrayList<>();
+        List<String> staleProductNames = new ArrayList<>();
         BigDecimal totalCartCost = BigDecimal.ZERO;
+        BigDecimal hundred = BigDecimal.valueOf(100);
 
         for (int i = 0; i < ctx.activeProducts.size(); i++) {
             ProductData prod = ctx.activeProducts.get(i);
@@ -402,11 +562,64 @@ public class DietOptimizationSolver {
 
             int minRequiredPackages = deficit == 0 ? 0 : (deficit + prod.packageSizeG() - 1) / prod.packageSizeG();
             int solverPackages = (int) solver.value(ctx.p[i]);
-            // For zero-price products solver could pick > minRequiredPackages; clamp safely to minRequiredPackages
             int packagesToBuy = Math.max(minRequiredPackages, prod.priceKop() == 0 ? minRequiredPackages : solverPackages);
 
-            int totalProvided = packagesToBuy * prod.packageSizeG() + pantryUsed;
+            int totalPurchasedGrams = packagesToBuy * prod.packageSizeG();
+            int totalProvided = totalPurchasedGrams + pantryUsed;
             int leftover = totalProvided - totalNeeded;
+            ShelfLifeCategory shelfLife = effectiveShelfLife(prod);
+
+            // Post-processing: auto-absorb micro-leftovers (0 < leftover <= 50g AND <= 15% of totalPurchasedGrams)
+            // for SHORT shelf-life products not measured in discrete pieces ('шт').
+            if (shelfLife == ShelfLifeCategory.SHORT
+                    && !"шт".equals(prod.displayUnit())
+                    && leftover > 0
+                    && leftover <= 50
+                    && leftover * 100 <= 15 * totalPurchasedGrams) {
+                int bestSlotIdx = -1;
+                int bestPortionWeight = -1;
+                int bestIngredientAmount = -1;
+                for (int idx = 0; idx < chosenSlots.size(); idx++) {
+                    RecipeData recipe = chosenSlots.get(idx).recipe();
+                    int ingAmt = 0;
+                    for (IngredientData ing : recipe.ingredients()) {
+                        if (ing.productId().equals(prod.id())) {
+                            ingAmt = ing.amountG();
+                            break;
+                        }
+                    }
+                    if (ingAmt > 0) {
+                        if (recipe.portionWeightG() > bestPortionWeight
+                                || (recipe.portionWeightG() == bestPortionWeight && ingAmt > bestIngredientAmount)) {
+                            bestSlotIdx = idx;
+                            bestPortionWeight = recipe.portionWeightG();
+                            bestIngredientAmount = ingAmt;
+                        }
+                    }
+                }
+                if (bestSlotIdx >= 0) {
+                    adjustmentsBySlotIdx
+                            .computeIfAbsent(bestSlotIdx, k -> new LinkedHashMap<>())
+                            .merge(prod.id(), leftover, Integer::sum);
+
+                    BigDecimal factor = BigDecimal.valueOf(leftover).divide(hundred, 6, RoundingMode.HALF_UP);
+                    BigDecimal extraProt = prod.proteinPer100g().multiply(factor);
+                    BigDecimal extraFat = prod.fatPer100g().multiply(factor);
+                    BigDecimal extraCarbs = prod.carbsPer100g().multiply(factor);
+                    BigDecimal extraFiber = prod.effectiveFiberPer100g().multiply(factor);
+                    BigDecimal extraCal = NutritionCalculator.calculateCaloriesExact(extraProt, extraFat, extraCarbs, extraFiber);
+
+                    totalCal = totalCal.add(extraCal);
+                    totalProt = totalProt.add(extraProt);
+                    totalFat = totalFat.add(extraFat);
+                    totalCarbs = totalCarbs.add(extraCarbs);
+                    totalFiber = totalFiber.add(extraFiber);
+
+                    totalNeeded += leftover;
+                    leftover = 0;
+                }
+            }
+
             BigDecimal lineCost = prod.priceUah()
                     .multiply(BigDecimal.valueOf(packagesToBuy))
                     .setScale(2, RoundingMode.HALF_UP);
@@ -419,28 +632,52 @@ public class DietOptimizationSolver {
                     pantryUsed,
                     leftover,
                     lineCost,
-                    prod.isPriceStale()
+                    prod.isPriceStale(),
+                    shelfLife == ShelfLifeCategory.SHORT,
+                    shelfLife
             ));
 
             if (prod.isPriceStale() && packagesToBuy > 0) {
-                warnings.add(new PlanWarningDto(
-                        "STALE_PRICE",
-                        String.format("Price for '%s' is older than 7 days and may be outdated.", prod.name()),
-                        null,
-                        null,
-                        prod.id()
-                ));
+                staleProductNames.add(prod.name());
             }
         }
 
+        List<SelectedMeal> selectedMeals = new ArrayList<>(chosenSlots.size());
+        for (int idx = 0; idx < chosenSlots.size(); idx++) {
+            ChosenSlot cs = chosenSlots.get(idx);
+            Map<Long, Integer> adj = adjustmentsBySlotIdx.getOrDefault(idx, Map.of());
+            selectedMeals.add(new SelectedMeal(
+                    cs.dayOfWeek(),
+                    cs.mealType(),
+                    cs.slotIndex(),
+                    cs.recipe().id(),
+                    adj.isEmpty() ? Map.of() : Map.copyOf(adj)
+            ));
+        }
+
+        if (!staleProductNames.isEmpty()) {
+            warnings.add(buildConsolidatedStalePriceWarning(staleProductNames));
+        }
+
         BigDecimal daysBd = BigDecimal.valueOf(DAYS);
+        BigDecimal avgCalories = totalCal.divide(daysBd, 2, RoundingMode.HALF_UP);
+        BigDecimal avgProtein = totalProt.divide(daysBd, 2, RoundingMode.HALF_UP);
+        BigDecimal avgFat = totalFat.divide(daysBd, 2, RoundingMode.HALF_UP);
+        BigDecimal avgCarbs = totalCarbs.divide(daysBd, 2, RoundingMode.HALF_UP);
+        BigDecimal avgDailyFiberG = totalFiber.divide(daysBd, 2, RoundingMode.HALF_UP);
+        BigDecimal avgDailyTefKcal = NutritionCalculator.calculateTefKcal(avgProtein, avgFat, avgCarbs, avgDailyFiberG);
+        BigDecimal avgDailyEffectiveKcal = NutritionCalculator.calculateEffectiveKcal(avgCalories, avgDailyTefKcal);
+
         return new DietOptimizationResult(
                 PlanStatus.FEASIBLE,
                 totalCartCost.setScale(2, RoundingMode.HALF_UP),
-                totalCal.divide(daysBd, 2, RoundingMode.HALF_UP),
-                totalProt.divide(daysBd, 2, RoundingMode.HALF_UP),
-                totalFat.divide(daysBd, 2, RoundingMode.HALF_UP),
-                totalCarbs.divide(daysBd, 2, RoundingMode.HALF_UP),
+                avgCalories,
+                avgProtein,
+                avgFat,
+                avgCarbs,
+                avgDailyFiberG,
+                avgDailyTefKcal,
+                avgDailyEffectiveKcal,
                 totalCookTime,
                 selectedMeals,
                 cartLines,
@@ -449,14 +686,20 @@ public class DietOptimizationSolver {
         );
     }
 
+    private static ShelfLifeCategory effectiveShelfLife(ProductData prod) {
+        if (prod.shelfLifeCategory() != null) {
+            return prod.shelfLifeCategory();
+        }
+        return prod.isPerishable() ? ShelfLifeCategory.SHORT : ShelfLifeCategory.LONG;
+    }
+
     private InfeasibilityReportDto diagnoseInfeasibility(
             DietOptimizationInput input,
             List<MealType> slotTypes,
             Map<MealType, List<RecipeData>> recipesByMealType,
             List<RecipeData> eligibleRecipes,
             List<ProductData> activeProducts,
-            Map<Long, RecipeNutrition> nutritionByRecipeId,
-            CpSolverStatus primaryStatus
+            Map<Long, RecipeNutrition> nutritionByRecipeId
     ) {
         // Second fast solve without the weekly budget constraint, minimizing ONLY total cart cost
         SolveContext diag = buildModel(
@@ -486,13 +729,13 @@ public class DietOptimizationSolver {
                     .setScale(0, RoundingMode.CEILING);
 
             String primaryReason = String.format(
-                    "Weekly budget of %s UAH is too low to satisfy all meal slots with current filters. Estimated minimum feasible budget is %s UAH.",
+                    "Тижневого бюджету %s ₴ недостатньо для формування плану з поточними обмеженнями. Мінімальний орієнтовний бюджет — %s ₴.",
                     input.maxWeeklyBudgetUah().setScale(2, RoundingMode.HALF_UP),
                     estimatedMinBudget
             );
 
             suggestions.add(String.format(
-                    "Increase weekly budget to at least %s UAH (recommended ~%s UAH for better macros and variety).",
+                    "Збільште тижневий бюджет щонайменше до %s ₴ (рекомендовано ~%s ₴ для кращого балансу КБЖВ та різноманітності).",
                     estimatedMinBudget, suggestedBudget
             ));
             addContextualSuggestions(input, suggestions);
@@ -506,8 +749,8 @@ public class DietOptimizationSolver {
             );
         }
 
-        String primaryReason = "No feasible 7-day meal plan could be constructed even without a budget limit (solver status: " + primaryStatus + ").";
-        suggestions.add("Relax product exclusions or allow more preparation types.");
+        String primaryReason = "Не вдалося скласти допустимий план на 7 днів навіть без обмеження бюджету через надто жорсткі фільтри.";
+        suggestions.add("Послабте обмеження на виключені продукти або дозвольте більше типів приготування.");
         addContextualSuggestions(input, suggestions);
 
         return new InfeasibilityReportDto(
@@ -524,16 +767,16 @@ public class DietOptimizationSolver {
             List<MealType> missingMealTypes
     ) {
         String missingNames = missingMealTypes.stream()
-                .map(Enum::name)
+                .map(DietOptimizationSolver::mealTypeUk)
                 .collect(Collectors.joining(", "));
-        String primaryReason = "No eligible recipes remain for required meal type(s): " + missingNames
-                + " after applying excluded products and allowed preparation type filters.";
+        String primaryReason = "Не залишилося жодного придатного рецепта для прийомів їжі: " + missingNames
+                + " після застосування фільтрів виключених продуктів і типів приготування.";
 
         List<String> secondaryFactors = collectSecondaryFactors(input);
         List<String> suggestions = new ArrayList<>();
         addContextualSuggestions(input, suggestions);
         if (suggestions.isEmpty()) {
-            suggestions.add("Reduce excluded products or enable all preparation types (READY_MADE, SEMI_FINISHED, FROM_SCRATCH).");
+            suggestions.add("Зменште список виключених продуктів або дозвольте всі типи приготування (Готова їжа, Напівфабрикати, Приготування з нуля).");
         }
 
         return new InfeasibilityReportDto(
@@ -548,21 +791,21 @@ public class DietOptimizationSolver {
     private List<String> collectSecondaryFactors(DietOptimizationInput input) {
         List<String> factors = new ArrayList<>();
         if (input.excludedProductIds() != null && !input.excludedProductIds().isEmpty()) {
-            factors.add("Excluded " + input.excludedProductIds().size() + " product(s), reducing affordable recipe options.");
+            factors.add("Виключено продуктів: " + input.excludedProductIds().size() + ", що звужує вибір доступних страв.");
         }
         Set<PrepType> allowed = input.allowedPrepTypes() == null ? Set.of() : input.allowedPrepTypes();
         if (allowed.size() < PrepType.values().length) {
             List<String> disallowed = Arrays.stream(PrepType.values())
                     .filter(pt -> !allowed.contains(pt))
-                    .map(Enum::name)
+                    .map(DietOptimizationSolver::prepTypeUk)
                     .toList();
-            factors.add("Restricted preparation types (disallowed: " + String.join(", ", disallowed) + ").");
+            factors.add("Обмежено типи приготування (вимкнено: " + String.join(", ", disallowed) + ").");
         }
         if (input.maxCookTimeMin() < 20) {
-            factors.add("Strict cooking time limit (" + input.maxCookTimeMin() + " min) limits lower-cost home-cooked dishes.");
+            factors.add("Жорсткий ліміт часу приготування (" + input.maxCookTimeMin() + " хв) обмежує вибір дешевших домашніх страв.");
         }
         if (input.mealsPerDay() >= 5) {
-            factors.add("High number of meals per day (" + input.mealsPerDay() + ") increases total weekly ingredient demand.");
+            factors.add("Велика кількість прийомів їжі на день (" + input.mealsPerDay() + ") підвищує тижневу потребу в продуктах.");
         }
         return factors;
     }
@@ -570,44 +813,80 @@ public class DietOptimizationSolver {
     private void addContextualSuggestions(DietOptimizationInput input, List<String> suggestions) {
         Set<PrepType> allowed = input.allowedPrepTypes() == null ? Set.of() : input.allowedPrepTypes();
         if (!allowed.contains(PrepType.FROM_SCRATCH)) {
-            suggestions.add("Allow FROM_SCRATCH recipes — home-cooked meals are typically more budget-friendly.");
+            suggestions.add("Дозвольте тип «Приготування з нуля» — домашні страви зазвичай помітно дешевші.");
         }
         if (!allowed.contains(PrepType.SEMI_FINISHED) || !allowed.contains(PrepType.READY_MADE)) {
-            suggestions.add("Allow SEMI_FINISHED and READY_MADE options to expand available recipes.");
+            suggestions.add("Дозвольте «Напівфабрикати» та «Готову їжу», щоб розширити перелік доступних рецептів.");
         }
         if (input.excludedProductIds() != null && !input.excludedProductIds().isEmpty()) {
-            suggestions.add("Review excluded products to make more low-cost staple recipes eligible.");
+            suggestions.add("Перегляньте список виключених продуктів, щоб відкрити більше базових рецептів.");
         }
         if (input.mealsPerDay() > 3) {
-            suggestions.add("Consider reducing mealsPerDay from " + input.mealsPerDay() + " to " + (input.mealsPerDay() - 1) + ".");
+            suggestions.add("Спробуйте зменшити кількість прийомів їжі на день з " + input.mealsPerDay() + " до " + (input.mealsPerDay() - 1) + ".");
         }
         if (input.pantryGramsByProductId() == null || input.pantryGramsByProductId().isEmpty()) {
-            suggestions.add("Add existing ingredients you already have at home to your pantry to lower cart cost.");
+            suggestions.add("Додайте наявні вдома продукти в розділ «Домашні запаси», щоб зменшити вартість кошика.");
         }
     }
 
+    public static PlanWarningDto buildConsolidatedStalePriceWarning(List<String> staleProductNames) {
+        int count = staleProductNames.size();
+        String word;
+        if (count % 10 == 1 && count % 100 != 11) {
+            word = "товар";
+        } else if (count % 10 >= 2 && count % 10 <= 4 && (count % 100 < 12 || count % 100 > 14)) {
+            word = "товари";
+        } else {
+            word = "товарів";
+        }
+        String prefix = count == 1 ? "Ціна на 1 товар не оновлювалася понад 7 днів: "
+                : String.format("Ціни на %d %s не оновлювалися понад 7 днів: ", count, word);
+        String msg = prefix + String.join(", ", staleProductNames) + ".";
+        return new PlanWarningDto("STALE_PRICE", msg, null, null, null);
+    }
+
+    public static String mealTypeUk(MealType mealType) {
+        return switch (mealType) {
+            case BREAKFAST -> "Сніданок";
+            case LUNCH -> "Обід";
+            case DINNER -> "Вечеря";
+            case SNACK -> "Перекус";
+        };
+    }
+
+    public static String prepTypeUk(PrepType prepType) {
+        return switch (prepType) {
+            case READY_MADE -> "Готова їжа";
+            case SEMI_FINISHED -> "Напівфабрикати";
+            case FROM_SCRATCH -> "Приготування з нуля";
+        };
+    }
+
     private RecipeNutrition computeRecipeNutrition(RecipeData recipe, Map<Long, ProductData> productById) {
-        BigDecimal cal = BigDecimal.ZERO;
         BigDecimal prot = BigDecimal.ZERO;
         BigDecimal fat = BigDecimal.ZERO;
         BigDecimal carbs = BigDecimal.ZERO;
+        BigDecimal fiber = BigDecimal.ZERO;
         BigDecimal hundred = BigDecimal.valueOf(100);
 
         for (IngredientData ing : recipe.ingredients()) {
             ProductData prod = productById.get(ing.productId());
             if (prod == null) continue;
             BigDecimal factor = BigDecimal.valueOf(ing.amountG()).divide(hundred, 6, RoundingMode.HALF_UP);
-            cal = cal.add(prod.caloriesPer100g().multiply(factor));
             prot = prot.add(prod.proteinPer100g().multiply(factor));
             fat = fat.add(prod.fatPer100g().multiply(factor));
             carbs = carbs.add(prod.carbsPer100g().multiply(factor));
+            fiber = fiber.add(prod.effectiveFiberPer100g().multiply(factor));
         }
+
+        BigDecimal cal = NutritionCalculator.calculateCaloriesExact(prot, fat, carbs, fiber);
 
         return new RecipeNutrition(
                 cal.setScale(2, RoundingMode.HALF_UP),
                 prot.setScale(2, RoundingMode.HALF_UP),
                 fat.setScale(2, RoundingMode.HALF_UP),
                 carbs.setScale(2, RoundingMode.HALF_UP),
+                fiber.setScale(2, RoundingMode.HALF_UP),
                 cal.setScale(0, RoundingMode.HALF_UP).longValue(),
                 prot.setScale(0, RoundingMode.HALF_UP).longValue(),
                 fat.setScale(0, RoundingMode.HALF_UP).longValue(),
@@ -620,6 +899,7 @@ public class DietOptimizationSolver {
             BigDecimal proteinExact,
             BigDecimal fatExact,
             BigDecimal carbsExact,
+            BigDecimal fiberExact,
             long caloriesInt,
             long proteinInt,
             long fatInt,
@@ -631,7 +911,6 @@ public class DietOptimizationSolver {
             BoolVar[][][] x,
             RecipeData[][] slotCandidates,
             IntVar[] p,
-            List<ProductData> activeProducts,
-            LinearExpr totalCostKopExpr
+            List<ProductData> activeProducts
     ) {}
 }

@@ -2,6 +2,7 @@ package com.dietoptimizer.optimization;
 
 import com.dietoptimizer.model.enums.MealType;
 import com.dietoptimizer.model.enums.PrepType;
+import com.dietoptimizer.model.enums.ShelfLifeCategory;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -38,8 +39,61 @@ public record DietOptimizationInput(
             BigDecimal proteinPer100g,
             BigDecimal fatPer100g,
             BigDecimal carbsPer100g,
-            boolean isPriceStale
+            BigDecimal fiberPer100g,
+            boolean isPriceStale,
+            boolean isPerishable,
+            ShelfLifeCategory shelfLifeCategory,
+            String displayUnit,
+            int unitWeightG
     ) {
+        public ProductData(
+                Long id,
+                String name,
+                int packageSizeG,
+                BigDecimal priceUah,
+                BigDecimal caloriesPer100g,
+                BigDecimal proteinPer100g,
+                BigDecimal fatPer100g,
+                BigDecimal carbsPer100g,
+                boolean isPriceStale,
+                boolean isPerishable,
+                ShelfLifeCategory shelfLifeCategory,
+                String displayUnit,
+                int unitWeightG
+        ) {
+            this(
+                    id, name, packageSizeG, priceUah,
+                    caloriesPer100g, proteinPer100g, fatPer100g, carbsPer100g, BigDecimal.ZERO,
+                    isPriceStale, isPerishable, shelfLifeCategory, displayUnit, unitWeightG
+            );
+        }
+
+        public ProductData(
+                Long id,
+                String name,
+                int packageSizeG,
+                BigDecimal priceUah,
+                BigDecimal caloriesPer100g,
+                BigDecimal proteinPer100g,
+                BigDecimal fatPer100g,
+                BigDecimal carbsPer100g,
+                boolean isPriceStale,
+                boolean isPerishable
+        ) {
+            this(
+                    id, name, packageSizeG, priceUah,
+                    caloriesPer100g, proteinPer100g, fatPer100g, carbsPer100g, BigDecimal.ZERO,
+                    isPriceStale, isPerishable,
+                    isPerishable ? ShelfLifeCategory.SHORT : ShelfLifeCategory.LONG,
+                    "г",
+                    1
+            );
+        }
+
+        public BigDecimal effectiveFiberPer100g() {
+            return NutritionCalculator.clampFiber(carbsPer100g, fiberPer100g);
+        }
+
         public long priceKop() {
             return priceUah.movePointRight(2).setScale(0, java.math.RoundingMode.HALF_UP).longValueExact();
         }

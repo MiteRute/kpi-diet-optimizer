@@ -1,11 +1,17 @@
 package com.dietoptimizer.android.data.repository
 
+import com.dietoptimizer.android.BuildConfig
 import com.dietoptimizer.android.data.local.TokenStore
 import com.dietoptimizer.android.data.remote.*
 import com.google.gson.Gson
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import retrofit2.HttpException
 import java.io.IOException
+
+class SessionExpiredException : Exception("Сесія закінчилася. Увійдіть ще раз")
 
 class DietRepository(
     private val api: DietApiService,
@@ -15,19 +21,22 @@ class DietRepository(
     val tokenFlow: Flow<String?> = tokenStore.tokenFlow
     val emailFlow: Flow<String?> = tokenStore.emailFlow
 
+    private val _sessionExpiredEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val sessionExpiredEvents: SharedFlow<Unit> = _sessionExpiredEvents.asSharedFlow()
+
     suspend fun loadInitialToken(): String? = tokenStore.loadInitialToken()
 
     suspend fun logout() {
         tokenStore.clearSession()
     }
 
-    suspend fun register(email: String, password: String): Result<AuthResponse> = safeCall {
+    suspend fun register(email: String, password: String): Result<AuthResponse> = safeCall(handleUnauthorized = false) {
         val resp = api.register(RegisterRequest(email.trim(), password))
         tokenStore.saveSession(resp.token, resp.email)
         resp
     }
 
-    suspend fun login(email: String, password: String): Result<AuthResponse> = safeCall {
+    suspend fun login(email: String, password: String): Result<AuthResponse> = safeCall(handleUnauthorized = false) {
         val resp = api.login(LoginRequest(email.trim(), password))
         tokenStore.saveSession(resp.token, resp.email)
         resp
@@ -43,6 +52,13 @@ class DietRepository(
 
     suspend fun updatePantry(items: List<PantryItemRequest>): Result<List<PantryItemResponse>> = safeCall {
         api.updatePantry(PantryUpdateRequest(items))
+    }
+
+    suspend fun clearPantry(): Result<Unit> = safeCall {
+        val response = api.clearPantry()
+        if (!response.isSuccessful) {
+            throw HttpException(response)
+        }
     }
 
     suspend fun getProducts(query: String? = null): Result<List<ProductResponse>> = safeCall {
@@ -84,13 +100,25 @@ class DietRepository(
         api.refreshCartPrices(planId)
     }
 
-    private suspend fun <T> safeCall(block: suspend () -> T): Result<T> {
+    suspend fun carryOverLeftovers(planId: Long): Result<CarryOverLeftoversResponse> = safeCall {
+        api.carryOverLeftovers(planId)
+    }
+
+    private suspend fun <T> safeCall(
+        handleUnauthorized: Boolean = true,
+        block: suspend () -> T
+    ): Result<T> {
         return try {
             Result.success(block())
         } catch (e: HttpException) {
+            if (handleUnauthorized && (e.code() == 401 || e.code() == 403)) {
+                tokenStore.clearSession()
+                _sessionExpiredEvents.tryEmit(Unit)
+                return Result.failure(SessionExpiredException())
+            }
             Result.failure(Exception(parseHttpError(e)))
         } catch (e: IOException) {
-            Result.failure(Exception("Не вдалося підключитися до сервера. Перевірте, чи запущений бекенд (10.0.2.2:8080)."))
+            Result.failure(Exception("Не вдалося підключитися до сервера. Перевірте, чи запущений бекенд (${BuildConfig.BASE_URL.trimEnd('/')})."))
         } catch (e: Exception) {
             Result.failure(Exception(e.message ?: "Сталася невідома помилка"))
         }

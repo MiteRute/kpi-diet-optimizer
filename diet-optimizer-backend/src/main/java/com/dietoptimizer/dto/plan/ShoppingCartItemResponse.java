@@ -1,5 +1,7 @@
 package com.dietoptimizer.dto.plan;
 
+import com.dietoptimizer.model.enums.ShelfLifeCategory;
+
 import java.math.BigDecimal;
 
 public record ShoppingCartItemResponse(
@@ -13,5 +15,9 @@ public record ShoppingCartItemResponse(
         Integer pantryUsedG,
         Integer leftoverG,
         BigDecimal totalCostUah,
-        boolean isPriceStale
+        boolean isPriceStale,
+        boolean isPerishable,
+        ShelfLifeCategory shelfLifeCategory,
+        String displayUnit,
+        Integer unitWeightG
 ) {}

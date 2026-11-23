@@ -12,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -24,6 +25,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.dietoptimizer.android.data.remote.PlanStatus
+import com.dietoptimizer.android.ui.components.DietSnackbarHost
 import com.dietoptimizer.android.ui.screens.*
 import com.dietoptimizer.android.ui.theme.DietColors
 import com.dietoptimizer.android.ui.viewmodel.DietViewModel
@@ -56,15 +58,9 @@ private val MAIN_TABS = listOf(
 @Composable
 fun AppNavHost(viewModel: DietViewModel) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val snackbarHostState = remember { SnackbarHostState() }
-
-    LaunchedEffect(uiState.infoMessage, uiState.errorMessage) {
-        val msg = uiState.infoMessage ?: uiState.errorMessage
-        if (!msg.isNullOrBlank() && uiState.isLoggedIn) {
-            snackbarHostState.showSnackbar(msg)
-            viewModel.clearMessages()
-        }
-    }
+    val mainSnackbarHostState = remember { SnackbarHostState() }
+    val profileSetupSnackbarHostState = remember { SnackbarHostState() }
+    val dishDetailSnackbarHostState = remember { SnackbarHostState() }
 
     if (!uiState.isAuthInitialized) {
         Box(
@@ -81,13 +77,70 @@ fun AppNavHost(viewModel: DietViewModel) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+    val currentRouteState by rememberUpdatedState(currentRoute)
     val showBottomBar = currentRoute in MAIN_TABS.map { it.route }
+
+    LaunchedEffect(currentRoute) {
+        if (currentRoute != Routes.DISH_DETAIL) {
+            dishDetailSnackbarHostState.currentSnackbarData?.dismiss()
+        }
+        if (currentRoute != Routes.PROFILE_SETUP) {
+            profileSetupSnackbarHostState.currentSnackbarData?.dismiss()
+        }
+    }
+
+    LaunchedEffect(uiState.infoMessage, uiState.errorMessage, uiState.isLoggedIn) {
+        val msg = uiState.infoMessage ?: uiState.errorMessage
+        if (!msg.isNullOrBlank() && uiState.isLoggedIn) {
+            val targetHost = when (currentRouteState) {
+                Routes.PROFILE_SETUP -> profileSetupSnackbarHostState
+                Routes.DISH_DETAIL -> dishDetailSnackbarHostState
+                else -> mainSnackbarHostState
+            }
+            targetHost.currentSnackbarData?.dismiss()
+            targetHost.showSnackbar(
+                message = msg,
+                duration = SnackbarDuration.Short
+            )
+            viewModel.clearMessages()
+        }
+    }
+
+    LaunchedEffect(uiState.isAuthInitialized, uiState.isLoggedIn, currentRoute) {
+        if (uiState.isAuthInitialized && !uiState.isLoggedIn) {
+            mainSnackbarHostState.currentSnackbarData?.dismiss()
+            profileSetupSnackbarHostState.currentSnackbarData?.dismiss()
+            dishDetailSnackbarHostState.currentSnackbarData?.dismiss()
+            val destRoute = currentRoute ?: navController.currentDestination?.route
+            if (destRoute != null && destRoute != Routes.AUTH) {
+                navController.navigate(Routes.AUTH) {
+                    popUpTo(navController.graph.id) { inclusive = true }
+                    launchSingleTop = true
+                }
+            }
+        }
+    }
 
     val startDestination = if (uiState.isLoggedIn) Routes.MENU else Routes.AUTH
 
+    fun navigateToMainTab(route: String) {
+        if (currentRoute == route) return
+        navController.navigate(route) {
+            popUpTo(navController.graph.id) {
+                inclusive = false
+            }
+            launchSingleTop = true
+        }
+    }
+
     Scaffold(
         containerColor = DietColors.AppBackground,
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = {
+            if (showBottomBar) {
+                DietSnackbarHost(hostState = mainSnackbarHostState)
+            }
+        },
         bottomBar = {
             if (showBottomBar) {
                 Surface(
@@ -102,15 +155,7 @@ fun AppNavHost(viewModel: DietViewModel) {
                             val selected = currentRoute == tab.route
                             NavigationBarItem(
                                 selected = selected,
-                                onClick = {
-                                    if (!selected) {
-                                        navController.navigate(tab.route) {
-                                            popUpTo(Routes.MENU) { saveState = true }
-                                            launchSingleTop = true
-                                            restoreState = true
-                                        }
-                                    }
-                                },
+                                onClick = { navigateToMainTab(tab.route) },
                                 icon = {
                                     Icon(
                                         imageVector = tab.icon,
@@ -149,14 +194,16 @@ fun AppNavHost(viewModel: DietViewModel) {
                     onLogin = { email, password ->
                         viewModel.login(email, password) {
                             navController.navigate(Routes.MENU) {
-                                popUpTo(Routes.AUTH) { inclusive = true }
+                                popUpTo(navController.graph.id) { inclusive = true }
+                                launchSingleTop = true
                             }
                         }
                     },
                     onRegister = { email, password ->
                         viewModel.register(email, password) {
                             navController.navigate(Routes.PROFILE_SETUP) {
-                                popUpTo(Routes.AUTH) { inclusive = true }
+                                popUpTo(navController.graph.id) { inclusive = true }
+                                launchSingleTop = true
                             }
                         }
                     },
@@ -168,6 +215,7 @@ fun AppNavHost(viewModel: DietViewModel) {
                 val canPop = navController.previousBackStackEntry != null
                 ProfileSetupScreen(
                     uiState = uiState,
+                    snackbarHostState = profileSetupSnackbarHostState,
                     showBackButton = canPop,
                     onBack = { navController.popBackStack() },
                     onUpdateDraft = viewModel::updateProfileDraft,
@@ -175,7 +223,7 @@ fun AppNavHost(viewModel: DietViewModel) {
                         viewModel.saveProfileAndGeneratePlan { status ->
                             val target = if (status == PlanStatus.FEASIBLE) Routes.MENU else Routes.SUMMARY
                             navController.navigate(target) {
-                                popUpTo(Routes.PROFILE_SETUP) { inclusive = true }
+                                popUpTo(navController.graph.id) { inclusive = true }
                                 launchSingleTop = true
                             }
                         }
@@ -192,12 +240,7 @@ fun AppNavHost(viewModel: DietViewModel) {
                         navController.navigate(Routes.dishDetail(item.id))
                     },
                     onGoToProfileSetup = { navController.navigate(Routes.PROFILE_SETUP) },
-                    onGoToSummary = {
-                        navController.navigate(Routes.SUMMARY) {
-                            popUpTo(Routes.MENU) { saveState = true }
-                            launchSingleTop = true
-                        }
-                    }
+                    onGoToSummary = { navigateToMainTab(Routes.SUMMARY) }
                 )
             }
 
@@ -205,7 +248,9 @@ fun AppNavHost(viewModel: DietViewModel) {
                 CartScreen(
                     uiState = uiState,
                     onRefreshPrices = viewModel::refreshCartPrices,
-                    onGoToProfileSetup = { navController.navigate(Routes.PROFILE_SETUP) }
+                    onCarryOverLeftovers = viewModel::carryOverLeftovers,
+                    onGoToProfileSetup = { navController.navigate(Routes.PROFILE_SETUP) },
+                    onGoToSummary = { navigateToMainTab(Routes.SUMMARY) }
                 )
             }
 
@@ -224,19 +269,18 @@ fun AppNavHost(viewModel: DietViewModel) {
                     uiState = uiState,
                     onEditProfile = { navController.navigate(Routes.PROFILE_SETUP) },
                     onSavePantry = viewModel::savePantry,
+                    onClearPantry = viewModel::clearPantry,
                     onOpenPlan = { planId ->
                         viewModel.openHistoryPlan(planId) {
-                            navController.navigate(Routes.MENU) {
-                                popUpTo(Routes.MENU) { inclusive = true }
-                                launchSingleTop = true
-                            }
+                            navigateToMainTab(Routes.MENU)
                         }
                     },
                     onDeletePlan = viewModel::deleteHistoryPlan,
                     onLogout = {
                         viewModel.logout {
                             navController.navigate(Routes.AUTH) {
-                                popUpTo(0) { inclusive = true }
+                                popUpTo(navController.graph.id) { inclusive = true }
+                                launchSingleTop = true
                             }
                         }
                     }
@@ -255,9 +299,11 @@ fun AppNavHost(viewModel: DietViewModel) {
                     val recipeDetails = uiState.recipes.find { it.id == item.recipeId }
                     DishDetailScreen(
                         planId = activePlan.id,
+                        planStartDate = activePlan.startDate,
                         item = item,
                         recipeDetails = recipeDetails,
                         uiState = uiState,
+                        snackbarHostState = dishDetailSnackbarHostState,
                         estimateRecipeCost = viewModel::estimateRecipeCostUah,
                         onBack = { navController.popBackStack() },
                         onPreviewSwap = viewModel::previewMealSwap,

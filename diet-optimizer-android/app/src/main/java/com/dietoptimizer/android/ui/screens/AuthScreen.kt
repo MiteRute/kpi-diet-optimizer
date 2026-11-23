@@ -46,8 +46,11 @@ fun AuthScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(DietColors.AppBackground)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 36.dp),
+            .padding(horizontal = 24.dp, vertical = 28.dp),
         horizontalAlignment = Alignment.Start
     ) {
         Spacer(Modifier.height(16.dp))

@@ -1,9 +1,11 @@
 package com.dietoptimizer.service;
 
+import com.dietoptimizer.dto.pantry.PantryItemResponse;
 import com.dietoptimizer.dto.plan.*;
 import com.dietoptimizer.dto.plan.SwapPreviewResponse.DailyMacrosDto;
 import com.dietoptimizer.model.*;
 import com.dietoptimizer.model.enums.PlanStatus;
+import com.dietoptimizer.model.enums.ShelfLifeCategory;
 import com.dietoptimizer.optimization.DietOptimizationInput;
 import com.dietoptimizer.optimization.DietOptimizationInput.IngredientData;
 import com.dietoptimizer.optimization.DietOptimizationInput.ProductData;
@@ -12,6 +14,7 @@ import com.dietoptimizer.optimization.DietOptimizationResult;
 import com.dietoptimizer.optimization.DietOptimizationResult.CartLine;
 import com.dietoptimizer.optimization.DietOptimizationResult.SelectedMeal;
 import com.dietoptimizer.optimization.DietOptimizationSolver;
+import com.dietoptimizer.optimization.NutritionCalculator;
 import com.dietoptimizer.price.PriceProvider;
 import com.dietoptimizer.price.PriceProvider.PriceRefreshResult;
 import com.dietoptimizer.repository.*;
@@ -39,6 +42,27 @@ public class MealPlanService {
 
     private static final int DAYS = 7;
 
+    private static final Comparator<ShoppingCartItemResponse> CART_ITEM_RESPONSE_COMPARATOR =
+            Comparator.comparingInt((ShoppingCartItemResponse item) -> shelfLifeSortOrder(item.shelfLifeCategory()))
+                    .thenComparing(ShoppingCartItemResponse::productName, String.CASE_INSENSITIVE_ORDER)
+                    .thenComparing(ShoppingCartItemResponse::productId);
+
+    private static int shelfLifeSortOrder(ShelfLifeCategory category) {
+        if (category == null) return 0;
+        return switch (category) {
+            case SHORT -> 0;
+            case MEDIUM -> 1;
+            case LONG -> 2;
+        };
+    }
+
+    private static ShelfLifeCategory effectiveShelfLife(Product product) {
+        if (product.getShelfLifeCategory() != null) {
+            return product.getShelfLifeCategory();
+        }
+        return Boolean.TRUE.equals(product.getIsPerishable()) ? ShelfLifeCategory.SHORT : ShelfLifeCategory.LONG;
+    }
+
     private final MealPlanRepository mealPlanRepository;
     private final MealPlanItemRepository mealPlanItemRepository;
     private final NutritionProfileRepository profileRepository;
@@ -54,9 +78,9 @@ public class MealPlanService {
     @Transactional
     public MealPlanResponse generatePlan(Long userId, LocalDate requestedStartDate) {
         User user = userRepository.findById(userId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Користувача не знайдено"));
         NutritionProfile profile = profileRepository.findByUserId(userId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Nutrition profile must be configured first"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Спочатку необхідно налаштувати профіль харчування"));
 
         List<Product> products = productRepository.findAllByOrderByIdAsc();
         List<Recipe> recipes = recipeRepository.findAllWithIngredients();
@@ -70,17 +94,29 @@ public class MealPlanService {
                 .collect(Collectors.toMap(pi -> pi.getProduct().getId(), PantryItem::getQuantityG, Integer::sum));
 
         List<ProductData> productDataList = products.stream()
-                .map(p -> new ProductData(
-                        p.getId(),
-                        p.getName(),
-                        p.getPackageSizeG(),
-                        p.getPriceUah(),
-                        p.getCaloriesPer100g(),
-                        p.getProteinPer100g(),
-                        p.getFatPer100g(),
-                        p.getCarbsPer100g(),
-                        priceProvider.isPriceStale(p)
-                ))
+                .map(p -> {
+                    ShelfLifeCategory shelfLife = effectiveShelfLife(p);
+                    BigDecimal fiberPer100g = NutritionCalculator.clampFiber(p.getCarbsPer100g(), p.getFiberPer100g());
+                    BigDecimal caloriesPer100g = NutritionCalculator.calculateCalories(
+                            p.getProteinPer100g(), p.getFatPer100g(), p.getCarbsPer100g(), fiberPer100g
+                    );
+                    return new ProductData(
+                            p.getId(),
+                            p.getName(),
+                            p.getPackageSizeG(),
+                            p.getPriceUah(),
+                            caloriesPer100g,
+                            p.getProteinPer100g(),
+                            p.getFatPer100g(),
+                            p.getCarbsPer100g(),
+                            fiberPer100g,
+                            priceProvider.isPriceStale(p),
+                            shelfLife == ShelfLifeCategory.SHORT,
+                            shelfLife,
+                            p.getDisplayUnit() != null ? p.getDisplayUnit() : "г",
+                            p.getUnitWeightG() != null && p.getUnitWeightG() > 0 ? p.getUnitWeightG() : 1
+                    );
+                })
                 .toList();
 
         List<RecipeData> recipeDataList = recipes.stream()
@@ -128,29 +164,49 @@ public class MealPlanService {
                     startDate,
                     PlanStatus.INFEASIBLE,
                     BigDecimal.ZERO,
+                    profile.getMaxWeeklyBudgetUah(),
+                    BigDecimal.ZERO,
+                    BigDecimal.ZERO,
+                    BigDecimal.ZERO,
                     BigDecimal.ZERO,
                     BigDecimal.ZERO,
                     BigDecimal.ZERO,
                     BigDecimal.ZERO,
                     0,
+                    false,
                     List.of(),
                     result.infeasibilityReport(),
+                    List.of(),
                     List.of(),
                     List.of(),
                     null
             );
         }
 
+        // Overwrite any existing plan generated today or for the same startDate so duplicates don't pile up
+        LocalDate today = LocalDate.now();
+        List<MealPlan> sameDayPlans = mealPlanRepository.findByUserIdOrderByCreatedAtDesc(userId).stream()
+                .filter(existing -> existing.getStatus() == PlanStatus.INFEASIBLE
+                        || startDate.equals(existing.getStartDate())
+                        || (existing.getCreatedAt() != null && today.equals(existing.getCreatedAt().toLocalDate())))
+                .toList();
+        if (!sameDayPlans.isEmpty()) {
+            mealPlanRepository.deleteAll(sameDayPlans);
+            mealPlanRepository.flush();
+        }
+
         MealPlan plan = MealPlan.builder()
                 .user(user)
                 .startDate(startDate)
                 .totalCostUah(result.totalCostUah())
+                .budgetLimitUah(profile.getMaxWeeklyBudgetUah())
                 .avgCalories(result.avgCalories())
                 .avgProtein(result.avgProtein())
                 .avgFat(result.avgFat())
                 .avgCarbs(result.avgCarbs())
                 .totalCookTimeMin(result.totalCookTimeMin())
                 .status(PlanStatus.FEASIBLE)
+                .leftoversCarriedOver(false)
                 .warningsJson(serializeWarnings(result.warnings()))
                 .build();
 
@@ -161,6 +217,7 @@ public class MealPlanService {
                     .mealType(meal.mealType())
                     .slotIndex(meal.slotIndex())
                     .recipe(recipeById.get(meal.recipeId()))
+                    .adjustmentsJson(serializeAdjustments(meal.ingredientAdjustments()))
                     .build());
         }
 
@@ -183,7 +240,7 @@ public class MealPlanService {
 
     @Transactional(readOnly = true)
     public List<MealPlanSummaryResponse> listPlans(Long userId) {
-        return mealPlanRepository.findByUserIdOrderByCreatedAtDesc(userId).stream()
+        return mealPlanRepository.findByUserIdAndStatusNotOrderByCreatedAtDesc(userId, PlanStatus.INFEASIBLE).stream()
                 .map(p -> new MealPlanSummaryResponse(
                         p.getId(),
                         p.getStartDate(),
@@ -215,9 +272,9 @@ public class MealPlanService {
     public SwapPreviewResponse previewSwap(Long userId, Long planId, Long itemId, Long newRecipeId) {
         MealPlan plan = getOwnedPlan(userId, planId);
         MealPlanItem targetItem = mealPlanItemRepository.findByIdAndPlanId(itemId, plan.getId())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Meal plan item not found"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Позицію плану харчування не знайдено"));
         Recipe newRecipe = recipeRepository.findByIdWithIngredients(newRecipeId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Recipe not found: " + newRecipeId));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Рецепт не знайдено: " + newRecipeId));
 
         NutritionProfile profile = profileRepository.findByUserId(userId).orElse(null);
         Map<Long, Integer> pantryMap = loadPantryMap(userId);
@@ -241,23 +298,33 @@ public class MealPlanService {
                 .subtract(currentCart.totalCostUah())
                 .setScale(2, RoundingMode.HALF_UP);
         int deltaLeftover = projectedCart.totalLeftoverG() - currentCart.totalLeftoverG();
+        int perishableDelta = projectedCart.perishableLeftoverG() - currentCart.perishableLeftoverG();
         boolean exceedsBudget = profile != null
                 && projectedCart.totalCostUah().compareTo(profile.getMaxWeeklyBudgetUah()) > 0;
 
         List<ShoppingCartItemResponse> projectedCartResponses = projectedCart.items().stream()
-                .map(c -> new ShoppingCartItemResponse(
-                        null,
-                        c.product().getId(),
-                        c.product().getName(),
-                        c.product().getPackageSizeG(),
-                        c.product().getPriceUah(),
-                        c.packagesToBuy(),
-                        c.totalNeededG(),
-                        c.pantryUsedG(),
-                        c.leftoverG(),
-                        c.totalCostUah(),
-                        c.isPriceStale()
-                ))
+                .map(c -> {
+                    Product p = c.product();
+                    ShelfLifeCategory shelfLife = effectiveShelfLife(p);
+                    return new ShoppingCartItemResponse(
+                            null,
+                            p.getId(),
+                            p.getName(),
+                            p.getPackageSizeG(),
+                            p.getPriceUah(),
+                            c.packagesToBuy(),
+                            c.totalNeededG(),
+                            c.pantryUsedG(),
+                            c.leftoverG(),
+                            c.totalCostUah(),
+                            c.isPriceStale(),
+                            shelfLife == ShelfLifeCategory.SHORT,
+                            shelfLife,
+                            p.getDisplayUnit() != null ? p.getDisplayUnit() : "г",
+                            p.getUnitWeightG() != null && p.getUnitWeightG() > 0 ? p.getUnitWeightG() : 1
+                    );
+                })
+                .sorted(CART_ITEM_RESPONSE_COMPARATOR)
                 .toList();
 
         return new SwapPreviewResponse(
@@ -276,6 +343,8 @@ public class MealPlanService {
                 currentCart.totalLeftoverG(),
                 projectedCart.totalLeftoverG(),
                 deltaLeftover,
+                projectedCart.perishableLeftoverG(),
+                perishableDelta,
                 exceedsBudget,
                 projectedCartResponses
         );
@@ -285,11 +354,12 @@ public class MealPlanService {
     public MealPlanResponse confirmSwap(Long userId, Long planId, Long itemId, Long newRecipeId) {
         MealPlan plan = getOwnedPlan(userId, planId);
         MealPlanItem targetItem = mealPlanItemRepository.findByIdAndPlanId(itemId, plan.getId())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Meal plan item not found"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Позицію плану харчування не знайдено"));
         Recipe newRecipe = recipeRepository.findByIdWithIngredients(newRecipeId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Recipe not found: " + newRecipeId));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Рецепт не знайдено: " + newRecipeId));
 
         targetItem.setRecipe(newRecipe);
+        targetItem.setAdjustmentsJson(null);
 
         NutritionProfile profile = profileRepository.findByUserId(userId).orElse(null);
         Map<Long, Integer> pantryMap = loadPantryMap(userId);
@@ -304,7 +374,8 @@ public class MealPlanService {
 
         for (MealPlanItem item : plan.getItems()) {
             Recipe r = item.getRecipe();
-            MacroTotals macros = catalogService.computeRecipeMacros(r);
+            Map<Long, Integer> adj = deserializeAdjustments(item.getAdjustmentsJson());
+            MacroTotals macros = catalogService.computeRecipeMacros(r, adj);
             totalCal = totalCal.add(macros.calories());
             totalProt = totalProt.add(macros.protein());
             totalFat = totalFat.add(macros.fat());
@@ -314,8 +385,8 @@ public class MealPlanService {
             if (profile != null && r.getCookTimeMin() > profile.getMaxCookTimeMin()) {
                 warnings.add(new PlanWarningDto(
                         "COOK_TIME_EXCEEDED",
-                        String.format("Day %d (%s): '%s' takes %d min (limit %d min).",
-                                item.getDayOfWeek(), item.getMealType(), r.getName(),
+                        String.format("День %d (%s): страва «%s» готується %d хв (ліміт %d хв).",
+                                item.getDayOfWeek(), DietOptimizationSolver.mealTypeUk(item.getMealType()), r.getName(),
                                 r.getCookTimeMin(), profile.getMaxCookTimeMin()),
                         item.getDayOfWeek(),
                         r.getId(),
@@ -327,6 +398,7 @@ public class MealPlanService {
         // Recalculate shopping cart packages, pantry usage, leftovers, and cost
         CartCalculation recalculated = recalculateCart(plan.getItems(), null, null, pantryMap);
         plan.getCartItems().clear();
+        List<String> staleProductNames = new ArrayList<>();
         for (CalculatedCartLine line : recalculated.items()) {
             plan.getCartItems().add(ShoppingCartItem.builder()
                     .plan(plan)
@@ -340,20 +412,17 @@ public class MealPlanService {
                     .build());
 
             if (line.isPriceStale() && line.packagesToBuy() > 0) {
-                warnings.add(new PlanWarningDto(
-                        "STALE_PRICE",
-                        String.format("Price for '%s' is older than 7 days and may be outdated.", line.product().getName()),
-                        null,
-                        null,
-                        line.product().getId()
-                ));
+                staleProductNames.add(line.product().getName());
             }
+        }
+        if (!staleProductNames.isEmpty()) {
+            warnings.add(DietOptimizationSolver.buildConsolidatedStalePriceWarning(staleProductNames));
         }
 
         if (profile != null && recalculated.totalCostUah().compareTo(profile.getMaxWeeklyBudgetUah()) > 0) {
             warnings.add(new PlanWarningDto(
                     "BUDGET_EXCEEDED",
-                    String.format("Updated cart total (%s UAH) exceeds weekly budget (%s UAH).",
+                    String.format("Оновлена вартість кошика (%s ₴) перевищує тижневий бюджет (%s ₴).",
                             recalculated.totalCostUah(), profile.getMaxWeeklyBudgetUah()),
                     null,
                     null,
@@ -410,32 +479,29 @@ public class MealPlanService {
         BigDecimal maxBudget = profile != null ? profile.getMaxWeeklyBudgetUah() : null;
         boolean exceedsBudget = maxBudget != null && newTotal.compareTo(maxBudget) > 0;
 
-        // Refresh warnings list for stale prices & budget exceeded
         List<PlanWarningDto> warnings = deserializeWarnings(plan.getWarningsJson()).stream()
                 .filter(w -> !"STALE_PRICE".equals(w.code()) && !"BUDGET_EXCEEDED".equals(w.code()))
                 .collect(Collectors.toCollection(ArrayList::new));
 
+        List<String> staleNames = new ArrayList<>();
         for (ShoppingCartItem cartItem : plan.getCartItems()) {
             if (Boolean.TRUE.equals(cartItem.getIsPriceStale()) && cartItem.getPackagesToBuy() > 0) {
-                warnings.add(new PlanWarningDto(
-                        "STALE_PRICE",
-                        String.format("Price for '%s' is older than 7 days (fallback snapshot).", cartItem.getProduct().getName()),
-                        null,
-                        null,
-                        cartItem.getProduct().getId()
-                ));
+                staleNames.add(cartItem.getProduct().getName());
             }
+        }
+        if (!staleNames.isEmpty()) {
+            warnings.add(DietOptimizationSolver.buildConsolidatedStalePriceWarning(staleNames));
         }
 
         String warningMessage = null;
         if (exceedsBudget) {
             warningMessage = String.format(
-                    "Refreshed cart total (%s UAH) exceeds your weekly budget (%s UAH) by %s UAH.",
+                    "Оновлена вартість кошика (%s ₴) перевищує ваш тижневий бюджет (%s ₴) на %s ₴.",
                     newTotal, maxBudget, newTotal.subtract(maxBudget).setScale(2, RoundingMode.HALF_UP)
             );
             warnings.add(new PlanWarningDto("BUDGET_EXCEEDED", warningMessage, null, null, null));
         } else if (refreshResult.usedFallbackSnapshot() && hasStaleItems) {
-            warningMessage = "Live price source unavailable; fallback snapshot contains prices older than 7 days.";
+            warningMessage = "Джерело актуальних цін тимчасово недоступне; локальний знімок містить ціни старіші за 7 днів.";
         }
 
         plan.setWarningsJson(serializeWarnings(warnings));
@@ -443,6 +509,7 @@ public class MealPlanService {
 
         List<ShoppingCartItemResponse> cartResponses = plan.getCartItems().stream()
                 .map(this::toCartItemResponse)
+                .sorted(CART_ITEM_RESPONSE_COMPARATOR)
                 .toList();
 
         return new RefreshPricesResponse(
@@ -458,9 +525,102 @@ public class MealPlanService {
         );
     }
 
+    @Transactional
+    public CarryOverLeftoversResponse carryOverLeftovers(Long userId, Long planId) {
+        MealPlan plan = getOwnedPlan(userId, planId);
+
+        if (Boolean.TRUE.equals(plan.getLeftoversCarriedOver())) {
+            List<PantryItemResponse> currentPantry = pantryItemRepository.findByUserIdOrderByProductNameAsc(userId).stream()
+                    .map(pi -> new PantryItemResponse(
+                            pi.getId(),
+                            pi.getProduct().getId(),
+                            pi.getProduct().getName(),
+                            pi.getProduct().getPackageSizeG(),
+                            pi.getQuantityG()
+                    ))
+                    .toList();
+            return new CarryOverLeftoversResponse(
+                    plan.getId(),
+                    true,
+                    0,
+                    0,
+                    currentPantry
+            );
+        }
+
+        User user = plan.getUser() != null
+                ? plan.getUser()
+                : userRepository.findById(userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Користувача не знайдено"));
+
+        List<PantryItem> existingPantry = pantryItemRepository.findByUserIdOrderByProductNameAsc(userId);
+        Map<Long, PantryItem> pantryByProductId = new LinkedHashMap<>();
+        for (PantryItem pi : existingPantry) {
+            pantryByProductId.put(pi.getProduct().getId(), pi);
+        }
+
+        int carriedItemsCount = 0;
+        int totalCarriedGrams = 0;
+        List<PantryItem> toSave = new ArrayList<>();
+
+        for (ShoppingCartItem cartItem : plan.getCartItems()) {
+            int leftover = cartItem.getLeftoverG() != null ? cartItem.getLeftoverG() : 0;
+            if (leftover <= 0) {
+                continue;
+            }
+            Product prod = cartItem.getProduct();
+            ShelfLifeCategory shelfLife = effectiveShelfLife(prod);
+            if (shelfLife != ShelfLifeCategory.MEDIUM && shelfLife != ShelfLifeCategory.LONG) {
+                continue;
+            }
+
+            PantryItem existing = pantryByProductId.get(prod.getId());
+            if (existing != null) {
+                existing.setQuantityG(existing.getQuantityG() + leftover);
+                toSave.add(existing);
+            } else {
+                PantryItem created = PantryItem.builder()
+                        .user(user)
+                        .product(prod)
+                        .quantityG(leftover)
+                        .build();
+                pantryByProductId.put(prod.getId(), created);
+                toSave.add(created);
+            }
+            carriedItemsCount++;
+            totalCarriedGrams += leftover;
+        }
+
+        if (!toSave.isEmpty()) {
+            pantryItemRepository.saveAll(toSave);
+            pantryItemRepository.flush();
+        }
+
+        plan.setLeftoversCarriedOver(true);
+        mealPlanRepository.save(plan);
+
+        List<PantryItemResponse> updatedPantry = pantryItemRepository.findByUserIdOrderByProductNameAsc(userId).stream()
+                .map(pi -> new PantryItemResponse(
+                        pi.getId(),
+                        pi.getProduct().getId(),
+                        pi.getProduct().getName(),
+                        pi.getProduct().getPackageSizeG(),
+                        pi.getQuantityG()
+                ))
+                .toList();
+
+        return new CarryOverLeftoversResponse(
+                plan.getId(),
+                false,
+                carriedItemsCount,
+                totalCarriedGrams,
+                updatedPantry
+        );
+    }
+
     private MealPlan getOwnedPlan(Long userId, Long planId) {
         return mealPlanRepository.findByIdAndUserId(planId, userId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Meal plan not found"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "План харчування не знайдено"));
     }
 
     private Map<Long, Integer> loadPantryMap(Long userId) {
@@ -483,10 +643,10 @@ public class MealPlanService {
             if (item.getDayOfWeek() != dayOfWeek) {
                 continue;
             }
-            Recipe r = (overrideItemId != null && overrideItemId.equals(item.getId()))
-                    ? overrideRecipe
-                    : item.getRecipe();
-            MacroTotals macros = catalogService.computeRecipeMacros(r);
+            boolean isOverridden = overrideItemId != null && overrideItemId.equals(item.getId());
+            Recipe r = isOverridden ? overrideRecipe : item.getRecipe();
+            Map<Long, Integer> adj = isOverridden ? Map.of() : deserializeAdjustments(item.getAdjustmentsJson());
+            MacroTotals macros = catalogService.computeRecipeMacros(r, adj);
             cal = cal.add(macros.calories());
             prot = prot.add(macros.protein());
             fat = fat.add(macros.fat());
@@ -511,19 +671,21 @@ public class MealPlanService {
         Map<Long, Product> productById = new HashMap<>();
 
         for (MealPlanItem item : items) {
-            Recipe r = (overrideItemId != null && overrideItemId.equals(item.getId()))
-                    ? overrideRecipe
-                    : item.getRecipe();
+            boolean isOverridden = overrideItemId != null && overrideItemId.equals(item.getId());
+            Recipe r = isOverridden ? overrideRecipe : item.getRecipe();
+            Map<Long, Integer> adj = isOverridden ? Map.of() : deserializeAdjustments(item.getAdjustmentsJson());
             for (RecipeIngredient ing : r.getIngredients()) {
                 Product prod = ing.getProduct();
                 productById.put(prod.getId(), prod);
-                neededByProductId.merge(prod.getId(), ing.getAmountG(), Integer::sum);
+                int extraG = adj.getOrDefault(prod.getId(), 0);
+                neededByProductId.merge(prod.getId(), ing.getAmountG() + Math.max(0, extraG), Integer::sum);
             }
         }
 
         List<CalculatedCartLine> lines = new ArrayList<>();
         BigDecimal totalCost = BigDecimal.ZERO;
         int totalLeftover = 0;
+        int perishableLeftover = 0;
 
         List<Long> sortedProductIds = neededByProductId.keySet().stream().sorted().toList();
         for (Long prodId : sortedProductIds) {
@@ -540,6 +702,9 @@ public class MealPlanService {
 
             totalCost = totalCost.add(lineCost);
             totalLeftover += leftover;
+            if (effectiveShelfLife(prod) == ShelfLifeCategory.SHORT) {
+                perishableLeftover += leftover;
+            }
 
             lines.add(new CalculatedCartLine(
                     prod,
@@ -552,14 +717,16 @@ public class MealPlanService {
             ));
         }
 
-        return new CartCalculation(totalCost.setScale(2, RoundingMode.HALF_UP), totalLeftover, lines);
+        return new CartCalculation(totalCost.setScale(2, RoundingMode.HALF_UP), totalLeftover, perishableLeftover, lines);
     }
 
     private MealPlanResponse toPlanResponse(MealPlan plan, InfeasibilityReportDto infeasibilityReport) {
         List<MealPlanItemResponse> itemResponses = plan.getItems().stream()
                 .map(item -> {
                     Recipe r = item.getRecipe();
-                    MacroTotals macros = catalogService.computeRecipeMacros(r);
+                    Map<Long, Integer> adj = deserializeAdjustments(item.getAdjustmentsJson());
+                    int extraWeight = adj.values().stream().mapToInt(Integer::intValue).sum();
+                    MacroTotals macros = catalogService.computeRecipeMacros(r, adj);
                     return new MealPlanItemResponse(
                             item.getId(),
                             item.getDayOfWeek(),
@@ -569,32 +736,111 @@ public class MealPlanService {
                             r.getName(),
                             r.getPrepType(),
                             r.getCookTimeMin(),
-                            r.getPortionWeightG(),
+                            r.getPortionWeightG() + extraWeight,
                             macros.calories(),
                             macros.protein(),
                             macros.fat(),
-                            macros.carbs()
+                            macros.carbs(),
+                            macros.fiber(),
+                            adj
                     );
                 })
                 .toList();
 
+        List<MealPlanDayResponse> dayResponses = new ArrayList<>();
+        BigDecimal totalCal = BigDecimal.ZERO;
+        BigDecimal totalProt = BigDecimal.ZERO;
+        BigDecimal totalFat = BigDecimal.ZERO;
+        BigDecimal totalCarbs = BigDecimal.ZERO;
+        BigDecimal totalFiber = BigDecimal.ZERO;
+
+        if (!itemResponses.isEmpty()) {
+            Map<Integer, List<MealPlanItemResponse>> itemsByDay = itemResponses.stream()
+                    .collect(Collectors.groupingBy(MealPlanItemResponse::dayOfWeek));
+            for (int day = 1; day <= DAYS; day++) {
+                List<MealPlanItemResponse> dayItems = itemsByDay.getOrDefault(day, List.of());
+                BigDecimal dayCal = BigDecimal.ZERO;
+                BigDecimal dayProt = BigDecimal.ZERO;
+                BigDecimal dayFat = BigDecimal.ZERO;
+                BigDecimal dayCarbs = BigDecimal.ZERO;
+                BigDecimal dayFiber = BigDecimal.ZERO;
+                for (MealPlanItemResponse item : dayItems) {
+                    dayCal = dayCal.add(item.calories());
+                    dayProt = dayProt.add(item.protein());
+                    dayFat = dayFat.add(item.fat());
+                    dayCarbs = dayCarbs.add(item.carbs());
+                    dayFiber = dayFiber.add(item.fiberG());
+                }
+                dayResponses.add(new MealPlanDayResponse(
+                        day,
+                        dayCal.setScale(2, RoundingMode.HALF_UP),
+                        dayProt.setScale(2, RoundingMode.HALF_UP),
+                        dayFat.setScale(2, RoundingMode.HALF_UP),
+                        dayCarbs.setScale(2, RoundingMode.HALF_UP),
+                        dayFiber.setScale(2, RoundingMode.HALF_UP)
+                ));
+                totalCal = totalCal.add(dayCal);
+                totalProt = totalProt.add(dayProt);
+                totalFat = totalFat.add(dayFat);
+                totalCarbs = totalCarbs.add(dayCarbs);
+                totalFiber = totalFiber.add(dayFiber);
+            }
+        }
+
+        BigDecimal daysBd = BigDecimal.valueOf(DAYS);
+        BigDecimal avgCalories = itemResponses.isEmpty()
+                ? plan.getAvgCalories()
+                : totalCal.divide(daysBd, 2, RoundingMode.HALF_UP);
+        BigDecimal avgProtein = itemResponses.isEmpty()
+                ? plan.getAvgProtein()
+                : totalProt.divide(daysBd, 2, RoundingMode.HALF_UP);
+        BigDecimal avgFat = itemResponses.isEmpty()
+                ? plan.getAvgFat()
+                : totalFat.divide(daysBd, 2, RoundingMode.HALF_UP);
+        BigDecimal avgCarbs = itemResponses.isEmpty()
+                ? plan.getAvgCarbs()
+                : totalCarbs.divide(daysBd, 2, RoundingMode.HALF_UP);
+        BigDecimal avgDailyFiberG = itemResponses.isEmpty()
+                ? BigDecimal.ZERO
+                : totalFiber.divide(daysBd, 2, RoundingMode.HALF_UP);
+        BigDecimal avgDailyTefKcal = NutritionCalculator.calculateTefKcal(
+                avgProtein, avgFat, avgCarbs, avgDailyFiberG
+        );
+        BigDecimal avgDailyEffectiveKcal = NutritionCalculator.calculateEffectiveKcal(
+                avgCalories, avgDailyTefKcal
+        );
+
         List<ShoppingCartItemResponse> cartResponses = plan.getCartItems().stream()
                 .map(this::toCartItemResponse)
+                .sorted(CART_ITEM_RESPONSE_COMPARATOR)
                 .toList();
+
+        BigDecimal budgetLimitUah = plan.getBudgetLimitUah();
+        if (budgetLimitUah == null && plan.getUser() != null && plan.getUser().getId() != null) {
+            budgetLimitUah = profileRepository.findByUserId(plan.getUser().getId())
+                    .map(NutritionProfile::getMaxWeeklyBudgetUah)
+                    .orElse(null);
+        }
 
         return new MealPlanResponse(
                 plan.getId(),
                 plan.getStartDate(),
                 plan.getStatus(),
                 plan.getTotalCostUah(),
-                plan.getAvgCalories(),
-                plan.getAvgProtein(),
-                plan.getAvgFat(),
-                plan.getAvgCarbs(),
+                budgetLimitUah,
+                avgCalories,
+                avgProtein,
+                avgFat,
+                avgCarbs,
+                avgDailyFiberG,
+                avgDailyTefKcal,
+                avgDailyEffectiveKcal,
                 plan.getTotalCookTimeMin(),
+                Boolean.TRUE.equals(plan.getLeftoversCarriedOver()),
                 deserializeWarnings(plan.getWarningsJson()),
                 infeasibilityReport,
                 itemResponses,
+                dayResponses,
                 cartResponses,
                 plan.getCreatedAt()
         );
@@ -602,6 +848,7 @@ public class MealPlanService {
 
     private ShoppingCartItemResponse toCartItemResponse(ShoppingCartItem c) {
         Product p = c.getProduct();
+        ShelfLifeCategory shelfLife = effectiveShelfLife(p);
         return new ShoppingCartItemResponse(
                 c.getId(),
                 p.getId(),
@@ -613,8 +860,36 @@ public class MealPlanService {
                 c.getPantryUsedG(),
                 c.getLeftoverG(),
                 c.getTotalCostUah(),
-                Boolean.TRUE.equals(c.getIsPriceStale())
+                Boolean.TRUE.equals(c.getIsPriceStale()),
+                shelfLife == ShelfLifeCategory.SHORT,
+                shelfLife,
+                p.getDisplayUnit() != null ? p.getDisplayUnit() : "г",
+                p.getUnitWeightG() != null && p.getUnitWeightG() > 0 ? p.getUnitWeightG() : 1
         );
+    }
+
+    private String serializeAdjustments(Map<Long, Integer> adjustments) {
+        if (adjustments == null || adjustments.isEmpty()) {
+            return null;
+        }
+        try {
+            return objectMapper.writeValueAsString(adjustments);
+        } catch (Exception e) {
+            log.warn("Failed to serialize adjustments", e);
+            return null;
+        }
+    }
+
+    private Map<Long, Integer> deserializeAdjustments(String json) {
+        if (json == null || json.isBlank()) {
+            return Map.of();
+        }
+        try {
+            return objectMapper.readValue(json, new TypeReference<>() {});
+        } catch (Exception e) {
+            log.warn("Failed to deserialize adjustmentsJson", e);
+            return Map.of();
+        }
     }
 
     private String serializeWarnings(List<PlanWarningDto> warnings) {
@@ -651,6 +926,7 @@ public class MealPlanService {
     private record CartCalculation(
             BigDecimal totalCostUah,
             int totalLeftoverG,
+            int perishableLeftoverG,
             List<CalculatedCartLine> items
     ) {}
 }

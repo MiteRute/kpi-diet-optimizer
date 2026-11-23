@@ -3,6 +3,7 @@ package com.dietoptimizer.optimization;
 import com.dietoptimizer.model.enums.MealType;
 import com.dietoptimizer.model.enums.PlanStatus;
 import com.dietoptimizer.model.enums.PrepType;
+import com.dietoptimizer.model.enums.ShelfLifeCategory;
 import com.dietoptimizer.optimization.DietOptimizationInput.IngredientData;
 import com.dietoptimizer.optimization.DietOptimizationInput.ProductData;
 import com.dietoptimizer.optimization.DietOptimizationInput.RecipeData;
@@ -30,61 +31,65 @@ class DietOptimizationSolverTest {
         solver = new DietOptimizationSolver();
 
         sampleProducts = List.of(
-                product(1L, "Chicken fillet", 700, "139.00", "113", "23.6", "1.9", "0.4", false),
-                product(2L, "Salmon fillet", 300, "249.00", "208", "20.0", "13.4", "0.0", true),
-                product(3L, "Eggs (10 pcs)", 600, "64.90", "155", "12.6", "10.6", "1.1", false),
-                product(4L, "Cottage cheese 5%", 350, "79.90", "121", "17.2", "5.0", "1.8", false),
-                product(5L, "Greek yogurt 2%", 350, "69.90", "73", "8.0", "2.0", "5.5", false),
-                product(6L, "Buckwheat", 1000, "42.90", "343", "13.3", "3.4", "71.5", false),
-                product(7L, "Oats", 800, "39.90", "366", "12.3", "6.2", "61.8", false),
-                product(8L, "Basmati rice", 1000, "74.90", "348", "7.5", "0.6", "78.0", false),
-                product(9L, "Broccoli", 400, "64.90", "34", "2.8", "0.4", "6.6", false),
-                product(10L, "Bananas", 1000, "69.90", "89", "1.1", "0.3", "22.8", false),
-                product(11L, "Apples", 1000, "39.90", "52", "0.3", "0.2", "13.8", false),
-                product(12L, "Peanut butter", 250, "119.00", "588", "25.0", "50.0", "20.0", false),
-                product(13L, "Olive oil", 250, "169.00", "884", "0.0", "99.9", "0.0", false),
-                product(14L, "Whole grain bread", 400, "38.90", "247", "9.5", "3.4", "43.0", false),
-                product(15L, "Tomatoes", 500, "69.90", "18", "0.9", "0.2", "3.9", false),
-                product(16L, "Almonds", 150, "99.90", "579", "21.2", "49.9", "21.6", true)
+                product(1L, "Куряче філе", 700, "139.00", "113", "23.6", "1.9", "0.4", false, true),
+                product(2L, "Філе лосося", 300, "249.00", "208", "20.0", "13.4", "0.0", true, true),
+                product(3L, "Яйця (10 шт)", 600, "64.90", "155", "12.6", "10.6", "1.1", false, true),
+                product(4L, "Сир кисломолочний 5%", 350, "79.90", "121", "17.2", "5.0", "1.8", false, true),
+                product(5L, "Йогурт грецький 2%", 350, "69.90", "73", "8.0", "2.0", "5.5", false, true),
+                product(6L, "Гречка", 1000, "42.90", "343", "13.3", "3.4", "71.5", false, false),
+                product(7L, "Вівсяні пластівці", 800, "39.90", "366", "12.3", "6.2", "61.8", false, false),
+                product(8L, "Рис басматі", 1000, "74.90", "348", "7.5", "0.6", "78.0", false, false),
+                product(9L, "Броколі заморожена", 400, "64.90", "34", "2.8", "0.4", "6.6", false, false),
+                product(10L, "Банани", 1000, "69.90", "89", "1.1", "0.3", "22.8", false, true),
+                product(11L, "Яблука", 1000, "39.90", "52", "0.3", "0.2", "13.8", false, true),
+                product(12L, "Арахісова паста", 250, "119.00", "588", "25.0", "50.0", "20.0", false, false),
+                product(13L, "Олія оливкова", 250, "169.00", "884", "0.0", "99.9", "0.0", false, false),
+                product(14L, "Хліб цільнозерновий", 400, "38.90", "247", "9.5", "3.4", "43.0", false, true),
+                product(15L, "Помідори", 500, "69.90", "18", "0.9", "0.2", "3.9", false, true),
+                product(16L, "Мигдаль сирий", 150, "99.90", "579", "21.2", "49.9", "21.6", true, false)
         );
 
         sampleRecipes = List.of(
                 // BREAKFAST
-                recipe(1L, "Oatmeal with banana", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 12, 300,
+                recipe(1L, "Вівсянка з бананом", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 12, 300,
                         List.of(ing(7L, 80), ing(10L, 120), ing(12L, 15))),
-                recipe(2L, "Omelette with toast & tomatoes", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 15, 300,
+                recipe(2L, "Омлет із тостом і помідорами", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 15, 300,
                         List.of(ing(3L, 180), ing(14L, 50), ing(15L, 70))),
-                recipe(3L, "Greek yogurt with oats & apple", MealType.BREAKFAST, PrepType.READY_MADE, 5, 320,
+                recipe(3L, "Йогурт із вівсянкою та яблуком", MealType.BREAKFAST, PrepType.READY_MADE, 5, 320,
                         List.of(ing(5L, 200), ing(7L, 50), ing(11L, 100))),
-                recipe(4L, "Cottage cheese with banana & almonds", MealType.BREAKFAST, PrepType.SEMI_FINISHED, 5, 315,
-                        List.of(ing(4L, 200), ing(10L, 100), ing(16L, 15))),
+                recipe(4L, "Ситна вівсянка з арахісовою пастою та бананом", MealType.BREAKFAST, PrepType.SEMI_FINISHED, 5, 355,
+                        List.of(ing(7L, 100), ing(10L, 120), ing(12L, 35), ing(4L, 100))),
+                recipe(16L, "Сирний боул із вівсянкою та бананом", MealType.BREAKFAST, PrepType.READY_MADE, 5, 370,
+                        List.of(ing(4L, 200), ing(7L, 80), ing(10L, 100), ing(12L, 20))),
 
                 // LUNCH
-                recipe(5L, "Chicken fillet with buckwheat & tomatoes", MealType.LUNCH, PrepType.FROM_SCRATCH, 30, 420,
+                recipe(5L, "Куряче філе з гречкою та томатами", MealType.LUNCH, PrepType.FROM_SCRATCH, 30, 420,
                         List.of(ing(1L, 180), ing(6L, 90), ing(15L, 100), ing(13L, 10))),
-                recipe(6L, "Chicken fillet with rice & broccoli", MealType.LUNCH, PrepType.FROM_SCRATCH, 35, 410,
-                        List.of(ing(1L, 180), ing(8L, 85), ing(9L, 120), ing(13L, 10))),
-                recipe(7L, "Quick chicken & bread bowl", MealType.LUNCH, PrepType.SEMI_FINISHED, 15, 350,
+                recipe(6L, "Велика порція курки з рисом і броколі", MealType.LUNCH, PrepType.FROM_SCRATCH, 35, 450,
+                        List.of(ing(1L, 220), ing(8L, 110), ing(9L, 110), ing(13L, 15))),
+                recipe(7L, "Швидкий боул із куркою та хлібом", MealType.LUNCH, PrepType.SEMI_FINISHED, 15, 350,
                         List.of(ing(1L, 160), ing(14L, 80), ing(15L, 90))),
-                recipe(8L, "Cottage cheese & buckwheat power bowl", MealType.LUNCH, PrepType.READY_MADE, 5, 340,
+                recipe(8L, "Боул із кисломолочним сиром та гречкою", MealType.LUNCH, PrepType.READY_MADE, 5, 340,
                         List.of(ing(4L, 180), ing(6L, 80), ing(15L, 80))),
 
                 // DINNER
-                recipe(9L, "Grilled chicken & broccoli", MealType.DINNER, PrepType.FROM_SCRATCH, 20, 350,
+                recipe(9L, "Куряче філе гриль із броколі", MealType.DINNER, PrepType.FROM_SCRATCH, 20, 350,
                         List.of(ing(1L, 180), ing(9L, 140), ing(13L, 10))),
-                recipe(10L, "Baked salmon with rice & broccoli", MealType.DINNER, PrepType.FROM_SCRATCH, 40, 400,
+                recipe(10L, "Запечений лосось із рисом і броколі", MealType.DINNER, PrepType.FROM_SCRATCH, 40, 400,
                         List.of(ing(2L, 150), ing(8L, 70), ing(9L, 120))),
-                recipe(11L, "Eggs & buckwheat dinner", MealType.DINNER, PrepType.SEMI_FINISHED, 15, 310,
+                recipe(11L, "Вечеря з яйцями та гречкою", MealType.DINNER, PrepType.SEMI_FINISHED, 15, 310,
                         List.of(ing(3L, 180), ing(6L, 70), ing(15L, 60))),
-                recipe(12L, "Ready cottage cheese & bread", MealType.DINNER, PrepType.READY_MADE, 5, 290,
+                recipe(12L, "Сир кисломолочний із хлібом", MealType.DINNER, PrepType.READY_MADE, 5, 290,
                         List.of(ing(4L, 180), ing(14L, 60), ing(15L, 50))),
+                recipe(17L, "Ситна курка з гречкою та хлібом", MealType.DINNER, PrepType.FROM_SCRATCH, 25, 400,
+                        List.of(ing(1L, 180), ing(6L, 100), ing(14L, 60), ing(15L, 60))),
 
                 // SNACK
-                recipe(13L, "Apple with peanut butter", MealType.SNACK, PrepType.READY_MADE, 3, 180,
+                recipe(13L, "Яблуко з арахісовою пастою", MealType.SNACK, PrepType.READY_MADE, 3, 180,
                         List.of(ing(11L, 160), ing(12L, 20))),
-                recipe(14L, "Greek yogurt & banana", MealType.SNACK, PrepType.READY_MADE, 2, 250,
+                recipe(14L, "Грецький йогурт із бананом", MealType.SNACK, PrepType.READY_MADE, 2, 250,
                         List.of(ing(5L, 150), ing(10L, 100))),
-                recipe(15L, "Bread & eggs snack", MealType.SNACK, PrepType.SEMI_FINISHED, 8, 180,
+                recipe(15L, "Тост із яйцями", MealType.SNACK, PrepType.SEMI_FINISHED, 8, 180,
                         List.of(ing(14L, 60), ing(3L, 120)))
         );
     }
@@ -127,7 +132,6 @@ class DietOptimizationSolverTest {
     @Test
     @DisplayName("Strictly enforces excluded products and allowed prep types as hard constraints")
     void shouldStrictlyEnforceExclusionsAndPrepTypes() {
-        // Exclude Chicken (1), Salmon (2), and Almonds (16); only allow READY_MADE and SEMI_FINISHED
         Set<Long> excludedProducts = Set.of(1L, 2L, 16L);
         Set<PrepType> allowedPrepTypes = EnumSet.of(PrepType.READY_MADE, PrepType.SEMI_FINISHED);
 
@@ -168,14 +172,13 @@ class DietOptimizationSolverTest {
     @Test
     @DisplayName("Correctly calculates packages, pantry deductions, and leftovers and lowers cost with pantry stock")
     void shouldCalculatePackagesPantryAndLeftoversCorrectly() {
-        // Use a single recipe per meal type so demand is deterministic across both runs
         List<RecipeData> deterministicRecipes = List.of(
-                recipe(1L, "Oatmeal", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 10, 200,
-                        List.of(ing(7L, 100), ing(10L, 100))),      // 700g oats, 700g bananas per week
-                recipe(5L, "Chicken & buckwheat", MealType.LUNCH, PrepType.FROM_SCRATCH, 25, 300,
-                        List.of(ing(1L, 200), ing(6L, 100))),       // 1400g chicken, 700g buckwheat per week
-                recipe(9L, "Chicken & broccoli", MealType.DINNER, PrepType.FROM_SCRATCH, 20, 300,
-                        List.of(ing(1L, 150), ing(9L, 100)))        // +1050g chicken (total 2450g), 700g broccoli
+                recipe(1L, "Вівсянка", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 10, 200,
+                        List.of(ing(7L, 100), ing(10L, 100))),
+                recipe(5L, "Курка з гречкою", MealType.LUNCH, PrepType.FROM_SCRATCH, 25, 300,
+                        List.of(ing(1L, 200), ing(6L, 100))),
+                recipe(9L, "Курка з броколі", MealType.DINNER, PrepType.FROM_SCRATCH, 20, 300,
+                        List.of(ing(1L, 150), ing(9L, 100)))
         );
 
         DietOptimizationInput withoutPantry = new DietOptimizationInput(
@@ -197,24 +200,23 @@ class DietOptimizationSolverTest {
         Map<Long, CartLine> cartNoPantry = resNoPantry.cartLines().stream()
                 .collect(Collectors.toMap(CartLine::productId, Function.identity()));
 
-        // Chicken: needed 2450g, package 700g -> ceil(2450/700) = 4 packages (2800g), leftover = 350g
         CartLine chickenNoPantry = cartNoPantry.get(1L);
         assertThat(chickenNoPantry.totalNeededG()).isEqualTo(2450);
         assertThat(chickenNoPantry.pantryUsedG()).isEqualTo(0);
         assertThat(chickenNoPantry.packagesToBuy()).isEqualTo(4);
         assertThat(chickenNoPantry.leftoverG()).isEqualTo(350);
+        assertThat(chickenNoPantry.isPerishable()).isTrue();
 
-        // Oats: needed 700g, package 800g -> 1 package, leftover = 100g
         CartLine oatsNoPantry = cartNoPantry.get(7L);
         assertThat(oatsNoPantry.totalNeededG()).isEqualTo(700);
         assertThat(oatsNoPantry.packagesToBuy()).isEqualTo(1);
         assertThat(oatsNoPantry.leftoverG()).isEqualTo(100);
+        assertThat(oatsNoPantry.isPerishable()).isFalse();
 
-        // Now add pantry stock: 1100g chicken, 800g oats, 700g buckwheat
         Map<Long, Integer> pantry = Map.of(
-                1L, 1100,  // remaining chicken needed = 1350g -> 2 packages (1400g), leftover = 50g
-                7L, 800,   // fully covered by pantry -> 0 packages, pantryUsed = 700g, leftover = 0g
-                6L, 700    // fully covered by pantry -> 0 packages
+                1L, 1100,
+                7L, 800,
+                6L, 700
         );
 
         DietOptimizationInput withPantry = new DietOptimizationInput(
@@ -240,7 +242,9 @@ class DietOptimizationSolverTest {
         CartLine chickenWithPantry = cartWithPantry.get(1L);
         assertThat(chickenWithPantry.pantryUsedG()).isEqualTo(1100);
         assertThat(chickenWithPantry.packagesToBuy()).isEqualTo(2);
-        assertThat(chickenWithPantry.leftoverG()).isEqualTo(50);
+        // 50g SHORT micro-leftover (<= 50g and <= 15% of 700g pack) is auto-absorbed into the largest dish
+        assertThat(chickenWithPantry.totalNeededG()).isEqualTo(2500);
+        assertThat(chickenWithPantry.leftoverG()).isEqualTo(0);
 
         CartLine oatsWithPantry = cartWithPantry.get(7L);
         assertThat(oatsWithPantry.pantryUsedG()).isEqualTo(700);
@@ -248,7 +252,6 @@ class DietOptimizationSolverTest {
         assertThat(oatsWithPantry.leftoverG()).isEqualTo(0);
         assertThat(oatsWithPantry.totalCostUah()).isEqualByComparingTo("0.00");
 
-        // Verify packaging conservation invariant on every cart line
         Map<Long, ProductData> productById = sampleProducts.stream()
                 .collect(Collectors.toMap(ProductData::id, Function.identity()));
         for (CartLine line : resWithPantry.cartLines()) {
@@ -259,7 +262,73 @@ class DietOptimizationSolverTest {
     }
 
     @Test
-    @DisplayName("Returns structured INFEASIBLE diagnostic report with minimum budget estimate when budget is too low")
+    @DisplayName("Hits calorie target closely when budget is sufficient instead of under-eating for minor savings")
+    void shouldHitCalorieTargetCloselyWhenBudgetIsSufficient() {
+        DietOptimizationInput input = new DietOptimizationInput(
+                2000, 100, 175, 45, 95, 170, 280,
+                new BigDecimal("2200.00"),
+                35,
+                3,
+                EnumSet.allOf(PrepType.class),
+                Set.of(),
+                3, 4, 3, 3,
+                sampleProducts,
+                sampleRecipes,
+                Map.of()
+        );
+
+        DietOptimizationResult result = solver.solve(input);
+
+        assertThat(result.status()).isEqualTo(PlanStatus.FEASIBLE);
+        assertThat(result.avgCalories())
+                .isGreaterThanOrEqualTo(new BigDecimal("1850.00"))
+                .isLessThanOrEqualTo(new BigDecimal("2150.00"));
+    }
+
+    @Test
+    @DisplayName("Strongly avoids perishable leftovers while tolerating shelf-stable pantry leftovers")
+    void shouldMinimizePerishableLeftoversOverShelfStable() {
+        // Two identical-nutrition, identical-cost products with 1000g packs (700g leftover if 300g used):
+        // Product 101 is perishable, Product 102 is shelf-stable.
+        ProductData perishableProd = product(101L, "Свіжий продукт", 1000, "100.00", "300", "20", "10", "30", false, true);
+        ProductData shelfStableProd = product(102L, "Крупа тривалого зберігання", 1000, "100.00", "300", "20", "10", "30", false, false);
+        ProductData exactPerishable = product(103L, "Точна порція", 700, "80.00", "300", "20", "10", "30", false, true);
+
+        List<RecipeData> recipes = List.of(
+                recipe(1L, "Сніданок (швидкопсувний із залишком)", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 10, 100,
+                        List.of(ing(101L, 50))),   // 350g/week -> 650g perishable leftover
+                recipe(2L, "Сніданок (довготривалий із залишком)", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 10, 100,
+                        List.of(ing(102L, 50))),   // 350g/week -> 650g shelf-stable leftover
+                recipe(3L, "Обід базовий", MealType.LUNCH, PrepType.FROM_SCRATCH, 10, 100,
+                        List.of(ing(103L, 50))),
+                recipe(4L, "Вечеря базова", MealType.DINNER, PrepType.FROM_SCRATCH, 10, 100,
+                        List.of(ing(103L, 50)))
+        );
+
+        DietOptimizationInput input = new DietOptimizationInput(
+                450, 20, 60, 5, 40, 20, 80,
+                new BigDecimal("1000.00"),
+                30,
+                3,
+                EnumSet.of(PrepType.FROM_SCRATCH),
+                Set.of(),
+                3, 3, 1, 1,
+                List.of(perishableProd, shelfStableProd, exactPerishable),
+                recipes,
+                Map.of()
+        );
+
+        DietOptimizationResult result = solver.solve(input);
+
+        assertThat(result.status()).isEqualTo(PlanStatus.FEASIBLE);
+        // Should pick shelf-stable breakfast (recipe 2) instead of perishable leftover breakfast (recipe 1)
+        assertThat(result.selectedMeals())
+                .filteredOn(m -> m.mealType() == MealType.BREAKFAST)
+                .allMatch(m -> m.recipeId().equals(2L));
+    }
+
+    @Test
+    @DisplayName("Returns Ukrainian INFEASIBLE diagnostic report with minimum budget estimate when budget is too low")
     void shouldReturnInfeasibilityDiagnosticsWhenBudgetTooLow() {
         BigDecimal impossibleBudget = new BigDecimal("100.00");
         DietOptimizationInput input = new DietOptimizationInput(
@@ -283,19 +352,18 @@ class DietOptimizationSolverTest {
         assertThat(result.infeasibilityReport()).isNotNull();
 
         var report = result.infeasibilityReport();
-        assertThat(report.primaryReason()).containsIgnoringCase("budget");
+        assertThat(report.primaryReason()).containsIgnoringCase("бюджет");
         assertThat(report.userMaxBudgetUah()).isEqualByComparingTo(impossibleBudget);
         assertThat(report.estimatedMinBudgetUah()).isNotNull();
         assertThat(report.estimatedMinBudgetUah()).isGreaterThan(impossibleBudget);
         assertThat(report.secondaryFactors()).isNotEmpty();
         assertThat(report.suggestions()).isNotEmpty();
-        assertThat(report.suggestions().getFirst()).containsIgnoringCase("Increase weekly budget");
+        assertThat(report.suggestions().getFirst()).containsIgnoringCase("Збільште тижневий бюджет");
     }
 
     @Test
-    @DisplayName("Returns INFEASIBLE diagnostic when filters eliminate all recipes for a required meal type")
+    @DisplayName("Returns Ukrainian INFEASIBLE diagnostic when filters eliminate all recipes for a required meal type")
     void shouldReturnInfeasibilityWhenMealTypeHasNoEligibleRecipes() {
-        // Restrict to FROM_SCRATCH with 4 meals/day (requires SNACK, but no FROM_SCRATCH snack in sampleRecipes)
         DietOptimizationInput input = new DietOptimizationInput(
                 1800, 100, 160, 40, 80, 150, 260,
                 new BigDecimal("2500.00"),
@@ -313,26 +381,26 @@ class DietOptimizationSolverTest {
 
         assertThat(result.status()).isEqualTo(PlanStatus.INFEASIBLE);
         assertThat(result.infeasibilityReport()).isNotNull();
-        assertThat(result.infeasibilityReport().primaryReason()).contains("SNACK");
+        assertThat(result.infeasibilityReport().primaryReason()).contains("Перекус");
         assertThat(result.infeasibilityReport().suggestions()).isNotEmpty();
     }
 
     @Test
-    @DisplayName("Emits COOK_TIME_EXCEEDED and STALE_PRICE warnings when slow or stale-priced dishes are chosen")
+    @DisplayName("Emits single consolidated Ukrainian STALE_PRICE warning and COOK_TIME_EXCEEDED warnings")
     void shouldEmitCookTimeAndStalePriceWarnings() {
         List<RecipeData> forcedSlowAndStaleRecipes = List.of(
-                recipe(1L, "Oatmeal", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 10, 200,
-                        List.of(ing(7L, 80), ing(10L, 100))),
-                recipe(5L, "Chicken & buckwheat", MealType.LUNCH, PrepType.FROM_SCRATCH, 30, 300,
+                recipe(1L, "Вівсянка з мигдалем", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 10, 200,
+                        List.of(ing(7L, 80), ing(16L, 20))),
+                recipe(5L, "Курка з гречкою", MealType.LUNCH, PrepType.FROM_SCRATCH, 30, 300,
                         List.of(ing(1L, 180), ing(6L, 80))),
-                recipe(10L, "Baked salmon (stale price, 40m)", MealType.DINNER, PrepType.FROM_SCRATCH, 40, 350,
+                recipe(10L, "Запечений лосось", MealType.DINNER, PrepType.FROM_SCRATCH, 40, 350,
                         List.of(ing(2L, 150), ing(8L, 70), ing(9L, 100)))
         );
 
         DietOptimizationInput input = new DietOptimizationInput(
                 1800, 90, 170, 30, 90, 140, 260,
                 new BigDecimal("3500.00"),
-                20, // strict cook time limit so 30m and 40m dishes trigger warnings
+                20,
                 3,
                 EnumSet.of(PrepType.FROM_SCRATCH),
                 Set.of(),
@@ -345,19 +413,444 @@ class DietOptimizationSolverTest {
         DietOptimizationResult result = solver.solve(input);
 
         assertThat(result.status()).isEqualTo(PlanStatus.FEASIBLE);
+        var staleWarnings = result.warnings().stream().filter(w -> "STALE_PRICE".equals(w.code())).toList();
+        assertThat(staleWarnings).hasSize(1);
+        assertThat(staleWarnings.getFirst().message())
+                .contains("Філе лосося")
+                .contains("Мигдаль сирий");
         assertThat(result.warnings())
                 .extracting(w -> w.code())
                 .contains("COOK_TIME_EXCEEDED", "STALE_PRICE");
+        assertThat(result.warnings())
+                .allSatisfy(w -> assertThat(w.message()).doesNotContain("Day ").doesNotContain("older than"));
     }
 
-    private static ProductData product(
+    @Test
+    @DisplayName("Avoids scheduling the same recipe on consecutive days when priorityVariety is high")
+    void shouldAvoidConsecutiveDayRepeatsWhenVarietyPriorityHigh() {
+        ProductData grainA = product(201L, "Гречка", 1000, "40.00", "350", "12", "3", "70", false, false);
+        ProductData grainB = product(202L, "Рис", 1000, "40.00", "350", "12", "3", "70", false, false);
+        ProductData grainC = product(203L, "Булгур", 1000, "40.00", "350", "12", "3", "70", false, false);
+
+        List<RecipeData> recipes = List.of(
+                recipe(1L, "Сніданок А", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 10, 200, List.of(ing(201L, 150))),
+                recipe(2L, "Сніданок Б", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 10, 200, List.of(ing(202L, 150))),
+                recipe(3L, "Сніданок В", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 10, 200, List.of(ing(203L, 150))),
+                recipe(4L, "Обід базовий", MealType.LUNCH, PrepType.FROM_SCRATCH, 10, 200, List.of(ing(201L, 150))),
+                recipe(5L, "Вечеря базова", MealType.DINNER, PrepType.FROM_SCRATCH, 10, 200, List.of(ing(202L, 150)))
+        );
+
+        DietOptimizationInput input = new DietOptimizationInput(
+                1575, 40, 80, 5, 40, 250, 360,
+                new BigDecimal("1000.00"),
+                30,
+                3,
+                EnumSet.of(PrepType.FROM_SCRATCH),
+                Set.of(),
+                1, 3, 1, 5,
+                List.of(grainA, grainB, grainC),
+                recipes,
+                Map.of()
+        );
+
+        DietOptimizationResult result = solver.solve(input);
+        assertThat(result.status()).isEqualTo(PlanStatus.FEASIBLE);
+
+        List<Long> breakfastIds = result.selectedMeals().stream()
+                .filter(m -> m.mealType() == MealType.BREAKFAST)
+                .sorted(Comparator.comparingInt(SelectedMeal::dayOfWeek))
+                .map(SelectedMeal::recipeId)
+                .toList();
+
+        assertThat(breakfastIds).hasSize(7);
+        for (int i = 0; i < breakfastIds.size() - 1; i++) {
+            assertThat(breakfastIds.get(i)).isNotEqualTo(breakfastIds.get(i + 1));
+        }
+    }
+
+    @Test
+    @DisplayName("Consolidates perishable purchases by reusing opened packs instead of opening extra perishable SKUs")
+    void shouldConsolidatePerishablePurchasesAcrossMeals() {
+        // Two identical-nutrition, identical-price perishable products with 350g packs:
+        // Lunch always needs 200g of yogurtA (so yogurtA pack is already opened with 150g spare).
+        // Breakfast can choose either yogurtA (100g, zero new SKU, reduces leftover to 50g)
+        // or yogurtB (100g, opens brand-new perishable SKU with 250g leftover).
+        ProductData yogurtA = product(301L, "Йогурт А", 350, "70.00", "100", "10", "3", "10", false, true);
+        ProductData yogurtB = product(302L, "Йогурт Б", 350, "70.00", "100", "10", "3", "10", false, true);
+        ProductData oats = product(303L, "Вівсянка", 1000, "40.00", "360", "12", "6", "62", false, false);
+
+        List<RecipeData> recipes = List.of(
+                recipe(1L, "Сніданок з Йогуртом А", MealType.BREAKFAST, PrepType.READY_MADE, 5, 150,
+                        List.of(ing(301L, 100), ing(303L, 50))),
+                recipe(2L, "Сніданок з Йогуртом Б", MealType.BREAKFAST, PrepType.READY_MADE, 5, 150,
+                        List.of(ing(302L, 100), ing(303L, 50))),
+                recipe(3L, "Обід базовий з Йогуртом А", MealType.LUNCH, PrepType.READY_MADE, 5, 250,
+                        List.of(ing(301L, 200), ing(303L, 50))),
+                recipe(4L, "Вечеря базова", MealType.DINNER, PrepType.READY_MADE, 5, 150,
+                        List.of(ing(303L, 150)))
+        );
+
+        DietOptimizationInput input = new DietOptimizationInput(
+                1200, 40, 100, 15, 60, 150, 260,
+                new BigDecimal("1500.00"),
+                30,
+                3,
+                EnumSet.of(PrepType.READY_MADE),
+                Set.of(),
+                3, 3, 1, 1,
+                List.of(yogurtA, yogurtB, oats),
+                recipes,
+                Map.of()
+        );
+
+        DietOptimizationResult result = solver.solve(input);
+        assertThat(result.status()).isEqualTo(PlanStatus.FEASIBLE);
+        // Should reuse yogurtA instead of buying yogurtB
+        assertThat(result.cartLines())
+                .extracting(CartLine::productId)
+                .contains(301L)
+                .doesNotContain(302L);
+    }
+
+    @Test
+    @DisplayName("Hits 2700 kcal target closely on 3 meals/day when high-calorie recipes and budget are available")
+    void shouldHitHighCalorieTargetCloselyWith3Meals() {
+        List<RecipeData> recipesWithHighCal = new ArrayList<>(sampleRecipes);
+        recipesWithHighCal.add(recipe(101L, "Подвійна вівсянка з пастою та бананом", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 12, 420,
+                List.of(ing(7L, 120), ing(10L, 150), ing(12L, 45), ing(4L, 100)))); // ~958 kcal
+        recipesWithHighCal.add(recipe(102L, "Велика порція курки з гречкою та олією", MealType.LUNCH, PrepType.FROM_SCRATCH, 25, 480,
+                List.of(ing(1L, 250), ing(6L, 140), ing(13L, 18), ing(15L, 80)))); // ~936 kcal
+        recipesWithHighCal.add(recipe(103L, "Лосось із рисом, броколі та олією", MealType.DINNER, PrepType.FROM_SCRATCH, 30, 460,
+                List.of(ing(2L, 180), ing(8L, 130), ing(9L, 120), ing(13L, 12)))); // ~974 kcal
+
+        DietOptimizationInput input = new DietOptimizationInput(
+                2700, 130, 210, 65, 115, 250, 380,
+                new BigDecimal("3000.00"),
+                35,
+                3,
+                EnumSet.allOf(PrepType.class),
+                Set.of(),
+                3, 3, 3, 3,
+                sampleProducts,
+                recipesWithHighCal,
+                Map.of()
+        );
+
+        DietOptimizationResult result = solver.solve(input);
+        assertThat(result.status()).isEqualTo(PlanStatus.FEASIBLE);
+        assertThat(result.avgCalories())
+                .isGreaterThanOrEqualTo(new BigDecimal("2500.00"))
+                .isLessThanOrEqualTo(new BigDecimal("2900.00"));
+    }
+
+    @Test
+    @DisplayName("Strictly respects fat corridor instead of overshooting fat just to gain extra calories")
+    void shouldRespectFatCorridorInsteadOfOvershootingForCalories() {
+        // High-fat option gives 900 kcal & 35g fat per meal (105g fat/day -> overshoots 75g maxFat by +30g).
+        // Lean option gives 820 kcal & 20g fat per meal (60g fat/day -> inside 50..75g corridor!).
+        ProductData leanBase = productWithShelf(401L, "Курка і крупа", 1000, "90.00", "205", "18", "5", "22", false, ShelfLifeCategory.LONG, "г", 1);
+        ProductData fattyBase = productWithShelf(402L, "Жирна страва", 1000, "90.00", "225", "16", "8.75", "20", false, ShelfLifeCategory.LONG, "г", 1);
+
+        List<RecipeData> recipes = List.of(
+                recipe(1L, "Пісний сніданок", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 10, 400, List.of(ing(401L, 400))),
+                recipe(2L, "Жирний сніданок", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 10, 400, List.of(ing(402L, 400))),
+                recipe(3L, "Пісний обід", MealType.LUNCH, PrepType.FROM_SCRATCH, 15, 400, List.of(ing(401L, 400))),
+                recipe(4L, "Жирний обід", MealType.LUNCH, PrepType.FROM_SCRATCH, 15, 400, List.of(ing(402L, 400))),
+                recipe(5L, "Пісна вечеря", MealType.DINNER, PrepType.FROM_SCRATCH, 15, 400, List.of(ing(401L, 400))),
+                recipe(6L, "Жирна вечеря", MealType.DINNER, PrepType.FROM_SCRATCH, 15, 400, List.of(ing(402L, 400)))
+        );
+
+        DietOptimizationInput input = new DietOptimizationInput(
+                2600, 150, 240, 50, 75, 220, 320,
+                new BigDecimal("3000.00"),
+                30,
+                3,
+                EnumSet.of(PrepType.FROM_SCRATCH),
+                Set.of(),
+                3, 3, 1, 1,
+                List.of(leanBase, fattyBase),
+                recipes,
+                Map.of()
+        );
+
+        DietOptimizationResult result = solver.solve(input);
+        assertThat(result.status()).isEqualTo(PlanStatus.FEASIBLE);
+        assertThat(result.avgFat())
+                .isGreaterThanOrEqualTo(new BigDecimal("50.00"))
+                .isLessThanOrEqualTo(new BigDecimal("75.00"));
+    }
+
+    @Test
+    @DisplayName("Prefers MEDIUM shelf-life leftover over SHORT shelf-life leftover, and LONG over MEDIUM")
+    void shouldApplyThreeTierShelfLifePenalties() {
+        ProductData shortProd = productWithShelf(501L, "Свіжий продукт", 1000, "100.00", "300", "20", "10", "30", false, ShelfLifeCategory.SHORT, "г", 1);
+        ProductData mediumProd = productWithShelf(502L, "Середній термін", 1000, "100.00", "300", "20", "10", "30", false, ShelfLifeCategory.MEDIUM, "г", 1);
+        ProductData exactBase = productWithShelf(503L, "Точна база", 700, "80.00", "300", "20", "10", "30", false, ShelfLifeCategory.LONG, "г", 1);
+
+        List<RecipeData> recipes = List.of(
+                recipe(1L, "Сніданок SHORT", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 10, 100, List.of(ing(501L, 50))),
+                recipe(2L, "Сніданок MEDIUM", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 10, 100, List.of(ing(502L, 50))),
+                recipe(3L, "Обід", MealType.LUNCH, PrepType.FROM_SCRATCH, 10, 100, List.of(ing(503L, 50))),
+                recipe(4L, "Вечеря", MealType.DINNER, PrepType.FROM_SCRATCH, 10, 100, List.of(ing(503L, 50)))
+        );
+
+        DietOptimizationInput input = new DietOptimizationInput(
+                450, 20, 60, 5, 40, 20, 80,
+                new BigDecimal("1000.00"),
+                30,
+                3,
+                EnumSet.of(PrepType.FROM_SCRATCH),
+                Set.of(),
+                3, 3, 1, 1,
+                List.of(shortProd, mediumProd, exactBase),
+                recipes,
+                Map.of()
+        );
+
+        DietOptimizationResult result = solver.solve(input);
+        assertThat(result.status()).isEqualTo(PlanStatus.FEASIBLE);
+        assertThat(result.selectedMeals())
+                .filteredOn(m -> m.mealType() == MealType.BREAKFAST)
+                .allMatch(m -> m.recipeId().equals(2L));
+    }
+
+    @Test
+    @DisplayName("Auto-absorbs micro-leftovers (<= 50g and <= 15% of pack) for SHORT non-piece products into largest dish")
+    void shouldAutoAbsorbShortMicroLeftoversAndSkipPieceProducts() {
+        // Chicken (SHORT, 700g pack, 'г'): 7 * 95g = 665g -> 35g leftover (<= 50g and 35/700 = 5% <= 15%) -> absorbed!
+        // Eggs (MEDIUM, 600g pack, 'шт', 60g/pc): 7 * 80g = 560g -> 40g leftover -> NOT SHORT and 'шт' -> NOT absorbed!
+        // Also test a SHORT piece product just to verify 'шт' guard: 35g leftover on 'шт' must NOT be absorbed.
+        ProductData chicken = productWithShelf(601L, "Куряче філе", 700, "140.00", "100", "20", "2", "0", false, ShelfLifeCategory.SHORT, "г", 1);
+        ProductData shortPieces = productWithShelf(602L, "Штучний SHORT", 600, "60.00", "150", "12", "10", "1", false, ShelfLifeCategory.SHORT, "шт", 60);
+        ProductData oats = productWithShelf(603L, "Вівсянка", 700, "40.00", "350", "12", "6", "60", false, ShelfLifeCategory.LONG, "г", 1);
+
+        List<RecipeData> deterministicRecipes = List.of(
+                recipe(1L, "Сніданок", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 10, 200,
+                        List.of(ing(603L, 100), ing(602L, 80))),
+                recipe(2L, "Обід малий", MealType.LUNCH, PrepType.FROM_SCRATCH, 20, 250,
+                        List.of(ing(601L, 45))),
+                recipe(3L, "Вечеря велика", MealType.DINNER, PrepType.FROM_SCRATCH, 20, 450,
+                        List.of(ing(601L, 50)))
+        );
+
+        DietOptimizationInput input = new DietOptimizationInput(
+                600, 20, 120, 5, 60, 40, 120,
+                new BigDecimal("2000.00"),
+                30,
+                3,
+                EnumSet.of(PrepType.FROM_SCRATCH),
+                Set.of(),
+                3, 3, 1, 1,
+                List.of(chicken, shortPieces, oats),
+                deterministicRecipes,
+                Map.of()
+        );
+
+        DietOptimizationResult result = solver.solve(input);
+        assertThat(result.status()).isEqualTo(PlanStatus.FEASIBLE);
+
+        Map<Long, CartLine> cartByProd = result.cartLines().stream()
+                .collect(Collectors.toMap(CartLine::productId, Function.identity()));
+
+        // Chicken 35g micro-leftover absorbed -> totalNeededG = 700, leftoverG = 0
+        assertThat(cartByProd.get(601L).totalNeededG()).isEqualTo(700);
+        assertThat(cartByProd.get(601L).leftoverG()).isEqualTo(0);
+
+        // Largest dish using chicken is recipe 3 (portionWeightG = 450) -> gets +35g adjustment
+        List<SelectedMeal> adjustedMeals = result.selectedMeals().stream()
+                .filter(m -> !m.ingredientAdjustments().isEmpty())
+                .toList();
+        assertThat(adjustedMeals).hasSize(1);
+        assertThat(adjustedMeals.getFirst().recipeId()).isEqualTo(3L);
+        assertThat(adjustedMeals.getFirst().ingredientAdjustments()).containsEntry(601L, 35);
+
+        // Piece product ('шт') must NOT be auto-absorbed
+        assertThat(cartByProd.get(602L).leftoverG()).isEqualTo(40);
+
+        // Avg calories strictly follows 4*P + 9*F + 4*(C - Fiber) + 2*Fiber and includes absorbed 35g of chicken:
+        // oats(100g: 12P, 6F, 60C, 0Fib -> 342) + shortPieces(80g: 12P, 10F, 1C -> 113.6) + chicken(95g: 20P, 2F, 0C -> 93.1) = 548.70
+        // + 35g chicken / 7 days (= 5g/day -> +4.90 kcal/day) = 553.60 kcal/day
+        assertThat(result.avgCalories()).isEqualByComparingTo("553.60");
+    }
+
+    @Test
+    @DisplayName("Auto-absorbs 40g leftover from 400g total purchased (2 x 200g SHORT packs) using totalPurchasedGrams threshold")
+    void shouldAutoAbsorb40gLeftoverFrom400gTotalPurchased() {
+        // Avocado: 200g pack, SHORT, 'г'. Weekly need = 360g (6 days * 50g + 1 day * 60g or 7 * 51g -> let's use 360g via 7*50 + ... wait: deterministic 1 recipe/slot -> 7 * 52 = 364g, leftover = 36g, OR 2 slots using 30g + 21g = 51g/day -> 357g -> 43g leftover;
+        // Even cleaner: 40g leftover exact -> need 360g/week: e.g. 52g/day is 364g; to get exact 360g with 7 days, use 30g pantry + 390g needed? No, with pantry=0: 400g purchased (2 packs * 200g), if pantry=0 and 7*51 = 357g -> leftover = 43g (43/200 = 21.5% > 15% of single pack, but 43/400 = 10.75% <= 15% of totalPurchasedGrams and <= 50g!).
+        // Or with pantry=10g and 7*53 = 371g -> deficit=361g -> 2 packs (400g) + 10g pantry = 410g -> leftover=39g;
+        // With pantry=4g and 7*52 = 364g -> deficit=360g -> 2 packs (400g) -> totalProvided=404g -> leftover=40g!
+        // 40g is 20% of 200g single pack (previously NOT absorbed), but 10% of 400g totalPurchasedGrams (<= 15% and <= 50g -> absorbed to 0g!).
+        ProductData avocado = productWithFiber(801L, "Авокадо Хасс", 200, "79.90", "160", "2.0", "14.7", "8.5", "6.7",
+                false, ShelfLifeCategory.SHORT, "г", 1);
+        ProductData oats = productWithFiber(802L, "Вівсяні пластівці", 700, "40.00", "350", "12.3", "6.2", "61.8", "10.6",
+                false, ShelfLifeCategory.LONG, "г", 1);
+
+        List<RecipeData> deterministicRecipes = List.of(
+                recipe(1L, "Тост з авокадо", MealType.BREAKFAST, PrepType.READY_MADE, 5, 250,
+                        List.of(ing(801L, 52), ing(802L, 50))),
+                recipe(2L, "Обід з вівсянкою", MealType.LUNCH, PrepType.FROM_SCRATCH, 10, 300,
+                        List.of(ing(802L, 50))),
+                recipe(3L, "Вечеря легка", MealType.DINNER, PrepType.FROM_SCRATCH, 10, 200,
+                        List.of(ing(802L, 50)))
+        );
+
+        DietOptimizationInput input = new DietOptimizationInput(
+                600, 10, 80, 5, 50, 50, 160,
+                new BigDecimal("1500.00"),
+                30,
+                3,
+                EnumSet.allOf(PrepType.class),
+                Set.of(),
+                3, 3, 1, 1,
+                List.of(avocado, oats),
+                deterministicRecipes,
+                Map.of(801L, 4) // 7*52 = 364g needed, 4g pantry -> deficit 360g -> buy 2 packs = 400g -> leftover = 40g
+        );
+
+        DietOptimizationResult result = solver.solve(input);
+        assertThat(result.status()).isEqualTo(PlanStatus.FEASIBLE);
+
+        CartLine avocadoLine = result.cartLines().stream()
+                .filter(c -> c.productId().equals(801L))
+                .findFirst()
+                .orElseThrow();
+        assertThat(avocadoLine.packagesToBuy()).isEqualTo(2);
+        assertThat(avocadoLine.pantryUsedG()).isEqualTo(4);
+        assertThat(avocadoLine.totalNeededG()).isEqualTo(404);
+        assertThat(avocadoLine.leftoverG()).isEqualTo(0);
+
+        List<SelectedMeal> adjustedMeals = result.selectedMeals().stream()
+                .filter(m -> m.ingredientAdjustments().containsKey(801L))
+                .toList();
+        assertThat(adjustedMeals).hasSize(1);
+        assertThat(adjustedMeals.getFirst().ingredientAdjustments()).containsEntry(801L, 40);
+    }
+
+    @Test
+    @DisplayName("Calculates calories strictly via 4*P + 9*F + 4*(C - Fiber) + 2*Fiber and computes reference TEF")
+    void shouldCalculateCaloriesWithFiberAndReferenceTef() {
+        // Oats: P=12, F=6, C=60, Fiber=10 -> per 100g: 4*12 + 9*6 + 4*(60-10) + 2*10 = 48 + 54 + 200 + 20 = 322 kcal
+        // Chicken: P=25, F=2, C=0, Fiber=0 -> per 100g: 4*25 + 9*2 = 118 kcal
+        ProductData oats = productWithFiber(901L, "Вівсянка", 700, "40.00", "999", "12.00", "6.00", "60.00", "10.00",
+                false, ShelfLifeCategory.LONG, "г", 1);
+        ProductData chicken = productWithFiber(902L, "Курка", 700, "100.00", "999", "25.00", "2.00", "0.00", "0.00",
+                false, ShelfLifeCategory.LONG, "г", 1);
+
+        // Daily intake: 100g oats (12P, 6F, 60C, 10Fib -> 322 kcal) + 200g chicken (50P, 4F, 0C, 0Fib -> 236 kcal)
+        // Daily totals: P=62, F=10, C=60, Fiber=10, Calories = 4*62 + 9*10 + 4*(60-10) + 2*10 = 248 + 90 + 200 + 20 = 558.00
+        // Reference TEF = round(62 * 4 * 0.25 + (60 - 10) * 4 * 0.07 + 10 * 9 * 0.02)
+        //               = round(62 + 14 + 1.8) = round(77.8) = 78
+        // Effective kcal = 558.00 - 78 = 480.00
+        List<RecipeData> deterministicRecipes = List.of(
+                recipe(1L, "Сніданок", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 10, 100, List.of(ing(901L, 100))),
+                recipe(2L, "Обід", MealType.LUNCH, PrepType.FROM_SCRATCH, 15, 100, List.of(ing(902L, 100))),
+                recipe(3L, "Вечеря", MealType.DINNER, PrepType.FROM_SCRATCH, 15, 100, List.of(ing(902L, 100)))
+        );
+
+        DietOptimizationInput input = new DietOptimizationInput(
+                558, 50, 80, 5, 20, 40, 80,
+                new BigDecimal("1000.00"),
+                30,
+                3,
+                EnumSet.of(PrepType.FROM_SCRATCH),
+                Set.of(),
+                3, 3, 1, 1,
+                List.of(oats, chicken),
+                deterministicRecipes,
+                Map.of()
+        );
+
+        DietOptimizationResult result = solver.solve(input);
+        assertThat(result.status()).isEqualTo(PlanStatus.FEASIBLE);
+        assertThat(result.avgProtein()).isEqualByComparingTo("62.00");
+        assertThat(result.avgFat()).isEqualByComparingTo("10.00");
+        assertThat(result.avgCarbs()).isEqualByComparingTo("60.00");
+        assertThat(result.avgDailyFiberG()).isEqualByComparingTo("10.00");
+        assertThat(result.avgCalories()).isEqualByComparingTo("558.00");
+        assertThat(result.avgDailyTefKcal()).isEqualByComparingTo("78");
+        assertThat(result.avgDailyEffectiveKcal()).isEqualByComparingTo("480.00");
+    }
+
+    @Test
+    @DisplayName("Progressive penalty on half-empty SHORT packs (>30% leftover) favors fuller pack utilization")
+    void shouldPenalizeHalfEmptyShortPacksProgressively() {
+        // Both recipes use a 400g SHORT pack costing 40 UAH with identical nutrition per 100g:
+        // Recipe 1 uses 120g/week (280g leftover = 70% wasted -> heavy progressive >30% penalty).
+        // Recipe 2 uses 360g/week (40g leftover = 10% -> absorbable micro-leftover, almost zero penalty).
+        ProductData breadA = productWithShelf(701L, "Хліб А", 400, "40.00", "250", "10", "3", "45", false, ShelfLifeCategory.SHORT, "г", 1);
+        ProductData breadB = productWithShelf(702L, "Хліб Б", 400, "40.00", "250", "10", "3", "45", false, ShelfLifeCategory.SHORT, "г", 1);
+        ProductData filler = productWithShelf(703L, "База", 700, "40.00", "250", "10", "3", "45", false, ShelfLifeCategory.LONG, "г", 1);
+
+        List<RecipeData> recipes = List.of(
+                // 7 * 17g ~= 119g (281g leftover on breadA) + 33g filler = 50g total
+                recipe(1L, "Мало хліба А", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 5, 100,
+                        List.of(ing(701L, 17), ing(703L, 33))),
+                // 7 * 51g = 357g (43g leftover on breadB -> micro-leftover absorbed to 0g!)
+                recipe(2L, "Повна пачка хліба Б", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 5, 100,
+                        List.of(ing(702L, 51))),
+                recipe(3L, "Обід", MealType.LUNCH, PrepType.FROM_SCRATCH, 10, 100, List.of(ing(703L, 50))),
+                recipe(4L, "Вечеря", MealType.DINNER, PrepType.FROM_SCRATCH, 10, 100, List.of(ing(703L, 50)))
+        );
+
+        DietOptimizationInput input = new DietOptimizationInput(
+                375, 10, 50, 2, 20, 40, 100,
+                new BigDecimal("1000.00"),
+                30,
+                3,
+                EnumSet.of(PrepType.FROM_SCRATCH),
+                Set.of(),
+                3, 3, 1, 1,
+                List.of(breadA, breadB, filler),
+                recipes,
+                Map.of()
+        );
+
+        DietOptimizationResult result = solver.solve(input);
+        assertThat(result.status()).isEqualTo(PlanStatus.FEASIBLE);
+        // Solver picks Recipe 2 (breadB, 43g -> auto-absorbed to 0g) instead of leaving breadA 70% empty
+        assertThat(result.selectedMeals())
+                .filteredOn(m -> m.mealType() == MealType.BREAKFAST)
+                .allMatch(m -> m.recipeId().equals(2L));
+        CartLine breadBLine = result.cartLines().stream()
+                .filter(c -> c.productId().equals(702L))
+                .findFirst()
+                .orElseThrow();
+        assertThat(breadBLine.leftoverG()).isEqualTo(0);
+    }
+
+    private static ProductData productWithFiber(
             Long id, String name, int pkgSizeG, String priceUah,
-            String kcal, String prot, String fat, String carbs, boolean stale
+            String kcal, String prot, String fat, String carbs, String fiber,
+            boolean stale, ShelfLifeCategory shelfLife, String displayUnit, int unitWeightG
+    ) {
+        return new ProductData(
+                id, name, pkgSizeG, new BigDecimal(priceUah),
+                new BigDecimal(kcal), new BigDecimal(prot), new BigDecimal(fat), new BigDecimal(carbs), new BigDecimal(fiber),
+                stale, shelfLife == ShelfLifeCategory.SHORT, shelfLife, displayUnit, unitWeightG
+        );
+    }
+
+    private static ProductData productWithShelf(
+            Long id, String name, int pkgSizeG, String priceUah,
+            String kcal, String prot, String fat, String carbs,
+            boolean stale, ShelfLifeCategory shelfLife, String displayUnit, int unitWeightG
     ) {
         return new ProductData(
                 id, name, pkgSizeG, new BigDecimal(priceUah),
                 new BigDecimal(kcal), new BigDecimal(prot), new BigDecimal(fat), new BigDecimal(carbs),
-                stale
+                stale, shelfLife == ShelfLifeCategory.SHORT, shelfLife, displayUnit, unitWeightG
+        );
+    }
+
+    private static ProductData product(
+            Long id, String name, int pkgSizeG, String priceUah,
+            String kcal, String prot, String fat, String carbs, boolean stale, boolean perishable
+    ) {
+        return new ProductData(
+                id, name, pkgSizeG, new BigDecimal(priceUah),
+                new BigDecimal(kcal), new BigDecimal(prot), new BigDecimal(fat), new BigDecimal(carbs),
+                stale, perishable
         );
     }
 

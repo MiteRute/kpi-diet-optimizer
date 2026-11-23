@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -21,9 +22,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.dietoptimizer.android.data.remote.MealPlanItemResponse
 import com.dietoptimizer.android.data.remote.RecipeResponse
 import com.dietoptimizer.android.data.remote.SwapPreviewResponse
@@ -32,13 +36,15 @@ import com.dietoptimizer.android.ui.theme.DietColors
 import com.dietoptimizer.android.ui.viewmodel.DietUiState
 import kotlin.math.max
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DishDetailScreen(
     planId: Long,
+    planStartDate: String?,
     item: MealPlanItemResponse,
     recipeDetails: RecipeResponse?,
     uiState: DietUiState,
+    snackbarHostState: SnackbarHostState,
     estimateRecipeCost: (Long) -> Double,
     onBack: () -> Unit,
     onPreviewSwap: (Long, Long, Long) -> Unit,
@@ -59,6 +65,10 @@ fun DishDetailScreen(
 
     Scaffold(
         containerColor = DietColors.AppBackground,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = {
+            DietSnackbarHost(hostState = snackbarHostState)
+        },
         topBar = {
             Row(
                 modifier = Modifier
@@ -77,7 +87,7 @@ fun DishDetailScreen(
                 }
                 Spacer(Modifier.width(4.dp))
                 Text(
-                    text = "${dayShortName(item.dayOfWeek)} · ${item.mealType.ukLabel()}",
+                    text = "${planDayShortWeekday(planStartDate, item.dayOfWeek)} · ${item.mealType.ukLabel()}",
                     style = MaterialTheme.typography.titleMedium,
                     color = DietColors.TextPrimary
                 )
@@ -98,29 +108,15 @@ fun DishDetailScreen(
                     OutlinedDietButton(
                         text = "Залишити",
                         modifier = Modifier.weight(0.42f),
-                        enabled = !uiState.isSwapping,
-                        onClick = {
-                            if (swapPreview != null) {
-                                onClearPreview()
-                            } else {
-                                onBack()
-                            }
-                        }
+                        enabled = !uiState.isSwapping && !uiState.isPreviewLoading,
+                        onClick = onBack
                     )
-                    if (swapPreview != null) {
-                        PrimaryGreenButton(
-                            text = if (uiState.isSwapping) "Збереження..." else "Підтвердити заміну",
-                            loading = uiState.isSwapping,
-                            modifier = Modifier.weight(0.58f),
-                            onClick = { onConfirmSwap(planId, item.id, swapPreview.newRecipeId) }
-                        )
-                    } else {
-                        PrimaryGreenButton(
-                            text = "Замінити страву",
-                            modifier = Modifier.weight(0.58f),
-                            onClick = { showSwapSheet = true }
-                        )
-                    }
+                    PrimaryGreenButton(
+                        text = if (uiState.isPreviewLoading) "Розрахунок..." else "Замінити страву",
+                        loading = uiState.isPreviewLoading,
+                        modifier = Modifier.weight(0.58f),
+                        onClick = { showSwapSheet = true }
+                    )
                 }
             }
         }
@@ -171,30 +167,38 @@ fun DishDetailScreen(
                 }
             }
 
-            // 3 equal white stat cards in a row (Порція, Приготування, Вартість)
+            // 3 equal white stat cards in a row (Порція, Час, Вартість — no truncation)
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Max),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 DishStatCard(
                     label = "Порція",
                     value = "${item.portionWeightG} г",
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
                 )
                 DishStatCard(
-                    label = "Приготування",
+                    label = "Час",
                     value = "${item.cookTimeMin} хв",
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
                 )
                 DishStatCard(
                     label = "Вартість",
                     value = if (estCost > 0) "~${formatPrice(estCost)}" else "—",
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
                 )
             }
 
             // Macro Card with 3 colored progress bars
-            DietCard {
+            DietCard(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -230,18 +234,36 @@ fun DishDetailScreen(
                     progress = (item.carbs / totalMacros).toFloat(),
                     color = DietColors.MacroCarbs
                 )
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = DietColors.CardBorder)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Клітковина: ${formatGrams(item.fiberG)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = DietColors.TextSecondary,
+                    fontWeight = FontWeight.Medium
+                )
             }
 
-            // Ingredients as light-gray rounded pills (#F2F4F0)
+            // Ingredients as full-width card with light-gray rounded pills (#F2F4F0)
             if (recipeDetails != null && recipeDetails.ingredients.isNotEmpty()) {
-                DietCard {
+                DietCard(modifier = Modifier.fillMaxWidth()) {
                     Text(text = "Інгредієнти", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(10.dp))
+                    val productsById = uiState.products.associateBy { it.id }
                     FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         recipeDetails.ingredients.forEach { ing ->
+                            val prod = productsById[ing.productId]
+                            val adjustedAmountG = ing.amountG + (item.ingredientAdjustments[ing.productId] ?: 0)
+                            val amountLabel = formatProductAmount(
+                                grams = adjustedAmountG,
+                                displayUnit = prod?.displayUnit ?: "г",
+                                unitWeightG = prod?.unitWeightG ?: 1
+                            )
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(50))
@@ -249,7 +271,7 @@ fun DishDetailScreen(
                                     .padding(horizontal = 12.dp, vertical = 7.dp)
                             ) {
                                 Text(
-                                    text = "${ing.productName} · ${ing.amountG} г",
+                                    text = "${ing.productName} · $amountLabel",
                                     fontSize = 13.sp,
                                     color = DietColors.TextPrimary,
                                     fontWeight = FontWeight.Medium
@@ -260,42 +282,13 @@ fun DishDetailScreen(
                 }
             }
 
-            // Loading indicator while swap preview is being computed
-            if (uiState.isPreviewLoading) {
-                DietCard(
-                    containerColor = DietColors.WarningBg,
-                    borderColor = DietColors.WarningBorder
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = DietColors.WarningText
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            text = "Розраховуємо наслідки заміни страви...",
-                            color = DietColors.WarningText,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
-            }
-
-            // Amber «Наслідки заміни» warning box when previewing swap
-            if (swapPreview != null) {
-                SwapConsequencesCard(
-                    preview = swapPreview,
-                    onChooseAnother = { showSwapSheet = true }
-                )
-            }
-
             Spacer(Modifier.height(12.dp))
         }
     }
 
+    // Alternative recipes picker dialog (no accidental swipe-to-dismiss during scroll)
     if (showSwapSheet) {
-        AlternativeRecipesSheet(
+        AlternativeRecipesDialog(
             recipes = alternativeRecipes,
             estimateRecipeCost = estimateRecipeCost,
             onSelect = { chosen ->
@@ -303,6 +296,20 @@ fun DishDetailScreen(
                 onPreviewSwap(planId, item.id, chosen.id)
             },
             onDismiss = { showSwapSheet = false }
+        )
+    }
+
+    // Immediate popup dialog showing «Наслідки заміни» with perishable leftovers & aligned buttons
+    if (swapPreview != null) {
+        SwapConsequencesDialog(
+            preview = swapPreview,
+            isSwapping = uiState.isSwapping,
+            onKeepCurrent = onClearPreview,
+            onChooseAnother = {
+                onClearPreview()
+                showSwapSheet = true
+            },
+            onConfirmSwap = { onConfirmSwap(planId, item.id, swapPreview.newRecipeId) }
         )
     }
 }
@@ -327,7 +334,7 @@ private fun DishStatCard(
         Text(
             text = value,
             fontWeight = FontWeight.Bold,
-            fontSize = 15.sp,
+            fontSize = 14.sp,
             color = DietColors.TextPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -336,64 +343,153 @@ private fun DishStatCard(
 }
 
 @Composable
-private fun SwapConsequencesCard(
+private fun SwapConsequencesDialog(
     preview: SwapPreviewResponse,
-    onChooseAnother: () -> Unit
+    isSwapping: Boolean,
+    onKeepCurrent: () -> Unit,
+    onChooseAnother: () -> Unit,
+    onConfirmSwap: () -> Unit
 ) {
-    DietCard(
-        containerColor = DietColors.WarningBg,
-        borderColor = DietColors.WarningBorder
+    val perishableDeltaSign = if (preview.perishableLeftoverDeltaGrams > 0) "+" else ""
+
+    Dialog(
+        onDismissRequest = { if (!isSwapping) onKeepCurrent() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = Icons.Rounded.WarningAmber,
-                contentDescription = null,
-                tint = DietColors.WarningText,
-                modifier = Modifier.size(22.dp)
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = "Наслідки заміни",
-                fontWeight = FontWeight.Bold,
-                fontSize = 16.sp,
-                color = DietColors.WarningText,
-                modifier = Modifier.weight(1f)
-            )
-            TextButton(onClick = onChooseAnother, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                Text("Інша страва", color = DietColors.WarningText, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.45f))
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp),
+                shape = RoundedCornerShape(22.dp),
+                color = DietColors.CardSurface
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(DietColors.WarningBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WarningAmber,
+                                contentDescription = null,
+                                tint = DietColors.WarningText,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = "Наслідки заміни",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = DietColors.TextPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = onKeepCurrent,
+                            enabled = !isSwapping,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Закрити", tint = DietColors.TextSecondary)
+                        }
+                    }
+
+                    Text(
+                        text = "Нова страва: ${preview.newRecipeName}",
+                        color = DietColors.TextPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp
+                    )
+
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = DietColors.WarningBg,
+                        border = BorderStroke(1.dp, DietColors.WarningBorder)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            DeltaRow(
+                                "Калорії за день",
+                                "${formatKcal(preview.newDayMacros.calories)}\u00A0ккал (${formatDelta(preview.deltaDayMacros.calories, "ккал")})"
+                            )
+                            DeltaRow(
+                                "Зміна Б / Ж / В",
+                                "${formatDelta(preview.deltaDayMacros.protein, "г")} / ${formatDelta(preview.deltaDayMacros.fat, "г")} / ${formatDelta(preview.deltaDayMacros.carbs, "г")}"
+                            )
+                            DeltaRow(
+                                "Кошик (тиждень)",
+                                "${formatPrice(preview.newWeeklyCostUah)} (${formatPriceDelta(preview.deltaWeeklyCostUah)})"
+                            )
+                            DeltaRow(
+                                "Свіжі залишки",
+                                "${preview.perishableLeftoverGrams}\u00A0г ($perishableDeltaSign${preview.perishableLeftoverDeltaGrams}\u00A0г)"
+                            )
+                        }
+                    }
+
+                    if (preview.exceedsBudget) {
+                        Text(
+                            text = "Увага: після заміни вартість кошика перевищить встановлений тижневий бюджет!",
+                            color = DietColors.ErrorText,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp
+                        )
+                    }
+
+                    TextButton(
+                        onClick = onChooseAnother,
+                        enabled = !isSwapping,
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Text(
+                            text = "Обрати іншу страву",
+                            color = DietColors.PrimaryGreen,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedDietButton(
+                            text = "Залишити",
+                            modifier = Modifier.weight(0.46f),
+                            enabled = !isSwapping,
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            onClick = onKeepCurrent
+                        )
+                        PrimaryGreenButton(
+                            text = if (isSwapping) "Збереження..." else "Підтвердити",
+                            loading = isSwapping,
+                            modifier = Modifier.weight(0.54f),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            onClick = onConfirmSwap
+                        )
+                    }
+                }
             }
-        }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = "Нова страва: ${preview.newRecipeName}",
-            color = DietColors.TextPrimary,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 14.sp
-        )
-        Spacer(Modifier.height(10.dp))
-
-        DeltaRow("Калорії за день", "${formatKcal(preview.newDayMacros.calories)} ккал (${formatDelta(preview.deltaDayMacros.calories, "ккал")})")
-        DeltaRow(
-            "Б / Ж / В (дельта)",
-            "${formatDelta(preview.deltaDayMacros.protein, "г")} / ${formatDelta(preview.deltaDayMacros.fat, "г")} / ${formatDelta(preview.deltaDayMacros.carbs, "г")}"
-        )
-        DeltaRow(
-            "Кошик за тиждень",
-            "${formatPrice(preview.newWeeklyCostUah)} (${formatPriceDelta(preview.deltaWeeklyCostUah)})"
-        )
-        DeltaRow(
-            "Залишки продуктів",
-            "${preview.newTotalLeftoverG} г (${if (preview.deltaTotalLeftoverG > 0) "+" else ""}${preview.deltaTotalLeftoverG} г)"
-        )
-
-        if (preview.exceedsBudget) {
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "Увага: після заміни вартість кошика перевищить встановлений тижневий бюджет!",
-                color = DietColors.ErrorText,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp
-            )
         }
     }
 }
@@ -404,92 +500,153 @@ private fun DeltaRow(label: String, value: String) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 3.dp),
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top
     ) {
-        Text(text = label, color = DietColors.WarningText.copy(alpha = 0.85f), fontSize = 13.sp)
-        Spacer(Modifier.width(8.dp))
-        Text(text = value, color = DietColors.WarningText, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+        Text(
+            text = label,
+            color = DietColors.WarningText.copy(alpha = 0.85f),
+            fontSize = 12.5.sp,
+            softWrap = false,
+            modifier = Modifier.padding(end = 8.dp)
+        )
+        Text(
+            text = value,
+            color = DietColors.WarningText,
+            fontWeight = FontWeight.Bold,
+            fontSize = 12.5.sp,
+            textAlign = TextAlign.End,
+            maxLines = 2
+        )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Full-height rounded modal dialog for picking replacement recipe (no accidental swipe-to-dismiss).
+ */
 @Composable
-private fun AlternativeRecipesSheet(
+private fun AlternativeRecipesDialog(
     recipes: List<RecipeResponse>,
     estimateRecipeCost: (Long) -> Double,
     onSelect: (RecipeResponse) -> Unit,
     onDismiss: () -> Unit
 ) {
-    ModalBottomSheet(
+    Dialog(
         onDismissRequest = onDismiss,
-        containerColor = DietColors.CardSurface
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        Column(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp)
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.45f))
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding(),
+            contentAlignment = Alignment.Center
         ) {
-            Text(text = "Оберіть альтернативну страву", style = MaterialTheme.typography.titleLarge)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "Після вибору ви побачите попередній розрахунок змін КБЖВ та бюджету",
-                style = MaterialTheme.typography.bodyMedium
-            )
-            Spacer(Modifier.height(14.dp))
-
-            if (recipes.isEmpty()) {
-                Text(
-                    text = "Немає інших рецептів для цього прийому їжі.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(vertical = 20.dp)
-                )
-            } else {
-                LazyColumn(
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth(0.94f)
+                    .fillMaxHeight(0.80f),
+                shape = RoundedCornerShape(24.dp),
+                color = DietColors.CardSurface
+            ) {
+                Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 420.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .fillMaxSize()
+                        .padding(horizontal = 20.dp, vertical = 16.dp)
                 ) {
-                    items(recipes, key = { it.id }) { recipe ->
-                        val estCost = estimateRecipeCost(recipe.id)
-                        DietCard(
-                            containerColor = DietColors.AppBackground,
-                            contentPadding = PaddingValues(14.dp),
-                            onClick = { onSelect(recipe) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Оберіть альтернативну страву",
+                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Закрити", tint = DietColors.TextSecondary)
+                        }
+                    }
+                    Text(
+                        text = "Після вибору відкриється розрахунок змін КБЖВ та бюджету",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Spacer(Modifier.height(14.dp))
+
+                    if (recipes.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = recipe.name,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontSize = 15.sp
-                                    )
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = "${formatKcal(recipe.calories)} ккал · Б ${recipe.protein.toInt()}г · Ж ${recipe.fat.toInt()}г · В ${recipe.carbs.toInt()}г",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = DietColors.TextSecondary
-                                    )
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        text = "${recipe.prepType.ukLabel()} · ${recipe.cookTimeMin} хв" +
-                                                if (estCost > 0) " · ~${formatPrice(estCost)}" else "",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = DietColors.PrimaryGreen
-                                    )
+                            Text(
+                                text = "Немає інших рецептів для цього прийому їжі.",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(recipes, key = { it.id }) { recipe ->
+                                val estCost = estimateRecipeCost(recipe.id)
+                                DietCard(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    containerColor = DietColors.AppBackground,
+                                    contentPadding = PaddingValues(14.dp),
+                                    onClick = { onSelect(recipe) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = recipe.name,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontSize = 15.sp
+                                            )
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                text = "${formatKcal(recipe.calories)} ккал · Б ${recipe.protein.toInt()}г · Ж ${recipe.fat.toInt()}г · В ${recipe.carbs.toInt()}г",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = DietColors.TextSecondary
+                                            )
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                text = "${recipe.prepType.ukLabel()} · ${recipe.cookTimeMin} хв" +
+                                                        if (estCost > 0) " · ~${formatPrice(estCost)}" else "",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = DietColors.PrimaryGreen
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.Rounded.SwapHoriz,
+                                            contentDescription = null,
+                                            tint = DietColors.PrimaryGreen
+                                        )
+                                    }
                                 }
-                                Icon(
-                                    imageVector = Icons.Rounded.SwapHoriz,
-                                    contentDescription = null,
-                                    tint = DietColors.PrimaryGreen
-                                )
                             }
                         }
                     }
+
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedDietButton(
+                        text = "Закрити",
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = onDismiss
+                    )
                 }
             }
         }

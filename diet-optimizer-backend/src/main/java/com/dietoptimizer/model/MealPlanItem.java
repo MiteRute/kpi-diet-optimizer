@@ -34,4 +34,7 @@ public class MealPlanItem {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "recipe_id", nullable = false)
     private Recipe recipe;
+
+    @Column(name = "adjustments_json", columnDefinition = "TEXT")
+    private String adjustmentsJson;
 }

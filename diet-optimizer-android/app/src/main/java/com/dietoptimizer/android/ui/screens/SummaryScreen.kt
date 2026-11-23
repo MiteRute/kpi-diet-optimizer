@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Lightbulb
@@ -17,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dietoptimizer.android.data.remote.MealPlanItemResponse
@@ -26,6 +28,7 @@ import com.dietoptimizer.android.data.remote.PlanWarningDto
 import com.dietoptimizer.android.ui.components.*
 import com.dietoptimizer.android.ui.theme.DietColors
 import com.dietoptimizer.android.ui.viewmodel.DietUiState
+import kotlin.math.roundToInt
 
 @Composable
 fun SummaryScreen(
@@ -37,29 +40,13 @@ fun SummaryScreen(
     val profile = uiState.profile
 
     if (plan == null) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(DietColors.AppBackground)
-                .padding(24.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            DietCard(modifier = Modifier.fillMaxWidth()) {
-                Text(text = "Немає результатів оптимізації", style = MaterialTheme.typography.titleLarge)
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "Налаштуйте профіль та натисніть «Скласти меню», щоб побачити підсумок або діагностику.",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Spacer(Modifier.height(16.dp))
-                PrimaryGreenButton(
-                    text = "Перейти до налаштувань",
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = onEditParameters
-                )
-            }
-        }
+        EmptyPlanStateCard(
+            icon = Icons.Rounded.BarChart,
+            title = "Немає результатів оптимізації",
+            subtitle = "Налаштуйте профіль та натисніть «Скласти меню», щоб побачити підсумок або діагностику.",
+            buttonText = "Налаштувати профіль",
+            onButtonClick = onEditParameters
+        )
         return
     }
 
@@ -71,7 +58,7 @@ fun SummaryScreen(
     } else {
         FeasibleSummaryContent(
             plan = plan,
-            budgetLimit = profile?.maxWeeklyBudgetUah ?: uiState.profileDraft.maxWeeklyBudgetUah.toDouble(),
+            budgetLimit = plan.budgetLimitUah ?: profile?.maxWeeklyBudgetUah ?: uiState.profileDraft.maxWeeklyBudgetUah.toDouble(),
             targetCalories = profile?.targetCalories ?: uiState.profileDraft.targetCalories,
             onEditParameters = onEditParameters,
             onOpenWarningDish = onOpenWarningDish
@@ -87,153 +74,179 @@ private fun FeasibleSummaryContent(
     onEditParameters: () -> Unit,
     onOpenWarningDish: (MealPlanItemResponse) -> Unit
 ) {
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(DietColors.AppBackground),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .background(DietColors.AppBackground)
+            .statusBarsPadding()
     ) {
-        item {
-            Text(
-                text = "Підсумок плану",
-                style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.statusBarsPadding()
-            )
-        }
+        Text(
+            text = "Підсумок плану",
+            style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
+        )
 
-        // Soft-green banner with circle checkmark («План складено»)
-        item {
-            StatusBannerCard(
-                title = "План складено",
-                subtitle = "Оптимізовано на 7 днів з урахуванням бюджету, упаковок та КБЖВ",
-                icon = Icons.Rounded.CheckCircle,
-                backgroundColor = DietColors.SoftGreenBg,
-                borderColor = DietColors.SoftGreenBorder,
-                contentColor = DietColors.PrimaryGreen
-            )
-        }
-
-        // 2 side-by-side metric cards
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                DietCard(modifier = Modifier.weight(1f)) {
-                    Text(text = "Вартість тижня", style = MaterialTheme.typography.labelMedium, color = DietColors.TextSecondary)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = formatPrice(plan.totalCostUah),
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = DietColors.PrimaryGreen
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = "ліміт ${formatPrice(budgetLimit)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = DietColors.TextSecondary
-                    )
-                }
-                DietCard(modifier = Modifier.weight(1f)) {
-                    Text(text = "Час готування", style = MaterialTheme.typography.labelMedium, color = DietColors.TextSecondary)
-                    Spacer(Modifier.height(6.dp))
-                    val hours = plan.totalCookTimeMin / 60
-                    val mins = plan.totalCookTimeMin % 60
-                    val timeStr = if (hours > 0) "${hours}г ${mins}хв" else "${mins} хв"
-                    Text(
-                        text = timeStr,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = DietColors.TextPrimary
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = "~${plan.totalCookTimeMin / 7} хв / день",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = DietColors.TextSecondary
-                    )
-                }
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Soft-green banner with circle checkmark («План складено»)
+            item {
+                StatusBannerCard(
+                    title = "План складено",
+                    subtitle = "Оптимізовано на 7 днів з урахуванням бюджету, упаковок та КБЖВ",
+                    icon = Icons.Rounded.CheckCircle,
+                    backgroundColor = DietColors.SoftGreenBg,
+                    borderColor = DietColors.SoftGreenBorder,
+                    contentColor = DietColors.PrimaryGreen
+                )
             }
-        }
 
-        // Avg daily calories + 3 inner #F6F7F4 macro tiles
-        item {
-            DietCard {
+            // 2 side-by-side metric cards
+            item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column {
+                    DietCard(modifier = Modifier.weight(1f)) {
+                        Text(text = "Вартість тижня", style = MaterialTheme.typography.labelMedium, color = DietColors.TextSecondary)
+                        Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "Середня калорійність на день",
-                            style = MaterialTheme.typography.bodyMedium
+                            text = formatPrice(plan.totalCostUah),
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = DietColors.PrimaryGreen
                         )
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "${formatKcal(plan.avgCalories)} ккал",
-                            fontSize = 26.sp,
+                            text = "ліміт ${formatPrice(budgetLimit)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = DietColors.TextSecondary
+                        )
+                    }
+                    DietCard(modifier = Modifier.weight(1f)) {
+                        Text(text = "Час готування", style = MaterialTheme.typography.labelMedium, color = DietColors.TextSecondary)
+                        Spacer(Modifier.height(6.dp))
+                        val hours = plan.totalCookTimeMin / 60
+                        val mins = plan.totalCookTimeMin % 60
+                        val timeStr = if (hours > 0) "${hours}г ${mins}хв" else "${mins} хв"
+                        Text(
+                            text = timeStr,
+                            fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
                             color = DietColors.TextPrimary
                         )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "~${plan.totalCookTimeMin / 7} хв / день",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = DietColors.TextSecondary
+                        )
                     }
-                    SoftPillBadge(text = "Ціль: ${formatInt(targetCalories)} ккал")
-                }
-
-                Spacer(Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    LightMacroTile(
-                        label = "Білки",
-                        value = formatGrams(plan.avgProtein),
-                        accent = DietColors.MacroProtein,
-                        modifier = Modifier.weight(1f)
-                    )
-                    LightMacroTile(
-                        label = "Жири",
-                        value = formatGrams(plan.avgFat),
-                        accent = DietColors.MacroFat,
-                        modifier = Modifier.weight(1f)
-                    )
-                    LightMacroTile(
-                        label = "Вуглеводи",
-                        value = formatGrams(plan.avgCarbs),
-                        accent = DietColors.MacroCarbs,
-                        modifier = Modifier.weight(1f)
-                    )
                 }
             }
-        }
 
-        // Warnings section
-        if (plan.warnings.isNotEmpty()) {
+            // Avg daily calories + 3 inner #F6F7F4 macro tiles
             item {
-                Text(text = "Попередження (${plan.warnings.size})", style = MaterialTheme.typography.titleMedium)
+                DietCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Середня за день",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "${formatKcal(plan.avgCalories)} ккал",
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = DietColors.TextPrimary
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        SoftPillBadge(text = "Ціль: ${formatInt(targetCalories)} ккал")
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LightMacroTile(
+                            label = "Білки",
+                            value = formatGrams(plan.avgProtein),
+                            accent = DietColors.MacroProtein,
+                            modifier = Modifier.weight(1f)
+                        )
+                        LightMacroTile(
+                            label = "Жири",
+                            value = formatGrams(plan.avgFat),
+                            accent = DietColors.MacroFat,
+                            modifier = Modifier.weight(1f)
+                        )
+                        LightMacroTile(
+                            label = "Вуглеводи",
+                            value = formatGrams(plan.avgCarbs),
+                            accent = DietColors.MacroCarbs,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider(color = DietColors.CardBorder)
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "Клітковина: ${formatGrams(plan.avgDailyFiberG)} / день",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = DietColors.TextSecondary
+                    )
+                    val tefKcal = plan.avgDailyTefKcal.roundToInt()
+                    val effectiveKcal = if (plan.avgDailyEffectiveKcal > 0.0) {
+                        plan.avgDailyEffectiveKcal.roundToInt()
+                    } else {
+                        (plan.avgCalories - tefKcal).coerceAtLeast(0.0).roundToInt()
+                    }
+                    if (tefKcal > 0) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "З урахуванням TEF (~${formatInt(tefKcal)} ккал): засвоєння ~${formatInt(effectiveKcal)} ккал/день",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = DietColors.TextSecondary,
+                            lineHeight = 17.sp
+                        )
+                    }
+                }
             }
-            items(plan.warnings) { warning ->
-                WarningItemCard(
-                    warning = warning,
-                    plan = plan,
-                    onOpenWarningDish = onOpenWarningDish
+
+            // Warnings section
+            if (plan.warnings.isNotEmpty()) {
+                item {
+                    Text(text = "Попередження (${plan.warnings.size})", style = MaterialTheme.typography.titleMedium)
+                }
+                items(plan.warnings) { warning ->
+                    WarningItemCard(
+                        warning = warning,
+                        plan = plan,
+                        onOpenWarningDish = onOpenWarningDish
+                    )
+                }
+            }
+
+            item {
+                OutlinedDietButton(
+                    text = "Змінити параметри і перерахувати",
+                    modifier = Modifier.fillMaxWidth(),
+                    borderColor = DietColors.PrimaryGreen,
+                    textColor = DietColors.PrimaryGreen,
+                    onClick = onEditParameters
                 )
             }
         }
-
-        item {
-            OutlinedDietButton(
-                text = "Змінити параметри і перерахувати",
-                modifier = Modifier.fillMaxWidth(),
-                borderColor = DietColors.PrimaryGreen,
-                textColor = DietColors.PrimaryGreen,
-                onClick = onEditParameters
-            )
-        }
-
-        item { Spacer(Modifier.height(12.dp)) }
     }
 }
 
@@ -331,170 +344,172 @@ private fun InfeasibleSummaryContent(
 ) {
     val report = plan.infeasibilityReport
 
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(DietColors.AppBackground),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .background(DietColors.AppBackground)
+            .statusBarsPadding()
     ) {
-        item {
-            Text(
-                text = "Діагностика плану",
-                style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.statusBarsPadding()
-            )
-        }
+        Text(
+            text = "Діагностика плану",
+            style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
+        )
 
-        // Soft-red banner with circle ! («Допустимого плану не знайдено»)
-        item {
-            StatusBannerCard(
-                title = "Допустимого плану не знайдено",
-                subtitle = "Оптимізатор не зміг задовольнити всі жорсткі обмеження одночасно",
-                icon = Icons.Rounded.ErrorOutline,
-                backgroundColor = DietColors.ErrorBg,
-                borderColor = DietColors.ErrorBorder,
-                contentColor = DietColors.ErrorText
-            )
-        }
-
-        // Primary cause card with estimated minimum budget
-        if (report != null) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Soft-red banner with circle ! («Допустимого плану не знайдено»)
             item {
-                DietCard {
-                    Text(text = "Основна причина", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = report.primaryReason,
-                        style = MaterialTheme.typography.bodyLarge
-                    )
-                    if (report.estimatedMinBudgetUah != null && report.userMaxBudgetUah != null) {
-                        Spacer(Modifier.height(14.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(DietColors.ErrorBg)
-                                    .padding(12.dp)
-                            ) {
-                                Text("Ваш бюджет", fontSize = 12.sp, color = DietColors.ErrorText)
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = formatPrice(report.userMaxBudgetUah),
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = DietColors.ErrorText
-                                )
-                            }
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(DietColors.SoftGreenBg)
-                                    .padding(12.dp)
-                            ) {
-                                Text("Мін. оцінка", fontSize = 12.sp, color = DietColors.PrimaryGreen)
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = formatPrice(report.estimatedMinBudgetUah),
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = DietColors.PrimaryGreen
-                                )
-                            }
-                        }
-                    }
-                }
+                StatusBannerCard(
+                    title = "Допустимого плану не знайдено",
+                    subtitle = "Оптимізатор не зміг задовольнити всі жорсткі обмеження одночасно",
+                    icon = Icons.Rounded.ErrorOutline,
+                    backgroundColor = DietColors.ErrorBg,
+                    borderColor = DietColors.ErrorBorder,
+                    contentColor = DietColors.ErrorText
+                )
             }
 
-            // Secondary factors
-            if (report.secondaryFactors.isNotEmpty()) {
+            // Primary cause card with estimated minimum budget
+            if (report != null) {
                 item {
-                    DietCard {
-                        Text(text = "Додаткові фактори", style = MaterialTheme.typography.titleMedium)
-                        Spacer(Modifier.height(8.dp))
-                        report.secondaryFactors.forEach { factor ->
-                            Row(modifier = Modifier.padding(vertical = 3.dp)) {
-                                Text("• ", color = DietColors.TextSecondary, fontWeight = FontWeight.Bold)
-                                Text(text = factor, style = MaterialTheme.typography.bodyMedium, color = DietColors.TextPrimary)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Highlight top recommendation card in soft green (#E6F2EA) + remaining suggestions
-            if (report.suggestions.isNotEmpty()) {
-                item {
-                    DietCard(
-                        containerColor = DietColors.SoftGreenBg,
-                        borderColor = DietColors.SoftGreenBorder
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Rounded.Lightbulb,
-                                contentDescription = null,
-                                tint = DietColors.PrimaryGreen,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Головна рекомендація",
-                                color = DietColors.PrimaryGreen,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp
-                            )
-                        }
+                    DietCard(modifier = Modifier.fillMaxWidth()) {
+                        Text(text = "Основна причина", style = MaterialTheme.typography.titleMedium)
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = report.suggestions.first(),
-                            color = DietColors.TextPrimary,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 14.sp
+                            text = report.primaryReason,
+                            style = MaterialTheme.typography.bodyLarge
                         )
-                    }
-                }
-
-                if (report.suggestions.size > 1) {
-                    item {
-                        DietCard {
-                            Text(text = "Інші кроки", style = MaterialTheme.typography.titleMedium)
-                            Spacer(Modifier.height(8.dp))
-                            report.suggestions.drop(1).forEach { sug ->
-                                Surface(
+                        if (report.estimatedMinBudgetUah != null && report.userMaxBudgetUah != null) {
+                            Spacer(Modifier.height(14.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Column(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 4.dp),
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = DietColors.AppBackground,
-                                    border = BorderStroke(1.dp, DietColors.CardBorder)
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(DietColors.ErrorBg)
+                                        .padding(12.dp)
                                 ) {
+                                    Text("Ваш бюджет", fontSize = 12.sp, color = DietColors.ErrorText)
+                                    Spacer(Modifier.height(2.dp))
                                     Text(
-                                        text = sug,
-                                        modifier = Modifier.padding(12.dp),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = DietColors.TextPrimary
+                                        text = formatPrice(report.userMaxBudgetUah),
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = DietColors.ErrorText
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(DietColors.SoftGreenBg)
+                                        .padding(12.dp)
+                                ) {
+                                    Text("Мін. оцінка", fontSize = 12.sp, color = DietColors.PrimaryGreen)
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = formatPrice(report.estimatedMinBudgetUah),
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = DietColors.PrimaryGreen
                                     )
                                 }
                             }
                         }
                     }
                 }
+
+                // Secondary factors
+                if (report.secondaryFactors.isNotEmpty()) {
+                    item {
+                        DietCard(modifier = Modifier.fillMaxWidth()) {
+                            Text(text = "Додаткові фактори", style = MaterialTheme.typography.titleMedium)
+                            Spacer(Modifier.height(8.dp))
+                            report.secondaryFactors.forEach { factor ->
+                                Row(modifier = Modifier.padding(vertical = 3.dp)) {
+                                    Text("• ", color = DietColors.TextSecondary, fontWeight = FontWeight.Bold)
+                                    Text(text = factor, style = MaterialTheme.typography.bodyMedium, color = DietColors.TextPrimary)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Highlight top recommendation card in soft green (#E6F2EA) + remaining suggestions
+                if (report.suggestions.isNotEmpty()) {
+                    item {
+                        DietCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            containerColor = DietColors.SoftGreenBg,
+                            borderColor = DietColors.SoftGreenBorder
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lightbulb,
+                                    contentDescription = null,
+                                    tint = DietColors.PrimaryGreen,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Головна рекомендація",
+                                    color = DietColors.PrimaryGreen,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp
+                                )
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = report.suggestions.first(),
+                                color = DietColors.TextPrimary,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 14.sp
+                            )
+                        }
+                    }
+
+                    if (report.suggestions.size > 1) {
+                        item {
+                            DietCard(modifier = Modifier.fillMaxWidth()) {
+                                Text(text = "Інші кроки", style = MaterialTheme.typography.titleMedium)
+                                Spacer(Modifier.height(8.dp))
+                                report.suggestions.drop(1).forEach { sug ->
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 4.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = DietColors.AppBackground,
+                                        border = BorderStroke(1.dp, DietColors.CardBorder)
+                                    ) {
+                                        Text(
+                                            text = sug,
+                                            modifier = Modifier.padding(12.dp),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = DietColors.TextPrimary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                PrimaryGreenButton(
+                    text = "Змінити параметри",
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = onEditParameters
+                )
             }
         }
-
-        item {
-            PrimaryGreenButton(
-                text = "Змінити параметри",
-                modifier = Modifier.fillMaxWidth(),
-                onClick = onEditParameters
-            )
-        }
-
-        item { Spacer(Modifier.height(12.dp)) }
     }
 }

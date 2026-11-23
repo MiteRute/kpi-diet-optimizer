@@ -12,9 +12,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.math.BigDecimal;
+
 @Service
 @RequiredArgsConstructor
 public class ProfileService {
+
+    private static final BigDecimal MIN_WEEKLY_BUDGET_UAH = new BigDecimal("100.00");
+    private static final BigDecimal MAX_WEEKLY_BUDGET_UAH = new BigDecimal("50000.00");
 
     private final NutritionProfileRepository profileRepository;
     private final UserRepository userRepository;
@@ -22,7 +27,7 @@ public class ProfileService {
     @Transactional(readOnly = true)
     public ProfileResponse getProfile(Long userId) {
         NutritionProfile profile = profileRepository.findByUserId(userId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Nutrition profile not found"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Профіль харчування не знайдено"));
         return toResponse(profile);
     }
 
@@ -33,7 +38,7 @@ public class ProfileService {
         NutritionProfile profile = profileRepository.findByUserId(userId)
                 .orElseGet(() -> {
                     User user = userRepository.findById(userId)
-                            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+                            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Користувача не знайдено"));
                     NutritionProfile p = new NutritionProfile();
                     p.setUser(user);
                     return p;
@@ -61,14 +66,19 @@ public class ProfileService {
     }
 
     private void validateMacroBounds(ProfileRequest req) {
+        if (req.maxWeeklyBudgetUah() == null
+                || req.maxWeeklyBudgetUah().compareTo(MIN_WEEKLY_BUDGET_UAH) < 0
+                || req.maxWeeklyBudgetUah().compareTo(MAX_WEEKLY_BUDGET_UAH) > 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Тижневий бюджет має бути від 100 до 50 000 ₴");
+        }
         if (req.minProtein() > req.maxProtein()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "minProtein must be <= maxProtein");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Мінімум білків не може перевищувати максимум");
         }
         if (req.minFat() > req.maxFat()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "minFat must be <= maxFat");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Мінімум жирів не може перевищувати максимум");
         }
         if (req.minCarbs() > req.maxCarbs()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "minCarbs must be <= maxCarbs");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Мінімум вуглеводів не може перевищувати максимум");
         }
     }
 
