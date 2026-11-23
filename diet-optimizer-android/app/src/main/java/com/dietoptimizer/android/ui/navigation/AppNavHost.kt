@@ -1,5 +1,6 @@
 package com.dietoptimizer.android.ui.navigation
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -79,6 +80,29 @@ fun AppNavHost(viewModel: DietViewModel) {
     val currentRoute = backStackEntry?.destination?.route
     val currentRouteState by rememberUpdatedState(currentRoute)
     val showBottomBar = currentRoute in MAIN_TABS.map { it.route }
+    var didAutoRedirectOnboarding by remember { mutableStateOf(false) }
+
+    LaunchedEffect(uiState.isLoggedIn) {
+        if (!uiState.isLoggedIn) {
+            didAutoRedirectOnboarding = false
+        }
+    }
+
+    // If a logged-in user has no saved profile yet (e.g. cold start after registration), guide them to Step 1 of 2
+    LaunchedEffect(uiState.isLoggedIn, uiState.hasLoadedInitialData, uiState.profile, currentRoute) {
+        if (uiState.isLoggedIn
+            && uiState.hasLoadedInitialData
+            && uiState.profile == null
+            && !didAutoRedirectOnboarding
+            && currentRoute == Routes.MENU
+        ) {
+            didAutoRedirectOnboarding = true
+            navController.navigate(Routes.PROFILE_SETUP) {
+                popUpTo(navController.graph.id) { inclusive = true }
+                launchSingleTop = true
+            }
+        }
+    }
 
     LaunchedEffect(currentRoute) {
         if (currentRoute != Routes.DISH_DETAIL) {
@@ -192,22 +216,29 @@ fun AppNavHost(viewModel: DietViewModel) {
                 AuthScreen(
                     uiState = uiState,
                     onLogin = { email, password ->
-                        viewModel.login(email, password) {
-                            navController.navigate(Routes.MENU) {
+                        viewModel.login(email, password) { hasProfile ->
+                            val target = if (hasProfile) Routes.MENU else Routes.PROFILE_SETUP
+                            navController.navigate(target) {
                                 popUpTo(navController.graph.id) { inclusive = true }
                                 launchSingleTop = true
                             }
                         }
                     },
                     onRegister = { email, password ->
-                        viewModel.register(email, password) {
-                            navController.navigate(Routes.PROFILE_SETUP) {
+                        viewModel.register(email, password)
+                    },
+                    onVerifyEmail = { code ->
+                        viewModel.verifyEmail(code) { hasProfile ->
+                            val target = if (hasProfile) Routes.MENU else Routes.PROFILE_SETUP
+                            navController.navigate(target) {
                                 popUpTo(navController.graph.id) { inclusive = true }
                                 launchSingleTop = true
                             }
                         }
                     },
-                    onClearError = { viewModel.clearMessages() }
+                    onResendCode = viewModel::resendVerificationCode,
+                    onCancelVerification = viewModel::cancelVerification,
+                    onClearMessages = viewModel::clearAuthMessages
                 )
             }
 
@@ -245,6 +276,7 @@ fun AppNavHost(viewModel: DietViewModel) {
             }
 
             composable(Routes.CART) {
+                BackHandler { navigateToMainTab(Routes.MENU) }
                 CartScreen(
                     uiState = uiState,
                     onRefreshPrices = viewModel::refreshCartPrices,
@@ -255,6 +287,7 @@ fun AppNavHost(viewModel: DietViewModel) {
             }
 
             composable(Routes.SUMMARY) {
+                BackHandler { navigateToMainTab(Routes.MENU) }
                 SummaryScreen(
                     uiState = uiState,
                     onEditParameters = { navController.navigate(Routes.PROFILE_SETUP) },
@@ -265,6 +298,7 @@ fun AppNavHost(viewModel: DietViewModel) {
             }
 
             composable(Routes.PROFILE) {
+                BackHandler { navigateToMainTab(Routes.MENU) }
                 ProfileTabScreen(
                     uiState = uiState,
                     onEditProfile = { navController.navigate(Routes.PROFILE_SETUP) },
@@ -276,6 +310,18 @@ fun AppNavHost(viewModel: DietViewModel) {
                         }
                     },
                     onDeletePlan = viewModel::deleteHistoryPlan,
+                    onExportData = viewModel::exportUserData,
+                    onExportSaved = viewModel::notifyExportSaved,
+                    onExportError = viewModel::notifyExportError,
+                    onDeleteAccount = { password ->
+                        viewModel.deleteAccount(password) {
+                            navController.navigate(Routes.AUTH) {
+                                popUpTo(navController.graph.id) { inclusive = true }
+                                launchSingleTop = true
+                            }
+                        }
+                    },
+                    onClearDeleteAccountError = viewModel::clearDeleteAccountError,
                     onLogout = {
                         viewModel.logout {
                             navController.navigate(Routes.AUTH) {

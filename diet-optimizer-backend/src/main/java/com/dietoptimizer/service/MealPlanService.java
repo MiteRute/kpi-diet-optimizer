@@ -262,6 +262,13 @@ public class MealPlanService {
         return toPlanResponse(plan, null);
     }
 
+    @Transactional(readOnly = true)
+    public List<MealPlanResponse> getAllPlansForExport(Long userId) {
+        return mealPlanRepository.findByUserIdAndStatusNotOrderByCreatedAtDesc(userId, PlanStatus.INFEASIBLE).stream()
+                .map(plan -> toPlanResponse(plan, null))
+                .toList();
+    }
+
     @Transactional
     public void deletePlan(Long userId, Long planId) {
         MealPlan plan = getOwnedPlan(userId, planId);

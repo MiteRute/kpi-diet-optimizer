@@ -4,6 +4,7 @@ import com.dietoptimizer.model.enums.Role;
 import jakarta.persistence.*;
 import lombok.*;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 
 @Entity
@@ -29,6 +30,13 @@ public class User {
     @Column(nullable = false, length = 20)
     @Builder.Default
     private Role role = Role.USER;
+
+    @Column(name = "email_verified", nullable = false)
+    @Builder.Default
+    private Boolean emailVerified = false;
+
+    @Column(name = "verification_locked_until")
+    private Instant verificationLockedUntil;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     @Builder.Default

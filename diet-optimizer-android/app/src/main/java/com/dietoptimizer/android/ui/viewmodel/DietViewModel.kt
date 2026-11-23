@@ -5,9 +5,12 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.dietoptimizer.android.data.remote.*
 import com.dietoptimizer.android.data.repository.DietRepository
+import com.dietoptimizer.android.data.repository.EmailNotVerifiedException
 import com.dietoptimizer.android.data.repository.SessionExpiredException
+import com.dietoptimizer.android.data.repository.VerificationLockedException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -81,7 +84,14 @@ data class DietUiState(
     val userEmail: String? = null,
     val isAuthLoading: Boolean = false,
     val authError: String? = null,
+    val authInfoMessage: String? = null,
+    val pendingVerificationEmail: String? = null,
+    val pendingVerificationIsNewUser: Boolean = false,
+    val pendingCodeAlreadySent: Boolean = false,
+    val resendCooldownSeconds: Int = 0,
+    val verificationLockoutSeconds: Int = 0,
 
+    val hasLoadedInitialData: Boolean = false,
     val isLoadingData: Boolean = false,
     val isGeneratingPlan: Boolean = false,
     val isRefreshingPrices: Boolean = false,
@@ -89,6 +99,9 @@ data class DietUiState(
     val isPreviewLoading: Boolean = false,
     val isSavingPantry: Boolean = false,
     val isCarryingOverLeftovers: Boolean = false,
+    val isExportingData: Boolean = false,
+    val isDeletingAccount: Boolean = false,
+    val deleteAccountError: String? = null,
 
     val errorMessage: String? = null,
     val infoMessage: String? = null,
@@ -116,6 +129,8 @@ class DietViewModel(
     val uiState: StateFlow<DietUiState> = _uiState.asStateFlow()
 
     private var dataLoadJob: Job? = null
+    private var resendTimerJob: Job? = null
+    private var lockoutTimerJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -158,61 +173,301 @@ class DietViewModel(
     }
 
     fun clearMessages() {
-        _uiState.update { it.copy(errorMessage = null, infoMessage = null, authError = null) }
+        _uiState.update { it.copy(errorMessage = null, infoMessage = null) }
     }
 
-    fun login(email: String, password: String, onSuccess: () -> Unit) {
+    fun clearAuthMessages() {
+        _uiState.update { it.copy(authError = null, authInfoMessage = null) }
+    }
+
+    fun clearDeleteAccountError() {
+        _uiState.update { it.copy(deleteAccountError = null) }
+    }
+
+    private fun startResendCooldown(seconds: Int) {
+        resendTimerJob?.cancel()
+        val initial = seconds.coerceAtLeast(0)
+        _uiState.update { it.copy(resendCooldownSeconds = initial) }
+        if (initial <= 0) return
+        resendTimerJob = viewModelScope.launch {
+            var remaining = initial
+            while (remaining > 0) {
+                delay(1000L)
+                remaining--
+                _uiState.update { it.copy(resendCooldownSeconds = remaining) }
+            }
+        }
+    }
+
+    private fun startLockoutCountdown(seconds: Int) {
+        lockoutTimerJob?.cancel()
+        val initial = seconds.coerceAtLeast(0)
+        _uiState.update { it.copy(verificationLockoutSeconds = initial) }
+        if (initial <= 0) return
+        lockoutTimerJob = viewModelScope.launch {
+            var remaining = initial
+            while (remaining > 0) {
+                delay(1000L)
+                remaining--
+                _uiState.update { it.copy(verificationLockoutSeconds = remaining) }
+            }
+        }
+    }
+
+    fun login(email: String, password: String, onSuccess: (hasProfile: Boolean) -> Unit) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isAuthLoading = true, authError = null) }
+            _uiState.update { it.copy(isAuthLoading = true, authError = null, authInfoMessage = null) }
             repository.login(email, password)
                 .onSuccess { resp ->
+                    resendTimerJob?.cancel()
+                    lockoutTimerJob?.cancel()
                     _uiState.update {
                         it.copy(
                             isAuthLoading = false,
                             isLoggedIn = true,
-                            userEmail = resp.email
+                            userEmail = resp.email,
+                            pendingVerificationEmail = null,
+                            pendingVerificationIsNewUser = false,
+                            pendingCodeAlreadySent = false,
+                            resendCooldownSeconds = 0,
+                            verificationLockoutSeconds = 0
                         )
                     }
-                    loadInitialUserData()
-                    onSuccess()
+                    loadInitialUserData { hasProfile -> onSuccess(hasProfile) }
                 }
                 .onFailure { err ->
-                    _uiState.update { it.copy(isAuthLoading = false, authError = err.message) }
+                    when (err) {
+                        is EmailNotVerifiedException -> {
+                            val infoText = if (err.codeSent) {
+                                "6-значний код підтвердження надіслано на ${err.email}"
+                            } else {
+                                "Перевірте пошту ${err.email} або зачекайте для повторної відправки"
+                            }
+                            _uiState.update {
+                                it.copy(
+                                    isAuthLoading = false,
+                                    authError = null,
+                                    authInfoMessage = infoText,
+                                    pendingVerificationEmail = err.email,
+                                    pendingVerificationIsNewUser = false,
+                                    pendingCodeAlreadySent = !err.codeSent,
+                                    verificationLockoutSeconds = 0
+                                )
+                            }
+                            startResendCooldown(err.resendCooldownSeconds)
+                        }
+                        is VerificationLockedException -> {
+                            _uiState.update {
+                                it.copy(
+                                    isAuthLoading = false,
+                                    authError = null,
+                                    authInfoMessage = null,
+                                    pendingVerificationEmail = err.email ?: email.trim(),
+                                    pendingVerificationIsNewUser = false
+                                )
+                            }
+                            startLockoutCountdown(err.retryAfterSeconds)
+                        }
+                        else -> {
+                            _uiState.update { it.copy(isAuthLoading = false, authError = err.message) }
+                        }
+                    }
                 }
         }
     }
 
-    fun register(email: String, password: String, onSuccess: () -> Unit) {
+    fun register(email: String, password: String) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isAuthLoading = true, authError = null) }
+            _uiState.update { it.copy(isAuthLoading = true, authError = null, authInfoMessage = null) }
             repository.register(email, password)
                 .onSuccess { resp ->
+                    val infoText = if (resp.codeSent) {
+                        "6-значний код підтвердження надіслано на ${resp.email}"
+                    } else {
+                        "Перевірте пошту ${resp.email} або зачекайте для повторної відправки"
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isAuthLoading = false,
+                            pendingVerificationEmail = resp.email,
+                            pendingVerificationIsNewUser = true,
+                            pendingCodeAlreadySent = !resp.codeSent,
+                            authInfoMessage = infoText,
+                            verificationLockoutSeconds = 0
+                        )
+                    }
+                    startResendCooldown(resp.resendCooldownSeconds)
+                }
+                .onFailure { err ->
+                    if (err is VerificationLockedException) {
+                        _uiState.update {
+                            it.copy(
+                                isAuthLoading = false,
+                                authError = null,
+                                authInfoMessage = null,
+                                pendingVerificationEmail = err.email ?: email.trim(),
+                                pendingVerificationIsNewUser = true
+                            )
+                        }
+                        startLockoutCountdown(err.retryAfterSeconds)
+                    } else {
+                        _uiState.update { it.copy(isAuthLoading = false, authError = err.message) }
+                    }
+                }
+        }
+    }
+
+    fun verifyEmail(code: String, onSuccess: (hasProfile: Boolean) -> Unit) {
+        val pendingEmail = _uiState.value.pendingVerificationEmail ?: return
+        if (_uiState.value.verificationLockoutSeconds > 0) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAuthLoading = true, authError = null, authInfoMessage = null) }
+            repository.verifyEmail(pendingEmail, code)
+                .onSuccess { resp ->
+                    resendTimerJob?.cancel()
+                    lockoutTimerJob?.cancel()
                     _uiState.update {
                         it.copy(
                             isAuthLoading = false,
                             isLoggedIn = true,
-                            userEmail = resp.email
+                            userEmail = resp.email,
+                            pendingVerificationEmail = null,
+                            pendingVerificationIsNewUser = false,
+                            pendingCodeAlreadySent = false,
+                            resendCooldownSeconds = 0,
+                            verificationLockoutSeconds = 0
                         )
                     }
-                    loadInitialUserData()
-                    onSuccess()
+                    loadInitialUserData { hasProfile -> onSuccess(hasProfile) }
                 }
                 .onFailure { err ->
-                    _uiState.update { it.copy(isAuthLoading = false, authError = err.message) }
+                    if (err is VerificationLockedException) {
+                        _uiState.update {
+                            it.copy(
+                                isAuthLoading = false,
+                                authError = null,
+                                authInfoMessage = null
+                            )
+                        }
+                        startLockoutCountdown(err.retryAfterSeconds)
+                    } else {
+                        _uiState.update { it.copy(isAuthLoading = false, authError = err.message) }
+                    }
                 }
+        }
+    }
+
+    fun resendVerificationCode() {
+        val pendingEmail = _uiState.value.pendingVerificationEmail ?: return
+        if (_uiState.value.resendCooldownSeconds > 0
+            || _uiState.value.verificationLockoutSeconds > 0
+            || _uiState.value.isAuthLoading
+        ) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAuthLoading = true, authError = null, authInfoMessage = null) }
+            repository.resendCode(pendingEmail)
+                .onSuccess { resp ->
+                    _uiState.update {
+                        it.copy(
+                            isAuthLoading = false,
+                            pendingCodeAlreadySent = false,
+                            authInfoMessage = "Новий 6-значний код надіслано на ${resp.email}"
+                        )
+                    }
+                    startResendCooldown(resp.resendCooldownSeconds)
+                }
+                .onFailure { err ->
+                    if (err is VerificationLockedException) {
+                        _uiState.update { it.copy(isAuthLoading = false, authError = null, authInfoMessage = null) }
+                        startLockoutCountdown(err.retryAfterSeconds)
+                    } else {
+                        _uiState.update { it.copy(isAuthLoading = false, authError = err.message) }
+                    }
+                }
+        }
+    }
+
+    fun cancelVerification() {
+        resendTimerJob?.cancel()
+        lockoutTimerJob?.cancel()
+        _uiState.update {
+            it.copy(
+                pendingVerificationEmail = null,
+                pendingVerificationIsNewUser = false,
+                pendingCodeAlreadySent = false,
+                resendCooldownSeconds = 0,
+                verificationLockoutSeconds = 0,
+                authError = null,
+                authInfoMessage = null
+            )
         }
     }
 
     fun logout(onLoggedOut: () -> Unit) {
         viewModelScope.launch {
             dataLoadJob?.cancel()
+            resendTimerJob?.cancel()
+            lockoutTimerJob?.cancel()
             repository.logout()
             _uiState.value = DietUiState(isAuthInitialized = true, isLoggedIn = false)
             onLoggedOut()
         }
     }
 
-    fun loadInitialUserData() {
+    fun exportUserData(onJsonReady: (String) -> Unit) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isExportingData = true, errorMessage = null) }
+            repository.exportUserData()
+                .onSuccess { json ->
+                    if (!_uiState.value.isLoggedIn) return@onSuccess
+                    _uiState.update { it.copy(isExportingData = false) }
+                    onJsonReady(json)
+                }
+                .onFailure { err ->
+                    handleAuthenticatedFailure(err) { msg ->
+                        _uiState.update { it.copy(isExportingData = false, errorMessage = msg) }
+                    }
+                }
+        }
+    }
+
+    fun notifyExportSaved() {
+        _uiState.update { it.copy(infoMessage = "Дані успішно експортовано у JSON") }
+    }
+
+    fun notifyExportError(message: String) {
+        _uiState.update { it.copy(errorMessage = message) }
+    }
+
+    fun deleteAccount(password: String, onDeleted: () -> Unit) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDeletingAccount = true, deleteAccountError = null) }
+            repository.deleteAccount(password)
+                .onSuccess {
+                    dataLoadJob?.cancel()
+                    resendTimerJob?.cancel()
+                    lockoutTimerJob?.cancel()
+                    _uiState.value = DietUiState(
+                        isAuthInitialized = true,
+                        isLoggedIn = false,
+                        authInfoMessage = "Акаунт і персональні дані видалено"
+                    )
+                    onDeleted()
+                }
+                .onFailure { err ->
+                    handleAuthenticatedFailure(err) { msg ->
+                        _uiState.update {
+                            it.copy(
+                                isDeletingAccount = false,
+                                deleteAccountError = msg ?: "Не вдалося видалити акаунт"
+                            )
+                        }
+                    }
+                }
+        }
+    }
+
+    fun loadInitialUserData(onComplete: ((hasProfile: Boolean) -> Unit)? = null) {
         dataLoadJob?.cancel()
         dataLoadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingData = true, errorMessage = null) }
@@ -249,21 +504,23 @@ class DietViewModel(
             if (!_uiState.value.isLoggedIn) return@launch
 
             val latestPlan = latestPlanRes?.getOrNull()
+            val loadedProfile = profileRes.getOrNull()
 
             _uiState.update { state ->
-                val loadedProfile = profileRes.getOrNull()
                 state.copy(
+                    hasLoadedInitialData = true,
                     isLoadingData = false,
-                    profile = loadedProfile ?: state.profile,
-                    profileDraft = loadedProfile?.let { ProfileDraft.fromResponse(it) } ?: state.profileDraft,
+                    profile = loadedProfile,
+                    profileDraft = loadedProfile?.let { ProfileDraft.fromResponse(it) } ?: ProfileDraft(),
                     products = productsRes.getOrDefault(state.products),
                     recipes = recipesRes.getOrDefault(state.recipes),
                     pantry = pantryRes.getOrDefault(state.pantry),
                     planHistory = plans,
-                    activePlan = latestPlan ?: state.activePlan,
+                    activePlan = latestPlan,
                     errorMessage = profileRes.exceptionOrNull()?.message
                 )
             }
+            onComplete?.invoke(loadedProfile != null)
         }
     }
 

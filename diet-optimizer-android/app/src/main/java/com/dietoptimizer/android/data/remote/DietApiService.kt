@@ -1,15 +1,35 @@
 package com.dietoptimizer.android.data.remote
 
+import okhttp3.ResponseBody
+import retrofit2.Call
 import retrofit2.Response
 import retrofit2.http.*
 
 interface DietApiService {
 
     @POST("api/auth/register")
-    suspend fun register(@Body request: RegisterRequest): AuthResponse
+    suspend fun register(@Body request: RegisterRequest): RegisterResponse
+
+    @POST("api/auth/verify-email")
+    suspend fun verifyEmail(@Body request: VerifyEmailRequest): AuthResponse
+
+    @POST("api/auth/resend-code")
+    suspend fun resendCode(@Body request: ResendCodeRequest): RegisterResponse
 
     @POST("api/auth/login")
     suspend fun login(@Body request: LoginRequest): AuthResponse
+
+    @POST("api/auth/refresh")
+    fun refreshTokenSync(@Body request: RefreshTokenRequest): Call<AuthResponse>
+
+    @POST("api/auth/logout")
+    suspend fun logout(@Body request: LogoutRequest): Response<Unit>
+
+    @HTTP(method = "DELETE", path = "api/users/me", hasBody = true)
+    suspend fun deleteAccount(@Body request: DeleteAccountRequest): Response<Unit>
+
+    @GET("api/users/me/export")
+    suspend fun exportUserData(): ResponseBody
 
     @GET("api/profile")
     suspend fun getProfile(): ProfileResponse

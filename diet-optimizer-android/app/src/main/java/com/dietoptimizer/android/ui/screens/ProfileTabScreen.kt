@@ -1,5 +1,7 @@
 package com.dietoptimizer.android.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -16,8 +18,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -40,6 +45,11 @@ fun ProfileTabScreen(
     onClearPantry: () -> Unit,
     onOpenPlan: (Long) -> Unit,
     onDeletePlan: (Long) -> Unit,
+    onExportData: (onJsonReady: (String) -> Unit) -> Unit,
+    onExportSaved: () -> Unit,
+    onExportError: (String) -> Unit,
+    onDeleteAccount: (String) -> Unit,
+    onClearDeleteAccountError: () -> Unit,
     onLogout: () -> Unit
 ) {
     var showPantryAddDialog by remember { mutableStateOf(false) }
@@ -47,6 +57,29 @@ fun ProfileTabScreen(
     var isPantryExpanded by remember { mutableStateOf(false) }
     var editingPantryProductId by remember { mutableStateOf<Long?>(null) }
     var editingGramsText by remember { mutableStateOf("") }
+    var showPrivacyPolicy by remember { mutableStateOf(false) }
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var deletePassword by remember { mutableStateOf("") }
+    var deletePasswordVisible by remember { mutableStateOf(false) }
+    var pendingExportJson by remember { mutableStateOf<String?>(null) }
+
+    val context = LocalContext.current
+    val exportFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        val json = pendingExportJson
+        pendingExportJson = null
+        if (uri != null && json != null) {
+            try {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                }
+                onExportSaved()
+            } catch (e: Exception) {
+                onExportError("Не вдалося зберегти файл: ${e.message ?: "невідома помилка"}")
+            }
+        }
+    }
 
     val profile = uiState.profile
     val productsById = remember(uiState.products) { uiState.products.associateBy { it.id } }
@@ -112,11 +145,11 @@ fun ProfileTabScreen(
                         ProfileKeyValue("Прийомів на день", "${profile.mealsPerDay} · до ${profile.maxCookTimeMin} хв")
                         ProfileKeyValue("Виключено продуктів", "${profile.excludedProductIds.size}")
                     } else {
-                        Text("Профіль ще не завантажено", style = MaterialTheme.typography.bodyMedium)
+                        Text("Профіль ще не налаштовано", style = MaterialTheme.typography.bodyMedium)
                     }
                     Spacer(Modifier.height(14.dp))
                     PrimaryGreenButton(
-                        text = "Редагувати профіль",
+                        text = if (profile != null) "Редагувати профіль" else "Налаштувати профіль",
                         modifier = Modifier.fillMaxWidth(),
                         onClick = onEditProfile
                     )
@@ -339,6 +372,72 @@ fun ProfileTabScreen(
                 }
             }
 
+            // Data & Privacy Card
+            item {
+                DietCard(modifier = Modifier.fillMaxWidth()) {
+                    Text(text = "Дані та приватність", style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Ви можете завантажити копію всіх своїх даних або ознайомитися з умовами їх зберігання.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = DietColors.TextSecondary,
+                        lineHeight = 17.sp
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedButton(
+                        onClick = {
+                            onExportData { json ->
+                                pendingExportJson = json
+                                exportFileLauncher.launch("diet-optimizer-data.json")
+                            }
+                        },
+                        enabled = !uiState.isExportingData,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 46.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, DietColors.PrimaryGreen),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = DietColors.CardSurface,
+                            contentColor = DietColors.PrimaryGreen
+                        )
+                    ) {
+                        if (uiState.isExportingData) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = DietColors.PrimaryGreen
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(
+                            text = if (uiState.isExportingData) "Підготовка JSON..." else "Експортувати мої дані (JSON)",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    TextButton(
+                        onClick = { showPrivacyPolicy = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Політика конфіденційності",
+                            color = DietColors.PrimaryGreen,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 13.5.sp
+                        )
+                    }
+                }
+            }
+
             item {
                 OutlinedDietButton(
                     text = "Вийти з акаунта",
@@ -347,6 +446,25 @@ fun ProfileTabScreen(
                     textColor = DietColors.ErrorText,
                     onClick = onLogout
                 )
+            }
+
+            item {
+                TextButton(
+                    onClick = {
+                        deletePassword = ""
+                        deletePasswordVisible = false
+                        onClearDeleteAccountError()
+                        showDeleteAccountDialog = true
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Видалити акаунт і персональні дані",
+                        color = DietColors.ErrorText,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 13.5.sp
+                    )
+                }
             }
         }
     }
@@ -446,6 +564,104 @@ fun ProfileTabScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showClearPantryConfirm = false }) {
+                    Text("Скасувати", color = DietColors.TextSecondary)
+                }
+            }
+        )
+    }
+
+    if (showPrivacyPolicy) {
+        PrivacyPolicyDialog(onDismiss = { showPrivacyPolicy = false })
+    }
+
+    if (showDeleteAccountDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!uiState.isDeletingAccount) {
+                    showDeleteAccountDialog = false
+                    onClearDeleteAccountError()
+                }
+            },
+            containerColor = DietColors.CardSurface,
+            title = {
+                Text(
+                    text = "Видалити акаунт назавжди?",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = DietColors.ErrorText
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Буде безповоротно видалено ваш акаунт, профіль харчування, збережені плани, домашні запаси та локальні налаштування калькулятора. Відновити дані буде неможливо.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    OutlinedTextField(
+                        value = deletePassword,
+                        onValueChange = {
+                            deletePassword = it
+                            if (uiState.deleteAccountError != null) onClearDeleteAccountError()
+                        },
+                        label = { Text("Поточний пароль") },
+                        singleLine = true,
+                        enabled = !uiState.isDeletingAccount,
+                        isError = uiState.deleteAccountError != null,
+                        visualTransformation = if (deletePasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        trailingIcon = {
+                            IconButton(onClick = { deletePasswordVisible = !deletePasswordVisible }) {
+                                Icon(
+                                    imageVector = if (deletePasswordVisible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                                    contentDescription = if (deletePasswordVisible) "Сховати пароль" else "Показати пароль",
+                                    tint = DietColors.TextSecondary
+                                )
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (!uiState.deleteAccountError.isNullOrBlank()) {
+                        Text(
+                            text = uiState.deleteAccountError,
+                            color = DietColors.ErrorText,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = deletePassword.isNotBlank() && !uiState.isDeletingAccount,
+                    onClick = { onDeleteAccount(deletePassword) }
+                ) {
+                    if (uiState.isDeletingAccount) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = DietColors.ErrorText
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(
+                        text = "Видалити назавжди",
+                        color = if (deletePassword.isNotBlank() && !uiState.isDeletingAccount) {
+                            DietColors.ErrorText
+                        } else {
+                            DietColors.TextSecondary
+                        },
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !uiState.isDeletingAccount,
+                    onClick = {
+                        showDeleteAccountDialog = false
+                        onClearDeleteAccountError()
+                    }
+                ) {
                     Text("Скасувати", color = DietColors.TextSecondary)
                 }
             }

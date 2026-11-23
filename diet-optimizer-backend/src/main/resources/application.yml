@@ -18,11 +18,25 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+  mail:
+    host: ${MAIL_HOST:smtp.gmail.com}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: true
+          starttls:
+            enable: true
 
 app:
   jwt:
     secret: ${APP_JWT_SECRET:REDACTED}
-    expiration-ms: ${APP_JWT_EXPIRATION_MS:86400000}
+    expiration-ms: ${APP_JWT_EXPIRATION_MS:1800000}
+    refresh-expiration-days: ${APP_JWT_REFRESH_EXPIRATION_DAYS:30}
+  mail:
+    from: ${MAIL_FROM:}
   prices:
     stale-days-threshold: 7
     simulate-live-fetch: true

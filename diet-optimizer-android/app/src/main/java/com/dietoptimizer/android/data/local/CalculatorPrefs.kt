@@ -35,6 +35,10 @@ class CalculatorPrefs(context: Context) {
             .apply()
     }
 
+    fun clear() {
+        prefs.edit().clear().apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "kbzhu_calculator_prefs"
         private const val KEY_GENDER = "calc_gender"

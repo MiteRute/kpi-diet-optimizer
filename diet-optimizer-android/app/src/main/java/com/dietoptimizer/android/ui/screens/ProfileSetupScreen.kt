@@ -119,6 +119,9 @@ fun ProfileSetupScreen(
     }
 
     BackHandler(enabled = uiState.isGeneratingPlan) {}
+    BackHandler(enabled = step == 2 && !uiState.isGeneratingPlan) {
+        step = 1
+    }
 
     Scaffold(
         containerColor = DietColors.AppBackground,

@@ -29,6 +29,21 @@ public class GlobalExceptionHandler {
         return ResponseEntity.badRequest().body(body);
     }
 
+    @ExceptionHandler(ApiException.class)
+    public ResponseEntity<Map<String, Object>> handleApiException(ApiException ex) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("timestamp", LocalDateTime.now());
+        body.put("status", ex.getStatus().value());
+        if (ex.getCode() != null && !ex.getCode().isBlank()) {
+            body.put("code", ex.getCode());
+        }
+        body.put("error", ex.getMessage());
+        if (ex.getExtra() != null && !ex.getExtra().isEmpty()) {
+            body.putAll(ex.getExtra());
+        }
+        return ResponseEntity.status(ex.getStatus()).body(body);
+    }
+
     @ExceptionHandler(ResponseStatusException.class)
     public ResponseEntity<Map<String, Object>> handleResponseStatus(ResponseStatusException ex) {
         Map<String, Object> body = new LinkedHashMap<>();

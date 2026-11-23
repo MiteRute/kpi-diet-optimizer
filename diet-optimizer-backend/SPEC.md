@@ -74,4 +74,4 @@ Implement `LocalSnapshotPriceProvider` as the active bean: simulates fetching li
 - `GET /api/plans`, `GET /api/plans/{id}`, `DELETE /api/plans/{id}`
 - `POST /api/plans/{id}/items/{itemId}/swap-preview` — accepts `{ "newRecipeId": ... }`, calculates delta in daily K/P/F/C and weekly cart cost/leftovers WITHOUT saving
 - `PUT /api/plans/{id}/items/{itemId}` — confirms meal swap, updates plan & recalculates cart packages/cost/leftovers
-- `POST /api/plans/{id}/cart/refresh-prices` — calls `PriceProvider`, recalculates cart total, returns warning if new total exceeds budget
+- `POST /api/plans/{id}/cart/refresh-prices` — calls `PriceProvider`, recalculates cart total, returns warning if new total exceeds bud

@@ -35,17 +35,49 @@ data class RegisterRequest(
     val password: String
 )
 
+data class RegisterResponse(
+    val requiresVerification: Boolean = true,
+    val email: String,
+    val resendCooldownSeconds: Int = 60,
+    val codeSent: Boolean = true
+)
+
+data class VerifyEmailRequest(
+    val email: String,
+    val code: String
+)
+
+data class ResendCodeRequest(
+    val email: String
+)
+
+data class RefreshTokenRequest(
+    val refreshToken: String
+)
+
+data class LogoutRequest(
+    val refreshToken: String? = null
+)
+
+data class DeleteAccountRequest(
+    val password: String
+)
+
 data class LoginRequest(
     val email: String,
     val password: String
 )
 
 data class AuthResponse(
-    val token: String,
+    val accessToken: String? = null,
+    val token: String? = null,
+    val refreshToken: String? = null,
     val userId: Long,
     val email: String,
     val role: String
-)
+) {
+    fun resolvedAccessToken(): String = accessToken?.takeIf { it.isNotBlank() } ?: token.orEmpty()
+}
 
 // ==================== Profile ====================
 
@@ -320,6 +352,10 @@ data class RefreshPricesResponse(
 
 data class BackendErrorResponse(
     val status: Int? = null,
+    val code: String? = null,
     val error: String? = null,
+    val resendCooldownSeconds: Int? = null,
+    val codeSent: Boolean? = null,
+    val retryAfterSeconds: Int? = null,
     val details: Map<String, String>? = null
 )
