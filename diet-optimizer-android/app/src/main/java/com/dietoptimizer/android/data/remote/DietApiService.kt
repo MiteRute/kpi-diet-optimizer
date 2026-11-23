@@ -19,11 +19,17 @@ interface DietApiService {
     @POST("api/auth/login")
     suspend fun login(@Body request: LoginRequest): AuthResponse
 
+    @POST("api/auth/google")
+    suspend fun loginWithGoogle(@Body request: GoogleAuthRequest): AuthResponse
+
     @POST("api/auth/refresh")
     fun refreshTokenSync(@Body request: RefreshTokenRequest): Call<AuthResponse>
 
     @POST("api/auth/logout")
     suspend fun logout(@Body request: LogoutRequest): Response<Unit>
+
+    @GET("api/users/me")
+    suspend fun getMe(): UserMeResponse
 
     @HTTP(method = "DELETE", path = "api/users/me", hasBody = true)
     suspend fun deleteAccount(@Body request: DeleteAccountRequest): Response<Unit>

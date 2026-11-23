@@ -49,7 +49,8 @@ class TokenAuthenticator(
                     tokenStore.saveSessionBlocking(
                         accessToken = newAccessToken,
                         refreshToken = body.refreshToken,
-                        email = body.email.ifBlank { tokenStore.getEmailBlocking().orEmpty() }
+                        email = body.email.ifBlank { tokenStore.getEmailBlocking().orEmpty() },
+                        hasPassword = body.hasPassword
                     )
                     response.request.newBuilder()
                         .header("Authorization", "Bearer $newAccessToken")

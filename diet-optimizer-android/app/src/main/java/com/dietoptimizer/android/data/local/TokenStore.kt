@@ -1,6 +1,7 @@
 package com.dietoptimizer.android.data.local
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -17,6 +18,7 @@ class TokenStore(private val context: Context) {
         val ACCESS_TOKEN = stringPreferencesKey("jwt_token")
         val REFRESH_TOKEN = stringPreferencesKey("refresh_token")
         val USER_EMAIL = stringPreferencesKey("user_email")
+        val HAS_PASSWORD = booleanPreferencesKey("has_password")
     }
 
     @Volatile
@@ -28,11 +30,15 @@ class TokenStore(private val context: Context) {
     @Volatile
     private var cachedEmail: String? = null
 
+    @Volatile
+    private var cachedHasPassword: Boolean = true
+
     val tokenFlow: Flow<String?> = context.dataStore.data.map { prefs ->
         val token = prefs[Keys.ACCESS_TOKEN]
         cachedToken = token
         cachedRefreshToken = prefs[Keys.REFRESH_TOKEN]
         cachedEmail = prefs[Keys.USER_EMAIL]
+        cachedHasPassword = prefs[Keys.HAS_PASSWORD] ?: true
         token
     }
 
@@ -42,12 +48,19 @@ class TokenStore(private val context: Context) {
         email
     }
 
+    val hasPasswordFlow: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        val hasPassword = prefs[Keys.HAS_PASSWORD] ?: true
+        cachedHasPassword = hasPassword
+        hasPassword
+    }
+
     suspend fun loadInitialToken(): String? {
         val prefs = context.dataStore.data.first()
         val token = prefs[Keys.ACCESS_TOKEN]
         cachedToken = token
         cachedRefreshToken = prefs[Keys.REFRESH_TOKEN]
         cachedEmail = prefs[Keys.USER_EMAIL]
+        cachedHasPassword = prefs[Keys.HAS_PASSWORD] ?: true
         return token
     }
 
@@ -57,10 +70,25 @@ class TokenStore(private val context: Context) {
 
     fun getEmailBlocking(): String? = cachedEmail
 
-    suspend fun saveSession(accessToken: String, refreshToken: String?, email: String) {
+    fun getHasPasswordBlocking(): Boolean = cachedHasPassword
+
+    suspend fun updateHasPassword(hasPassword: Boolean) {
+        cachedHasPassword = hasPassword
+        context.dataStore.edit { prefs ->
+            prefs[Keys.HAS_PASSWORD] = hasPassword
+        }
+    }
+
+    suspend fun saveSession(
+        accessToken: String,
+        refreshToken: String?,
+        email: String,
+        hasPassword: Boolean = cachedHasPassword
+    ) {
         cachedToken = accessToken
         cachedRefreshToken = refreshToken
         cachedEmail = email
+        cachedHasPassword = hasPassword
         context.dataStore.edit { prefs ->
             prefs[Keys.ACCESS_TOKEN] = accessToken
             if (!refreshToken.isNullOrBlank()) {
@@ -69,12 +97,18 @@ class TokenStore(private val context: Context) {
                 prefs.remove(Keys.REFRESH_TOKEN)
             }
             prefs[Keys.USER_EMAIL] = email
+            prefs[Keys.HAS_PASSWORD] = hasPassword
         }
     }
 
-    fun saveSessionBlocking(accessToken: String, refreshToken: String?, email: String) {
+    fun saveSessionBlocking(
+        accessToken: String,
+        refreshToken: String?,
+        email: String,
+        hasPassword: Boolean = cachedHasPassword
+    ) {
         runBlocking {
-            saveSession(accessToken, refreshToken, email)
+            saveSession(accessToken, refreshToken, email, hasPassword)
         }
     }
 
@@ -82,10 +116,12 @@ class TokenStore(private val context: Context) {
         cachedToken = null
         cachedRefreshToken = null
         cachedEmail = null
+        cachedHasPassword = true
         context.dataStore.edit { prefs ->
             prefs.remove(Keys.ACCESS_TOKEN)
             prefs.remove(Keys.REFRESH_TOKEN)
             prefs.remove(Keys.USER_EMAIL)
+            prefs.remove(Keys.HAS_PASSWORD)
         }
     }
 

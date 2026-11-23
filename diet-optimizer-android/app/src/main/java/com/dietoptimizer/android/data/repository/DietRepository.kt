@@ -1,16 +1,23 @@
 package com.dietoptimizer.android.data.repository
 
+import android.content.Context
 import com.dietoptimizer.android.BuildConfig
+import com.dietoptimizer.android.data.auth.GoogleSignInHelper
 import com.dietoptimizer.android.data.local.CalculatorPrefs
 import com.dietoptimizer.android.data.local.TokenStore
 import com.dietoptimizer.android.data.remote.*
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonParser
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import retrofit2.HttpException
 import java.io.IOException
 
@@ -30,26 +37,43 @@ class VerificationLockedException(
 ) : Exception(message)
 
 class DietRepository(
+    private val appContext: Context,
     private val api: DietApiService,
     private val tokenStore: TokenStore,
     private val calculatorPrefs: CalculatorPrefs,
     private val gson: Gson,
     private val sessionExpiredFlow: MutableSharedFlow<Unit> = MutableSharedFlow(extraBufferCapacity = 1)
 ) {
+    private val backgroundCleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     val tokenFlow: Flow<String?> = tokenStore.tokenFlow
     val emailFlow: Flow<String?> = tokenStore.emailFlow
+    val hasPasswordFlow: Flow<Boolean> = tokenStore.hasPasswordFlow
     val sessionExpiredEvents: SharedFlow<Unit> = sessionExpiredFlow.asSharedFlow()
 
     suspend fun loadInitialToken(): String? = tokenStore.loadInitialToken()
 
+    private fun launchBackgroundCleanup(block: suspend () -> Unit) {
+        backgroundCleanupScope.launch {
+            runCatching {
+                withTimeoutOrNull(3_000L) {
+                    block()
+                }
+            }
+        }
+    }
+
     suspend fun logout() {
         val currentRefresh = tokenStore.getRefreshTokenBlocking()
-        try {
-            api.logout(LogoutRequest(currentRefresh))
-        } catch (_: Exception) {
-            // Best-effort remote logout
-        }
         tokenStore.clearSession()
+        if (!currentRefresh.isNullOrBlank()) {
+            launchBackgroundCleanup {
+                api.logout(LogoutRequest(currentRefresh))
+            }
+        }
+        launchBackgroundCleanup {
+            GoogleSignInHelper.clearCredentialState(appContext)
+        }
     }
 
     suspend fun register(email: String, password: String): Result<RegisterResponse> {
@@ -63,7 +87,12 @@ class DietRepository(
         val trimmedEmail = email.trim()
         return authFlowCall(trimmedEmail) {
             val resp = api.verifyEmail(VerifyEmailRequest(trimmedEmail, code.trim()))
-            tokenStore.saveSession(resp.resolvedAccessToken(), resp.refreshToken, resp.email)
+            tokenStore.saveSession(
+                accessToken = resp.resolvedAccessToken(),
+                refreshToken = resp.refreshToken,
+                email = resp.email,
+                hasPassword = resp.hasPassword
+            )
             resp
         }
     }
@@ -79,9 +108,31 @@ class DietRepository(
         val trimmedEmail = email.trim()
         return authFlowCall(trimmedEmail) {
             val resp = api.login(LoginRequest(trimmedEmail, password))
-            tokenStore.saveSession(resp.resolvedAccessToken(), resp.refreshToken, resp.email)
+            tokenStore.saveSession(
+                accessToken = resp.resolvedAccessToken(),
+                refreshToken = resp.refreshToken,
+                email = resp.email,
+                hasPassword = resp.hasPassword
+            )
             resp
         }
+    }
+
+    suspend fun loginWithGoogle(idToken: String): Result<AuthResponse> = safeCall(handleUnauthorized = false) {
+        val resp = api.loginWithGoogle(GoogleAuthRequest(idToken))
+        tokenStore.saveSession(
+            accessToken = resp.resolvedAccessToken(),
+            refreshToken = resp.refreshToken,
+            email = resp.email,
+            hasPassword = resp.hasPassword
+        )
+        resp
+    }
+
+    suspend fun getMe(): Result<UserMeResponse> = safeCall {
+        val resp = api.getMe()
+        tokenStore.updateHasPassword(resp.hasPassword)
+        resp
     }
 
     private suspend fun <T> authFlowCall(email: String, block: suspend () -> T): Result<T> {
@@ -114,13 +165,21 @@ class DietRepository(
         }
     }
 
-    suspend fun deleteAccount(password: String): Result<Unit> = safeCall {
-        val response = api.deleteAccount(DeleteAccountRequest(password))
+    suspend fun deleteAccount(password: String? = null, confirmationText: String? = null): Result<Unit> = safeCall {
+        val response = api.deleteAccount(
+            DeleteAccountRequest(
+                password = password,
+                confirmationText = confirmationText
+            )
+        )
         if (!response.isSuccessful) {
             throw HttpException(response)
         }
         tokenStore.clearSession()
         calculatorPrefs.clear()
+        launchBackgroundCleanup {
+            GoogleSignInHelper.clearCredentialState(appContext)
+        }
     }
 
     suspend fun exportUserData(): Result<String> = safeCall {

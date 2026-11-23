@@ -3,8 +3,10 @@ package com.dietoptimizer.service;
 import com.dietoptimizer.dto.pantry.PantryItemResponse;
 import com.dietoptimizer.dto.plan.MealPlanResponse;
 import com.dietoptimizer.dto.profile.ProfileResponse;
+import com.dietoptimizer.dto.user.DeleteAccountRequest;
 import com.dietoptimizer.dto.user.UserDataExportResponse;
 import com.dietoptimizer.dto.user.UserDataExportResponse.AccountInfo;
+import com.dietoptimizer.dto.user.UserMeResponse;
 import com.dietoptimizer.model.MealPlan;
 import com.dietoptimizer.model.User;
 import com.dietoptimizer.repository.*;
@@ -22,6 +24,8 @@ import java.util.List;
 @RequiredArgsConstructor
 public class UserAccountService {
 
+    public static final String DELETE_CONFIRMATION_WORD = "ВИДАЛИТИ";
+
     private final UserRepository userRepository;
     private final NutritionProfileRepository profileRepository;
     private final PantryItemRepository pantryItemRepository;
@@ -33,13 +37,37 @@ public class UserAccountService {
     private final MealPlanService mealPlanService;
     private final PasswordEncoder passwordEncoder;
 
+    @Transactional(readOnly = true)
+    public UserMeResponse getMe(Long userId) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Користувача не знайдено"));
+        return new UserMeResponse(
+                user.getId(),
+                user.getEmail(),
+                user.getRole(),
+                Boolean.TRUE.equals(user.getEmailVerified()),
+                user.hasPassword()
+        );
+    }
+
     @Transactional
-    public void deleteMyAccount(Long userId, String currentPassword) {
+    public void deleteMyAccount(Long userId, DeleteAccountRequest request) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Користувача не знайдено"));
 
-        if (currentPassword == null || !passwordEncoder.matches(currentPassword, user.getPasswordHash())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Невірний поточний пароль");
+        if (user.hasPassword()) {
+            String password = request != null ? request.password() : null;
+            if (password == null || password.isBlank() || !passwordEncoder.matches(password, user.getPasswordHash())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Невірний поточний пароль");
+            }
+        } else {
+            String confirmationText = request != null ? request.confirmationText() : null;
+            if (confirmationText == null || !DELETE_CONFIRMATION_WORD.equalsIgnoreCase(confirmationText.trim())) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST,
+                        "Введіть слово ВИДАЛИТИ для підтвердження"
+                );
+            }
         }
 
         // Explicitly delete all owned entities in dependency order (zero orphans)

@@ -152,6 +152,33 @@ public class DietOptimizationSolver {
             }
         }
 
+        // Hard constraint 1b: no duplicate recipe within the same day across slots of the same meal type
+        // (e.g. 2 different snacks on 5 meals/day). Safely relaxed for a MealType if user exclusions left
+        // fewer unique eligible recipes than daily slots of that type, avoiding false INFEASIBLE.
+        Map<MealType, List<Integer>> slotIndicesByMealType = new EnumMap<>(MealType.class);
+        for (int s = 0; s < numSlots; s++) {
+            slotIndicesByMealType.computeIfAbsent(slotTypes.get(s), k -> new ArrayList<>()).add(s);
+        }
+        for (Map.Entry<MealType, List<Integer>> entry : slotIndicesByMealType.entrySet()) {
+            List<Integer> matchingSlots = entry.getValue();
+            if (matchingSlots.size() <= 1) {
+                continue;
+            }
+            List<RecipeData> candidates = recipesByMealType.get(entry.getKey());
+            if (candidates.size() < matchingSlots.size()) {
+                continue;
+            }
+            for (int d = 0; d < DAYS; d++) {
+                for (int k = 0; k < candidates.size(); k++) {
+                    LinearExprBuilder sameDaySum = LinearExpr.newBuilder();
+                    for (int s : matchingSlots) {
+                        sameDaySum.add(x[d][s][k]);
+                    }
+                    model.addLessOrEqual(sameDaySum.build(), 1);
+                }
+            }
+        }
+
         // Precompute ingredient usage expressions & upper bounds per product
         int numProducts = activeProducts.size();
         Map<Long, Integer> productIndexById = new HashMap<>();

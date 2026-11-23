@@ -773,6 +773,68 @@ class DietOptimizationSolverTest {
     }
 
     @Test
+    @DisplayName("5 meals/day (2 snacks) never schedules the same snack/recipe twice within the same day")
+    void shouldNotDuplicateSnackOrRecipeWithinSameDayFor5Meals() {
+        DietOptimizationInput input = new DietOptimizationInput(
+                2000, 90, 175, 45, 95, 160, 290,
+                new BigDecimal("2200.00"),
+                35,
+                5,
+                EnumSet.allOf(PrepType.class),
+                Set.of(),
+                4, 3, 3, 1, // low variety priority so without same-day constraint solver would duplicate cheapest snack!
+                sampleProducts,
+                sampleRecipes,
+                Map.of()
+        );
+
+        DietOptimizationResult result = solver.solve(input);
+        assertThat(result.status()).isEqualTo(PlanStatus.FEASIBLE);
+        assertThat(result.selectedMeals()).hasSize(7 * 5);
+
+        Map<Integer, List<SelectedMeal>> byDay = result.selectedMeals().stream()
+                .collect(Collectors.groupingBy(SelectedMeal::dayOfWeek));
+
+        for (int day = 1; day <= 7; day++) {
+            List<SelectedMeal> dayMeals = byDay.get(day);
+            assertThat(dayMeals).hasSize(5);
+
+            List<Long> recipeIds = dayMeals.stream().map(SelectedMeal::recipeId).toList();
+            assertThat(recipeIds)
+                    .as("Day %d should not repeat any recipe across its 5 slots", day)
+                    .doesNotHaveDuplicates();
+
+            List<Long> snackIds = dayMeals.stream()
+                    .filter(m -> m.mealType() == MealType.SNACK)
+                    .map(SelectedMeal::recipeId)
+                    .toList();
+            assertThat(snackIds).hasSize(2).doesNotHaveDuplicates();
+        }
+    }
+
+    @Test
+    @DisplayName("5 meals/day stays FEASIBLE when exclusions leave only 1 unique eligible snack recipe")
+    void shouldRemainFeasibleWhenOnlyOneSnackEligibleFor5Meals() {
+        // Exclude yogurt (5L) and eggs (3L) so only snack 13L (apple + peanut butter) remains out of 3 snacks
+        DietOptimizationInput input = new DietOptimizationInput(
+                1800, 70, 170, 35, 100, 140, 290,
+                new BigDecimal("2500.00"),
+                35,
+                5,
+                EnumSet.allOf(PrepType.class),
+                Set.of(3L, 5L),
+                3, 3, 3, 3,
+                sampleProducts,
+                sampleRecipes,
+                Map.of()
+        );
+
+        DietOptimizationResult result = solver.solve(input);
+        assertThat(result.status()).isEqualTo(PlanStatus.FEASIBLE);
+        assertThat(result.selectedMeals()).hasSize(7 * 5);
+    }
+
+    @Test
     @DisplayName("Progressive penalty on half-empty SHORT packs (>30% leftover) favors fuller pack utilization")
     void shouldPenalizeHalfEmptyShortPacksProgressively() {
         // Both recipes use a 400g SHORT pack costing 40 UAH with identical nutrition per 100g:

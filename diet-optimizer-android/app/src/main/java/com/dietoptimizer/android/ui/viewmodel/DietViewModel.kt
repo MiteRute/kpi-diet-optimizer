@@ -82,6 +82,7 @@ data class DietUiState(
     val isAuthInitialized: Boolean = false,
     val isLoggedIn: Boolean = false,
     val userEmail: String? = null,
+    val hasPassword: Boolean = true,
     val isAuthLoading: Boolean = false,
     val authError: String? = null,
     val authInfoMessage: String? = null,
@@ -149,6 +150,11 @@ class DietViewModel(
         viewModelScope.launch {
             repository.emailFlow.collect { email ->
                 _uiState.update { it.copy(userEmail = email) }
+            }
+        }
+        viewModelScope.launch {
+            repository.hasPasswordFlow.collect { hasPassword ->
+                _uiState.update { it.copy(hasPassword = hasPassword) }
             }
         }
     }
@@ -226,6 +232,7 @@ class DietViewModel(
                             isAuthLoading = false,
                             isLoggedIn = true,
                             userEmail = resp.email,
+                            hasPassword = resp.hasPassword,
                             pendingVerificationEmail = null,
                             pendingVerificationIsNewUser = false,
                             pendingCodeAlreadySent = false,
@@ -272,6 +279,34 @@ class DietViewModel(
                             _uiState.update { it.copy(isAuthLoading = false, authError = err.message) }
                         }
                     }
+                }
+        }
+    }
+
+    fun loginWithGoogle(idToken: String, onSuccess: (hasProfile: Boolean) -> Unit) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAuthLoading = true, authError = null, authInfoMessage = null) }
+            repository.loginWithGoogle(idToken)
+                .onSuccess { resp ->
+                    resendTimerJob?.cancel()
+                    lockoutTimerJob?.cancel()
+                    _uiState.update {
+                        it.copy(
+                            isAuthLoading = false,
+                            isLoggedIn = true,
+                            userEmail = resp.email,
+                            hasPassword = resp.hasPassword,
+                            pendingVerificationEmail = null,
+                            pendingVerificationIsNewUser = false,
+                            pendingCodeAlreadySent = false,
+                            resendCooldownSeconds = 0,
+                            verificationLockoutSeconds = 0
+                        )
+                    }
+                    loadInitialUserData { hasProfile -> onSuccess(hasProfile) }
+                }
+                .onFailure { err ->
+                    _uiState.update { it.copy(isAuthLoading = false, authError = err.message) }
                 }
         }
     }
@@ -331,6 +366,7 @@ class DietViewModel(
                             isAuthLoading = false,
                             isLoggedIn = true,
                             userEmail = resp.email,
+                            hasPassword = resp.hasPassword,
                             pendingVerificationEmail = null,
                             pendingVerificationIsNewUser = false,
                             pendingCodeAlreadySent = false,
@@ -439,20 +475,20 @@ class DietViewModel(
         _uiState.update { it.copy(errorMessage = message) }
     }
 
-    fun deleteAccount(password: String, onDeleted: () -> Unit) {
+    fun deleteAccount(password: String?, confirmationText: String?, onDeleted: () -> Unit) {
         viewModelScope.launch {
             _uiState.update { it.copy(isDeletingAccount = true, deleteAccountError = null) }
-            repository.deleteAccount(password)
+            repository.deleteAccount(password = password, confirmationText = confirmationText)
                 .onSuccess {
                     dataLoadJob?.cancel()
                     resendTimerJob?.cancel()
                     lockoutTimerJob?.cancel()
+                    onDeleted()
                     _uiState.value = DietUiState(
                         isAuthInitialized = true,
                         isLoggedIn = false,
                         authInfoMessage = "Акаунт і персональні дані видалено"
                     )
-                    onDeleted()
                 }
                 .onFailure { err ->
                     handleAuthenticatedFailure(err) { msg ->
@@ -472,19 +508,21 @@ class DietViewModel(
         dataLoadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingData = true, errorMessage = null) }
 
+            val meDeferred = async { repository.getMe() }
             val profileDeferred = async { repository.getProfile() }
             val productsDeferred = async { repository.getProducts() }
             val recipesDeferred = async { repository.getRecipes() }
             val pantryDeferred = async { repository.getPantry() }
             val plansDeferred = async { repository.getPlans() }
 
+            val meRes = meDeferred.await()
             val profileRes = profileDeferred.await()
             val productsRes = productsDeferred.await()
             val recipesRes = recipesDeferred.await()
             val pantryRes = pantryDeferred.await()
             val plansRes = plansDeferred.await()
 
-            val allResults = listOf(profileRes, productsRes, recipesRes, pantryRes, plansRes)
+            val allResults = listOf(meRes, profileRes, productsRes, recipesRes, pantryRes, plansRes)
             if (allResults.any { it.exceptionOrNull() is SessionExpiredException }) {
                 handleSessionExpired()
                 return@launch
@@ -505,11 +543,13 @@ class DietViewModel(
 
             val latestPlan = latestPlanRes?.getOrNull()
             val loadedProfile = profileRes.getOrNull()
+            val loadedMe = meRes.getOrNull()
 
             _uiState.update { state ->
                 state.copy(
                     hasLoadedInitialData = true,
                     isLoadingData = false,
+                    hasPassword = loadedMe?.hasPassword ?: state.hasPassword,
                     profile = loadedProfile,
                     profileDraft = loadedProfile?.let { ProfileDraft.fromResponse(it) } ?: ProfileDraft(),
                     products = productsRes.getOrDefault(state.products),

@@ -48,7 +48,7 @@ fun ProfileTabScreen(
     onExportData: (onJsonReady: (String) -> Unit) -> Unit,
     onExportSaved: () -> Unit,
     onExportError: (String) -> Unit,
-    onDeleteAccount: (String) -> Unit,
+    onDeleteAccount: (password: String?, confirmationText: String?, onSuccess: () -> Unit) -> Unit,
     onClearDeleteAccountError: () -> Unit,
     onLogout: () -> Unit
 ) {
@@ -61,7 +61,14 @@ fun ProfileTabScreen(
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
     var deletePassword by remember { mutableStateOf("") }
     var deletePasswordVisible by remember { mutableStateOf(false) }
+    var deleteConfirmText by remember { mutableStateOf("") }
     var pendingExportJson by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(uiState.isLoggedIn) {
+        if (!uiState.isLoggedIn) {
+            showDeleteAccountDialog = false
+        }
+    }
 
     val context = LocalContext.current
     val exportFileLauncher = rememberLauncherForActivityResult(
@@ -453,6 +460,7 @@ fun ProfileTabScreen(
                     onClick = {
                         deletePassword = ""
                         deletePasswordVisible = false
+                        deleteConfirmText = ""
                         onClearDeleteAccountError()
                         showDeleteAccountDialog = true
                     },
@@ -575,6 +583,13 @@ fun ProfileTabScreen(
     }
 
     if (showDeleteAccountDialog) {
+        val requiresPassword = remember { uiState.hasPassword }
+        val canConfirmDelete = if (requiresPassword) {
+            deletePassword.isNotBlank() && !uiState.isDeletingAccount
+        } else {
+            deleteConfirmText.trim().equals("ВИДАЛИТИ", ignoreCase = true) && !uiState.isDeletingAccount
+        }
+
         AlertDialog(
             onDismissRequest = {
                 if (!uiState.isDeletingAccount) {
@@ -596,30 +611,51 @@ fun ProfileTabScreen(
                         text = "Буде безповоротно видалено ваш акаунт, профіль харчування, збережені плани, домашні запаси та локальні налаштування калькулятора. Відновити дані буде неможливо.",
                         style = MaterialTheme.typography.bodyMedium
                     )
-                    OutlinedTextField(
-                        value = deletePassword,
-                        onValueChange = {
-                            deletePassword = it
-                            if (uiState.deleteAccountError != null) onClearDeleteAccountError()
-                        },
-                        label = { Text("Поточний пароль") },
-                        singleLine = true,
-                        enabled = !uiState.isDeletingAccount,
-                        isError = uiState.deleteAccountError != null,
-                        visualTransformation = if (deletePasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        trailingIcon = {
-                            IconButton(onClick = { deletePasswordVisible = !deletePasswordVisible }) {
-                                Icon(
-                                    imageVector = if (deletePasswordVisible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                                    contentDescription = if (deletePasswordVisible) "Сховати пароль" else "Показати пароль",
-                                    tint = DietColors.TextSecondary
-                                )
-                            }
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    if (requiresPassword) {
+                        OutlinedTextField(
+                            value = deletePassword,
+                            onValueChange = {
+                                deletePassword = it
+                                if (uiState.deleteAccountError != null) onClearDeleteAccountError()
+                            },
+                            label = { Text("Поточний пароль") },
+                            singleLine = true,
+                            enabled = !uiState.isDeletingAccount,
+                            isError = uiState.deleteAccountError != null,
+                            visualTransformation = if (deletePasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            trailingIcon = {
+                                IconButton(onClick = { deletePasswordVisible = !deletePasswordVisible }) {
+                                    Icon(
+                                        imageVector = if (deletePasswordVisible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                                        contentDescription = if (deletePasswordVisible) "Сховати пароль" else "Показати пароль",
+                                        tint = DietColors.TextSecondary
+                                    )
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        Text(
+                            text = "Введіть слово ВИДАЛИТИ для підтвердження:",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = DietColors.TextPrimary
+                        )
+                        OutlinedTextField(
+                            value = deleteConfirmText,
+                            onValueChange = {
+                                deleteConfirmText = it
+                                if (uiState.deleteAccountError != null) onClearDeleteAccountError()
+                            },
+                            placeholder = { Text("ВИДАЛИТИ", color = DietColors.TextSecondary) },
+                            singleLine = true,
+                            enabled = !uiState.isDeletingAccount,
+                            isError = uiState.deleteAccountError != null,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                     if (!uiState.deleteAccountError.isNullOrBlank()) {
                         Text(
                             text = uiState.deleteAccountError,
@@ -632,8 +668,15 @@ fun ProfileTabScreen(
             },
             confirmButton = {
                 TextButton(
-                    enabled = deletePassword.isNotBlank() && !uiState.isDeletingAccount,
-                    onClick = { onDeleteAccount(deletePassword) }
+                    enabled = canConfirmDelete,
+                    onClick = {
+                        val closeDialog = { showDeleteAccountDialog = false }
+                        if (requiresPassword) {
+                            onDeleteAccount(deletePassword, null, closeDialog)
+                        } else {
+                            onDeleteAccount(null, deleteConfirmText.trim(), closeDialog)
+                        }
+                    }
                 ) {
                     if (uiState.isDeletingAccount) {
                         CircularProgressIndicator(
@@ -645,7 +688,7 @@ fun ProfileTabScreen(
                     }
                     Text(
                         text = "Видалити назавжди",
-                        color = if (deletePassword.isNotBlank() && !uiState.isDeletingAccount) {
+                        color = if (canConfirmDelete) {
                             DietColors.ErrorText
                         } else {
                             DietColors.TextSecondary

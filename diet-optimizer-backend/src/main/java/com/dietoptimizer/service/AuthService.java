@@ -7,6 +7,8 @@ import com.dietoptimizer.model.User;
 import com.dietoptimizer.model.enums.Role;
 import com.dietoptimizer.repository.EmailVerificationCodeRepository;
 import com.dietoptimizer.repository.UserRepository;
+import com.dietoptimizer.security.GoogleTokenVerifier;
+import com.dietoptimizer.security.GoogleTokenVerifier.GoogleUserClaims;
 import com.dietoptimizer.security.JwtService;
 import com.dietoptimizer.security.TokenHashUtil;
 import com.dietoptimizer.service.RefreshTokenService.RotatedSession;
@@ -41,6 +43,7 @@ public class AuthService {
     private final JwtService jwtService;
     private final RefreshTokenService refreshTokenService;
     private final EmailService emailService;
+    private final GoogleTokenVerifier googleTokenVerifier;
 
     @Transactional(noRollbackFor = {ApiException.class, ResponseStatusException.class})
     public RegisterResponse register(RegisterRequest request) {
@@ -185,6 +188,13 @@ public class AuthService {
                         "Невірна електронна пошта або пароль"
                 ));
 
+        if (!user.hasPassword()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Цей акаунт зареєстровано через Google. Скористайтеся кнопкою «Увійти через Google»."
+            );
+        }
+
         if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
             throw new ResponseStatusException(
                     HttpStatus.UNAUTHORIZED,
@@ -207,6 +217,43 @@ public class AuthService {
                             "codeSent", dispatch.codeSent()
                     )
             );
+        }
+
+        String accessToken = jwtService.generateToken(user);
+        String refreshToken = refreshTokenService.issueRefreshToken(user);
+        return AuthResponse.of(accessToken, refreshToken, user);
+    }
+
+    @Transactional
+    public AuthResponse loginWithGoogle(GoogleAuthRequest request) {
+        GoogleUserClaims claims = googleTokenVerifier.verify(request.idToken());
+        String normalizedEmail = normalizeEmail(claims.email());
+
+        User user = userRepository.findByGoogleSub(claims.sub()).orElse(null);
+        if (user == null) {
+            Optional<User> existingByEmail = userRepository.findByEmailIgnoreCase(normalizedEmail);
+            if (existingByEmail.isPresent()) {
+                user = existingByEmail.get();
+                user.setGoogleSub(claims.sub());
+                user.setEmailVerified(true);
+                user.setVerificationLockedUntil(null);
+                user = userRepository.save(user);
+                verificationCodeRepository.deleteByUserId(user.getId());
+            } else {
+                // Brand-new Google user: no password, verified email, NO dummy NutritionProfile
+                user = User.builder()
+                        .email(normalizedEmail)
+                        .googleSub(claims.sub())
+                        .passwordHash(null)
+                        .role(Role.USER)
+                        .emailVerified(true)
+                        .build();
+                user = userRepository.save(user);
+            }
+        } else if (!Boolean.TRUE.equals(user.getEmailVerified())) {
+            user.setEmailVerified(true);
+            user.setVerificationLockedUntil(null);
+            user = userRepository.save(user);
         }
 
         String accessToken = jwtService.generateToken(user);

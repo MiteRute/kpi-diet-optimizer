@@ -37,6 +37,8 @@ app:
     refresh-expiration-days: ${APP_JWT_REFRESH_EXPIRATION_DAYS:30}
   mail:
     from: ${MAIL_FROM:}
+  google:
+    web-client-id: ${GOOGLE_WEB_CLIENT_ID:}
   prices:
     stale-days-threshold: 7
     simulate-live-fetch: true

@@ -2,6 +2,7 @@ package com.dietoptimizer.android.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -16,8 +17,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
@@ -32,14 +38,18 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dietoptimizer.android.data.auth.GoogleSignInHelper
+import com.dietoptimizer.android.data.auth.GoogleSignInResult
 import com.dietoptimizer.android.ui.components.*
 import com.dietoptimizer.android.ui.theme.DietColors
 import com.dietoptimizer.android.ui.viewmodel.DietUiState
+import kotlinx.coroutines.launch
 
 @Composable
 fun AuthScreen(
     uiState: DietUiState,
     onLogin: (String, String) -> Unit,
+    onGoogleLogin: (String) -> Unit,
     onRegister: (String, String) -> Unit,
     onVerifyEmail: (String) -> Unit,
     onResendCode: () -> Unit,
@@ -53,6 +63,10 @@ fun AuthScreen(
     var verificationCode by remember { mutableStateOf("") }
     var localError by remember { mutableStateOf<String?>(null) }
     var showPrivacyPolicy by remember { mutableStateOf(false) }
+    var isGoogleLoading by remember { mutableStateOf(false) }
+
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
 
     val pendingEmail = uiState.pendingVerificationEmail
     LaunchedEffect(pendingEmail) {
@@ -389,7 +403,8 @@ fun AuthScreen(
 
             PrimaryGreenButton(
                 text = if (isRegisterMode) "Зареєструватися" else "Увійти",
-                loading = uiState.isAuthLoading,
+                enabled = !uiState.isAuthLoading && !isGoogleLoading,
+                loading = uiState.isAuthLoading && !isGoogleLoading,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
                     val trimmedEmail = email.trim()
@@ -414,6 +429,81 @@ fun AuthScreen(
                     }
                 }
             )
+
+            Spacer(Modifier.height(16.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                HorizontalDivider(
+                    modifier = Modifier.weight(1f),
+                    color = DietColors.CardBorder
+                )
+                Text(
+                    text = "або",
+                    color = DietColors.TextSecondary,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                )
+                HorizontalDivider(
+                    modifier = Modifier.weight(1f),
+                    color = DietColors.CardBorder
+                )
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            OutlinedButton(
+                onClick = {
+                    localError = null
+                    onClearMessages()
+                    isGoogleLoading = true
+                    coroutineScope.launch {
+                        val result = GoogleSignInHelper.signIn(context)
+                        isGoogleLoading = false
+                        when (result) {
+                            is GoogleSignInResult.Success -> onGoogleLogin(result.idToken)
+                            is GoogleSignInResult.Cancelled -> Unit
+                            is GoogleSignInResult.Error -> localError = result.message
+                        }
+                    }
+                },
+                enabled = !uiState.isAuthLoading && !isGoogleLoading,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, DietColors.CardBorder),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = DietColors.CardSurface,
+                    contentColor = DietColors.TextPrimary,
+                    disabledContainerColor = DietColors.CardSurface.copy(alpha = 0.7f),
+                    disabledContentColor = DietColors.TextSecondary
+                )
+            ) {
+                if (isGoogleLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = DietColors.PrimaryGreen
+                    )
+                    Spacer(Modifier.width(10.dp))
+                } else {
+                    GoogleLogoMark(modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                }
+                Text(
+                    text = "Продовжити з Google",
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
+                    color = if (!uiState.isAuthLoading && !isGoogleLoading) {
+                        DietColors.TextPrimary
+                    } else {
+                        DietColors.TextSecondary
+                    }
+                )
+            }
 
             if (isRegisterMode) {
                 Spacer(Modifier.height(14.dp))
@@ -532,6 +622,66 @@ private fun formatLockoutMmSs(totalSeconds: Int): String {
     val mins = safe / 60
     val secs = safe % 60
     return String.format("%02d:%02d", mins, secs)
+}
+
+@Composable
+private fun GoogleLogoMark(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val strokeWidth = size.minDimension * 0.19f
+        val inset = strokeWidth / 2f
+        val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
+        val topLeft = Offset(inset, inset)
+        val stroke = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
+
+        // Red (top)
+        drawArc(
+            color = Color(0xFFEA4335),
+            startAngle = -145f,
+            sweepAngle = 100f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = stroke
+        )
+        // Yellow (left)
+        drawArc(
+            color = Color(0xFFFBBC05),
+            startAngle = 145f,
+            sweepAngle = 70f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = stroke
+        )
+        // Green (bottom)
+        drawArc(
+            color = Color(0xFF34A853),
+            startAngle = 45f,
+            sweepAngle = 100f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = stroke
+        )
+        // Blue (right)
+        drawArc(
+            color = Color(0xFF4285F4),
+            startAngle = -10f,
+            sweepAngle = 55f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = stroke
+        )
+        // Blue horizontal bar
+        drawLine(
+            color = Color(0xFF4285F4),
+            start = Offset(size.width * 0.52f, size.height * 0.50f),
+            end = Offset(size.width - inset * 0.5f, size.height * 0.50f),
+            strokeWidth = strokeWidth,
+            cap = StrokeCap.Butt
+        )
+    }
 }
 
 @Composable

@@ -4,10 +4,13 @@ import com.dietoptimizer.config.ApiException;
 import com.dietoptimizer.dto.auth.*;
 import com.dietoptimizer.dto.pantry.PantryItemResponse;
 import com.dietoptimizer.dto.profile.ProfileResponse;
+import com.dietoptimizer.dto.user.DeleteAccountRequest;
 import com.dietoptimizer.dto.user.UserDataExportResponse;
 import com.dietoptimizer.model.*;
 import com.dietoptimizer.model.enums.Role;
 import com.dietoptimizer.repository.*;
+import com.dietoptimizer.security.GoogleTokenVerifier;
+import com.dietoptimizer.security.GoogleTokenVerifier.GoogleUserClaims;
 import com.dietoptimizer.security.JwtService;
 import com.dietoptimizer.security.TokenHashUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -45,6 +48,7 @@ class AuthAndPrivacyServiceTest {
     @Mock private PantryItemRepository pantryItemRepository;
     @Mock private MealPlanRepository mealPlanRepository;
     @Mock private EmailService emailService;
+    @Mock private GoogleTokenVerifier googleTokenVerifier;
     @Mock private ProfileService profileService;
     @Mock private PantryService pantryService;
     @Mock private MealPlanService mealPlanService;
@@ -66,7 +70,8 @@ class AuthAndPrivacyServiceTest {
                 passwordEncoder,
                 jwtService,
                 refreshTokenService,
-                emailService
+                emailService,
+                googleTokenVerifier
         );
         userAccountService = new UserAccountService(
                 userRepository,
@@ -286,7 +291,7 @@ class AuthAndPrivacyServiceTest {
 
         when(userRepository.findById(99L)).thenReturn(Optional.of(user));
 
-        assertThatThrownBy(() -> userAccountService.deleteMyAccount(99L, "WrongPass"))
+        assertThatThrownBy(() -> userAccountService.deleteMyAccount(99L, new DeleteAccountRequest("WrongPass", null)))
                 .isInstanceOf(ResponseStatusException.class)
                 .satisfies(ex -> {
                     ResponseStatusException rse = (ResponseStatusException) ex;
@@ -298,7 +303,7 @@ class AuthAndPrivacyServiceTest {
         when(mealPlanRepository.findByUserIdOrderByCreatedAtDesc(99L)).thenReturn(List.of(plan));
         when(profileRepository.findByUserId(99L)).thenReturn(Optional.of(profile));
 
-        userAccountService.deleteMyAccount(99L, "Correct123");
+        userAccountService.deleteMyAccount(99L, new DeleteAccountRequest("Correct123", null));
 
         verify(mealPlanRepository).deleteAll(List.of(plan));
         verify(pantryItemRepository).deleteByUserId(99L);
@@ -306,6 +311,113 @@ class AuthAndPrivacyServiceTest {
         verify(refreshTokenRepository).deleteByUserId(99L);
         verify(verificationCodeRepository).deleteByUserId(99L);
         verify(userRepository).delete(user);
+    }
+
+    @Test
+    @DisplayName("Google Sign-In creates new verified passwordless user without dummy profile and blocks password login")
+    void shouldCreateNewGoogleUserWithoutProfileAndGuardPasswordLogin() {
+        when(googleTokenVerifier.verify("valid-google-id-token"))
+                .thenReturn(new GoogleUserClaims("google-sub-123", "google.user@gmail.com"));
+        when(userRepository.findByGoogleSub("google-sub-123")).thenReturn(Optional.empty());
+        when(userRepository.findByEmailIgnoreCase("google.user@gmail.com")).thenReturn(Optional.empty());
+
+        List<User> savedUsers = new ArrayList<>();
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> {
+            User u = inv.getArgument(0);
+            if (u.getId() == null) u.setId(301L);
+            savedUsers.add(u);
+            return u;
+        });
+
+        AuthResponse resp = authService.loginWithGoogle(new GoogleAuthRequest("valid-google-id-token"));
+
+        assertThat(resp.accessToken()).isNotBlank();
+        assertThat(resp.refreshToken()).isNotBlank();
+        assertThat(resp.email()).isEqualTo("google.user@gmail.com");
+        assertThat(resp.hasPassword()).isFalse();
+        assertThat(resp.user().emailVerified()).isTrue();
+        assertThat(resp.user().hasPassword()).isFalse();
+
+        assertThat(savedUsers).hasSize(1);
+        User created = savedUsers.getFirst();
+        assertThat(created.getPasswordHash()).isNull();
+        assertThat(created.getGoogleSub()).isEqualTo("google-sub-123");
+        assertThat(created.getEmailVerified()).isTrue();
+        verify(profileRepository, never()).save(any());
+
+        // Password login for Google-only account must return 400 without NPE
+        when(userRepository.findByEmailIgnoreCase("google.user@gmail.com")).thenReturn(Optional.of(created));
+        assertThatThrownBy(() -> authService.login(new LoginRequest("google.user@gmail.com", "AnyPass123")))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> {
+                    ResponseStatusException rse = (ResponseStatusException) ex;
+                    assertThat(rse.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+                    assertThat(rse.getReason()).contains("Google");
+                });
+    }
+
+    @Test
+    @DisplayName("Google Sign-In links googleSub to existing email account, verifies email, and clears lockout/OTP")
+    void shouldLinkGoogleSubToExistingEmailAccount() {
+        User existing = User.builder()
+                .id(302L)
+                .email("linked@kpi.ua")
+                .passwordHash(passwordEncoder.encode("Secret123"))
+                .role(Role.USER)
+                .emailVerified(false)
+                .verificationLockedUntil(Instant.now().plusSeconds(120))
+                .build();
+
+        when(googleTokenVerifier.verify("link-token"))
+                .thenReturn(new GoogleUserClaims("google-sub-999", "linked@kpi.ua"));
+        when(userRepository.findByGoogleSub("google-sub-999")).thenReturn(Optional.empty());
+        when(userRepository.findByEmailIgnoreCase("linked@kpi.ua")).thenReturn(Optional.of(existing));
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AuthResponse resp = authService.loginWithGoogle(new GoogleAuthRequest("link-token"));
+
+        assertThat(existing.getGoogleSub()).isEqualTo("google-sub-999");
+        assertThat(existing.getEmailVerified()).isTrue();
+        assertThat(existing.getVerificationLockedUntil()).isNull();
+        assertThat(resp.hasPassword()).isTrue();
+        assertThat(resp.user().hasPassword()).isTrue();
+        verify(verificationCodeRepository).deleteByUserId(302L);
+    }
+
+    @Test
+    @DisplayName("DELETE /api/users/me for Google-only account validates ВИДАЛИТИ word instead of password")
+    void shouldDeleteGoogleOnlyAccountWithConfirmationWord() {
+        User googleUser = User.builder()
+                .id(303L)
+                .email("gdel@gmail.com")
+                .googleSub("sub-303")
+                .passwordHash(null)
+                .role(Role.USER)
+                .emailVerified(true)
+                .build();
+
+        when(userRepository.findById(303L)).thenReturn(Optional.of(googleUser));
+
+        // Wrong word -> 400
+        assertThatThrownBy(() -> userAccountService.deleteMyAccount(303L, new DeleteAccountRequest(null, "DELETE")))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(ex -> {
+                    ResponseStatusException rse = (ResponseStatusException) ex;
+                    assertThat(rse.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+                    assertThat(rse.getReason()).contains("ВИДАЛИТИ");
+                });
+        verify(userRepository, never()).delete(any());
+
+        // Valid confirmation word (case-insensitive, trimmed) -> deletes user & all data
+        when(mealPlanRepository.findByUserIdOrderByCreatedAtDesc(303L)).thenReturn(List.of());
+        when(profileRepository.findByUserId(303L)).thenReturn(Optional.empty());
+
+        userAccountService.deleteMyAccount(303L, new DeleteAccountRequest(null, "  видалити  "));
+
+        verify(pantryItemRepository).deleteByUserId(303L);
+        verify(refreshTokenRepository).deleteByUserId(303L);
+        verify(verificationCodeRepository).deleteByUserId(303L);
+        verify(userRepository).delete(googleUser);
     }
 
     @Test

@@ -60,12 +60,25 @@ data class LogoutRequest(
 )
 
 data class DeleteAccountRequest(
-    val password: String
+    val password: String? = null,
+    val confirmationText: String? = null
 )
 
 data class LoginRequest(
     val email: String,
     val password: String
+)
+
+data class GoogleAuthRequest(
+    val idToken: String
+)
+
+data class UserMeResponse(
+    val id: Long,
+    val email: String,
+    val role: String,
+    val emailVerified: Boolean = true,
+    val hasPassword: Boolean = true
 )
 
 data class AuthResponse(
@@ -74,7 +87,8 @@ data class AuthResponse(
     val refreshToken: String? = null,
     val userId: Long,
     val email: String,
-    val role: String
+    val role: String,
+    val hasPassword: Boolean = true
 ) {
     fun resolvedAccessToken(): String = accessToken?.takeIf { it.isNotBlank() } ?: token.orEmpty()
 }

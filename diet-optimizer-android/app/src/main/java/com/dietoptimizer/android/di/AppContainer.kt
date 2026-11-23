@@ -75,6 +75,7 @@ class AppContainer(context: Context) {
     val apiService: DietApiService = retrofit.create(DietApiService::class.java)
 
     val repository: DietRepository = DietRepository(
+        appContext = context.applicationContext,
         api = apiService,
         tokenStore = tokenStore,
         calculatorPrefs = calculatorPrefs,

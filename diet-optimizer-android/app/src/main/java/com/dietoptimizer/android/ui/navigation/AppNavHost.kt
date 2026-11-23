@@ -224,6 +224,15 @@ fun AppNavHost(viewModel: DietViewModel) {
                             }
                         }
                     },
+                    onGoogleLogin = { idToken ->
+                        viewModel.loginWithGoogle(idToken) { hasProfile ->
+                            val target = if (hasProfile) Routes.MENU else Routes.PROFILE_SETUP
+                            navController.navigate(target) {
+                                popUpTo(navController.graph.id) { inclusive = true }
+                                launchSingleTop = true
+                            }
+                        }
+                    },
                     onRegister = { email, password ->
                         viewModel.register(email, password)
                     },
@@ -313,8 +322,9 @@ fun AppNavHost(viewModel: DietViewModel) {
                     onExportData = viewModel::exportUserData,
                     onExportSaved = viewModel::notifyExportSaved,
                     onExportError = viewModel::notifyExportError,
-                    onDeleteAccount = { password ->
-                        viewModel.deleteAccount(password) {
+                    onDeleteAccount = { password, confirmationText, onSuccess ->
+                        viewModel.deleteAccount(password, confirmationText) {
+                            onSuccess()
                             navController.navigate(Routes.AUTH) {
                                 popUpTo(navController.graph.id) { inclusive = true }
                                 launchSingleTop = true

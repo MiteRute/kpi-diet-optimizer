@@ -44,6 +44,12 @@ public class AuthController {
         return authService.login(request);
     }
 
+    @PostMapping("/google")
+    @Operation(summary = "Authenticate or register via Google ID Token and obtain access + refresh tokens")
+    public AuthResponse loginWithGoogle(@Valid @RequestBody GoogleAuthRequest request) {
+        return authService.loginWithGoogle(request);
+    }
+
     @PostMapping("/refresh")
     @Operation(summary = "Rotate refresh token and issue a fresh access + refresh token pair")
     public AuthResponse refresh(@Valid @RequestBody RefreshTokenRequest request) {
