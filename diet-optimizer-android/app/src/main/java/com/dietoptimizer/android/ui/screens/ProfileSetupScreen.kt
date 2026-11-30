@@ -26,7 +26,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -267,52 +266,6 @@ fun ProfileSetupScreen(
                 }
 
                 Spacer(Modifier.height(16.dp))
-            }
-
-            if (uiState.isGeneratingPlan) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.28f))
-                        .pointerInput(Unit) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    event.changes.forEach { it.consume() }
-                                }
-                            }
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    DietCard(
-                        modifier = Modifier
-                            .fillMaxWidth(0.84f),
-                        contentPadding = PaddingValues(20.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(28.dp),
-                                color = DietColors.PrimaryGreen,
-                                strokeWidth = 3.dp
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Оптимізація раціону...",
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = "Підбираємо меню та кошик на 7 днів",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = DietColors.TextSecondary
-                                )
-                            }
-                        }
-                    }
-                }
             }
         }
     }

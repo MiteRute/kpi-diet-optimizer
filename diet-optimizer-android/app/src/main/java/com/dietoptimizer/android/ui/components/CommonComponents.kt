@@ -5,16 +5,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -39,6 +35,7 @@ import com.dietoptimizer.android.ui.theme.DietColors
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -108,12 +105,51 @@ fun planDayShortWeekday(startDateIso: String?, planDayIndex: Int): String {
     }
 }
 
+private val UK_MONTHS_NOMINATIVE = listOf(
+    "Січень", "Лютий", "Березень", "Квітень", "Травень", "Червень",
+    "Липень", "Серпень", "Вересень", "Жовтень", "Листопад", "Грудень"
+)
+
+private val UK_MONTHS_GENITIVE = listOf(
+    "січня", "лютого", "березня", "квітня", "травня", "червня",
+    "липня", "серпня", "вересня", "жовтня", "листопада", "грудня"
+)
+
+private val UK_MONTHS_SHORT = listOf(
+    "січ.", "лют.", "бер.", "квіт.", "трав.", "черв.",
+    "лип.", "серп.", "вер.", "жовт.", "лис.", "груд."
+)
+
+fun parseIsoDateOrNull(isoDate: String?): LocalDate? {
+    if (isoDate.isNullOrBlank()) return null
+    return try {
+        LocalDate.parse(isoDate)
+    } catch (_: Exception) {
+        null
+    }
+}
+
+fun formatPlanDateRange(startDateIso: String?, durationDays: Int = 7): String {
+    val start = parseIsoDateOrNull(startDateIso) ?: return startDateIso.orEmpty()
+    val safeDays = durationDays.coerceAtLeast(1)
+    val end = start.plusDays((safeDays - 1).toLong())
+    return if (start.year == end.year && start.month == end.month) {
+        "${start.dayOfMonth}–${end.dayOfMonth} ${UK_MONTHS_GENITIVE[start.monthValue - 1]}"
+    } else {
+        "${start.dayOfMonth} ${UK_MONTHS_SHORT[start.monthValue - 1]} – ${end.dayOfMonth} ${UK_MONTHS_SHORT[end.monthValue - 1]}"
+    }
+}
+
+fun formatYearMonthUk(yearMonth: YearMonth): String {
+    return "${UK_MONTHS_NOMINATIVE[yearMonth.monthValue - 1]} ${yearMonth.year}"
+}
+
 fun formatPlanDayDate(startDateIso: String?, dayOfWeek: Int): String {
     if (startDateIso.isNullOrBlank()) return "День $dayOfWeek"
     return try {
         val base = LocalDate.parse(startDateIso)
         val date = base.plusDays((dayOfWeek - 1).toLong())
-        val formatter = DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale("uk", "UA"))
+        val formatter = DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.forLanguageTag("uk-UA"))
         date.format(formatter).replaceFirstChar { it.uppercaseChar() }
     } catch (_: Exception) {
         "День $dayOfWeek"
@@ -698,114 +734,54 @@ fun DietSnackbarHost(
 }
 
 @Composable
-fun PrivacyPolicyDialog(
-    onDismiss: () -> Unit
-) {
+fun PlanGeneratingDialog() {
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {},
         properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false
         )
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.45f))
-                .statusBarsPadding()
-                .navigationBarsPadding(),
-            contentAlignment = Alignment.Center
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            color = DietColors.CardSurface,
+            border = BorderStroke(1.dp, DietColors.CardBorder),
+            shadowElevation = 6.dp
         ) {
-            Surface(
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth(0.92f)
-                    .fillMaxHeight(0.78f),
-                shape = RoundedCornerShape(22.dp),
-                color = DietColors.CardSurface
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Column(
+                Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 20.dp, vertical = 16.dp)
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .background(DietColors.SoftGreenBg),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PrivacyTip,
-                            contentDescription = null,
-                            tint = DietColors.PrimaryGreen,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "Політика конфіденційності",
-                            style = MaterialTheme.typography.titleLarge,
-                            modifier = Modifier.weight(1f)
-                        )
-                        IconButton(onClick = onDismiss) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Закрити",
-                                tint = DietColors.TextSecondary
-                            )
-                        }
-                    }
-
-                    HorizontalDivider(color = DietColors.CardBorder, modifier = Modifier.padding(vertical = 8.dp))
-
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        PolicySection(
-                            title = "1. Які дані ми збираємо",
-                            body = "Для роботи застосунку «Меню на тиждень» зберігаються лише дані, які ви вводите самостійно: електронна пошта, параметри профілю харчування (цільові калорії, КБЖВ, бюджет, час готування, виключені продукти), список домашніх запасів та сформовані тижневі плани харчування."
-                        )
-                        PolicySection(
-                            title = "2. Як використовуються дані",
-                            body = "Усі персональні дані використовуються виключно для автентифікації вашого акаунта, розрахунку оптимізованого тижневого раціону та формування кошика покупок. Ми не передаємо ваші дані третім сторонам і не використовуємо їх для реклами."
-                        )
-                        PolicySection(
-                            title = "3. Захист облікового запису",
-                            body = "Паролі зберігаються виключно у вигляді криптографічного хешу (BCrypt), а коди підтвердження та токени оновлення сесії — у вигляді SHA-256 хешів із обмеженим терміном дії."
-                        )
-                        PolicySection(
-                            title = "4. Експорт та видалення даних",
-                            body = "У будь-який момент у вкладці «Профіль» → «Дані та приватність» ви можете експортувати всі свої дані у форматі JSON або безповоротно видалити акаунт разом із профілем, планами, домашніми запасами та локальними налаштуваннями калькулятора."
-                        )
-                    }
-
-                    Spacer(Modifier.height(14.dp))
-                    PrimaryGreenButton(
-                        text = "Зрозуміло",
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = onDismiss
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(30.dp),
+                        color = DietColors.PrimaryGreen,
+                        strokeWidth = 3.dp
                     )
                 }
+                Spacer(Modifier.height(18.dp))
+                Text(
+                    text = "Генеруємо меню на тиждень",
+                    style = MaterialTheme.typography.titleLarge,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Оптимізуємо раціон на 7 днів за вашими збереженими параметрами, бюджетом та КБЖВ. Зачекайте кілька секунд…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    textAlign = TextAlign.Center,
+                    lineHeight = 20.sp
+                )
             }
         }
-    }
-}
-
-@Composable
-private fun PolicySection(title: String, body: String) {
-    Column {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            fontSize = 15.sp,
-            color = DietColors.TextPrimary
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = body,
-            style = MaterialTheme.typography.bodyMedium,
-            color = DietColors.TextSecondary,
-            lineHeight = 20.sp
-        )
     }
 }

@@ -183,15 +183,14 @@ public class MealPlanService {
             );
         }
 
-        // Overwrite any existing plan generated today or for the same startDate so duplicates don't pile up
-        LocalDate today = LocalDate.now();
-        List<MealPlan> sameDayPlans = mealPlanRepository.findByUserIdOrderByCreatedAtDesc(userId).stream()
+        // Overwrite only existing plans for the same startDate (plus any stale INFEASIBLE entries),
+        // preserving plans for other weeks regardless of when they were created
+        List<MealPlan> plansToReplace = mealPlanRepository.findByUserIdOrderByCreatedAtDesc(userId).stream()
                 .filter(existing -> existing.getStatus() == PlanStatus.INFEASIBLE
-                        || startDate.equals(existing.getStartDate())
-                        || (existing.getCreatedAt() != null && today.equals(existing.getCreatedAt().toLocalDate())))
+                        || startDate.equals(existing.getStartDate()))
                 .toList();
-        if (!sameDayPlans.isEmpty()) {
-            mealPlanRepository.deleteAll(sameDayPlans);
+        if (!plansToReplace.isEmpty()) {
+            mealPlanRepository.deleteAll(plansToReplace);
             mealPlanRepository.flush();
         }
 

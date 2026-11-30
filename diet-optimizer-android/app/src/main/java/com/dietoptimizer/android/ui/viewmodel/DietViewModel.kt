@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import kotlin.math.roundToInt
 
 data class ProfileDraft(
@@ -85,6 +86,7 @@ data class DietUiState(
     val hasPassword: Boolean = true,
     val isAuthLoading: Boolean = false,
     val authError: String? = null,
+    val authInfoTitle: String? = null,
     val authInfoMessage: String? = null,
     val pendingVerificationEmail: String? = null,
     val pendingVerificationIsNewUser: Boolean = false,
@@ -94,13 +96,13 @@ data class DietUiState(
 
     val hasLoadedInitialData: Boolean = false,
     val isLoadingData: Boolean = false,
+    val isSwitchingPlan: Boolean = false,
     val isGeneratingPlan: Boolean = false,
     val isRefreshingPrices: Boolean = false,
     val isSwapping: Boolean = false,
     val isPreviewLoading: Boolean = false,
     val isSavingPantry: Boolean = false,
     val isCarryingOverLeftovers: Boolean = false,
-    val isExportingData: Boolean = false,
     val isDeletingAccount: Boolean = false,
     val deleteAccountError: String? = null,
 
@@ -130,6 +132,7 @@ class DietViewModel(
     val uiState: StateFlow<DietUiState> = _uiState.asStateFlow()
 
     private var dataLoadJob: Job? = null
+    private var planSwitchJob: Job? = null
     private var resendTimerJob: Job? = null
     private var lockoutTimerJob: Job? = null
 
@@ -161,6 +164,7 @@ class DietViewModel(
 
     private fun handleSessionExpired() {
         dataLoadJob?.cancel()
+        planSwitchJob?.cancel()
         if (!_uiState.value.isLoggedIn && _uiState.value.authError == SESSION_EXPIRED_MESSAGE) return
         _uiState.value = DietUiState(
             isAuthInitialized = true,
@@ -183,7 +187,7 @@ class DietViewModel(
     }
 
     fun clearAuthMessages() {
-        _uiState.update { it.copy(authError = null, authInfoMessage = null) }
+        _uiState.update { it.copy(authError = null, authInfoTitle = null, authInfoMessage = null) }
     }
 
     fun clearDeleteAccountError() {
@@ -222,7 +226,7 @@ class DietViewModel(
 
     fun login(email: String, password: String, onSuccess: (hasProfile: Boolean) -> Unit) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isAuthLoading = true, authError = null, authInfoMessage = null) }
+            _uiState.update { it.copy(isAuthLoading = true, authError = null, authInfoTitle = null, authInfoMessage = null) }
             repository.login(email, password)
                 .onSuccess { resp ->
                     resendTimerJob?.cancel()
@@ -285,7 +289,7 @@ class DietViewModel(
 
     fun loginWithGoogle(idToken: String, onSuccess: (hasProfile: Boolean) -> Unit) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isAuthLoading = true, authError = null, authInfoMessage = null) }
+            _uiState.update { it.copy(isAuthLoading = true, authError = null, authInfoTitle = null, authInfoMessage = null) }
             repository.loginWithGoogle(idToken)
                 .onSuccess { resp ->
                     resendTimerJob?.cancel()
@@ -313,7 +317,7 @@ class DietViewModel(
 
     fun register(email: String, password: String) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isAuthLoading = true, authError = null, authInfoMessage = null) }
+            _uiState.update { it.copy(isAuthLoading = true, authError = null, authInfoTitle = null, authInfoMessage = null) }
             repository.register(email, password)
                 .onSuccess { resp ->
                     val infoText = if (resp.codeSent) {
@@ -356,7 +360,7 @@ class DietViewModel(
         val pendingEmail = _uiState.value.pendingVerificationEmail ?: return
         if (_uiState.value.verificationLockoutSeconds > 0) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isAuthLoading = true, authError = null, authInfoMessage = null) }
+            _uiState.update { it.copy(isAuthLoading = true, authError = null, authInfoTitle = null, authInfoMessage = null) }
             repository.verifyEmail(pendingEmail, code)
                 .onSuccess { resp ->
                     resendTimerJob?.cancel()
@@ -400,7 +404,7 @@ class DietViewModel(
             || _uiState.value.isAuthLoading
         ) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isAuthLoading = true, authError = null, authInfoMessage = null) }
+            _uiState.update { it.copy(isAuthLoading = true, authError = null, authInfoTitle = null, authInfoMessage = null) }
             repository.resendCode(pendingEmail)
                 .onSuccess { resp ->
                     _uiState.update {
@@ -434,6 +438,7 @@ class DietViewModel(
                 resendCooldownSeconds = 0,
                 verificationLockoutSeconds = 0,
                 authError = null,
+                authInfoTitle = null,
                 authInfoMessage = null
             )
         }
@@ -442,6 +447,7 @@ class DietViewModel(
     fun logout(onLoggedOut: () -> Unit) {
         viewModelScope.launch {
             dataLoadJob?.cancel()
+            planSwitchJob?.cancel()
             resendTimerJob?.cancel()
             lockoutTimerJob?.cancel()
             repository.logout()
@@ -450,44 +456,21 @@ class DietViewModel(
         }
     }
 
-    fun exportUserData(onJsonReady: (String) -> Unit) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isExportingData = true, errorMessage = null) }
-            repository.exportUserData()
-                .onSuccess { json ->
-                    if (!_uiState.value.isLoggedIn) return@onSuccess
-                    _uiState.update { it.copy(isExportingData = false) }
-                    onJsonReady(json)
-                }
-                .onFailure { err ->
-                    handleAuthenticatedFailure(err) { msg ->
-                        _uiState.update { it.copy(isExportingData = false, errorMessage = msg) }
-                    }
-                }
-        }
-    }
-
-    fun notifyExportSaved() {
-        _uiState.update { it.copy(infoMessage = "Дані успішно експортовано у JSON") }
-    }
-
-    fun notifyExportError(message: String) {
-        _uiState.update { it.copy(errorMessage = message) }
-    }
-
     fun deleteAccount(password: String?, confirmationText: String?, onDeleted: () -> Unit) {
         viewModelScope.launch {
             _uiState.update { it.copy(isDeletingAccount = true, deleteAccountError = null) }
             repository.deleteAccount(password = password, confirmationText = confirmationText)
                 .onSuccess {
                     dataLoadJob?.cancel()
+                    planSwitchJob?.cancel()
                     resendTimerJob?.cancel()
                     lockoutTimerJob?.cancel()
                     onDeleted()
                     _uiState.value = DietUiState(
                         isAuthInitialized = true,
                         isLoggedIn = false,
-                        authInfoMessage = "Акаунт і персональні дані видалено"
+                        authInfoTitle = "Акаунт видалено",
+                        authInfoMessage = "Ваш акаунт і персональні дані безповоротно видалено"
                     )
                 }
                 .onFailure { err ->
@@ -634,21 +617,60 @@ class DietViewModel(
         }
     }
 
+    fun generatePlanForCurrentWeek(onResult: ((PlanStatus) -> Unit)? = null) {
+        if (_uiState.value.isGeneratingPlan) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isGeneratingPlan = true, errorMessage = null, lastRefreshPricesResponse = null) }
+            val todayIso = LocalDate.now().toString()
+            repository.generatePlan(startDate = todayIso)
+                .onSuccess { plan ->
+                    val history = repository.getPlans().getOrDefault(_uiState.value.planHistory)
+                    if (!_uiState.value.isLoggedIn) return@onSuccess
+                    _uiState.update {
+                        it.copy(
+                            isGeneratingPlan = false,
+                            activePlan = plan,
+                            planHistory = history,
+                            selectedDayOfWeek = 1,
+                            infoMessage = if (plan.status == PlanStatus.FEASIBLE) {
+                                "План харчування на поточний тиждень успішно складено"
+                            } else null
+                        )
+                    }
+                    onResult?.invoke(plan.status)
+                }
+                .onFailure { err ->
+                    handleAuthenticatedFailure(err) { msg ->
+                        _uiState.update {
+                            it.copy(isGeneratingPlan = false, errorMessage = msg)
+                        }
+                    }
+                }
+        }
+    }
+
     fun selectDay(dayOfWeek: Int) {
         _uiState.update { it.copy(selectedDayOfWeek = dayOfWeek.coerceIn(1, 7)) }
     }
 
-    fun openHistoryPlan(planId: Long, onOpened: () -> Unit) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingData = true, errorMessage = null) }
+    fun openHistoryPlan(planId: Long, dayOfWeek: Int = 1, onOpened: () -> Unit = {}) {
+        val targetDay = dayOfWeek.coerceIn(1, 7)
+        if (_uiState.value.activePlan?.id == planId) {
+            _uiState.update { it.copy(selectedDayOfWeek = targetDay) }
+            onOpened()
+            return
+        }
+        planSwitchJob?.cancel()
+        planSwitchJob = viewModelScope.launch {
+            _uiState.update { it.copy(isSwitchingPlan = true, errorMessage = null) }
             repository.getPlan(planId)
                 .onSuccess { plan ->
                     if (!_uiState.value.isLoggedIn) return@onSuccess
                     _uiState.update {
                         it.copy(
-                            isLoadingData = false,
+                            isSwitchingPlan = false,
                             activePlan = plan,
-                            selectedDayOfWeek = 1,
+                            selectedDayOfWeek = targetDay,
                             lastRefreshPricesResponse = null
                         )
                     }
@@ -656,7 +678,7 @@ class DietViewModel(
                 }
                 .onFailure { err ->
                     handleAuthenticatedFailure(err) { msg ->
-                        _uiState.update { it.copy(isLoadingData = false, errorMessage = msg) }
+                        _uiState.update { it.copy(isSwitchingPlan = false, errorMessage = msg) }
                     }
                 }
         }
@@ -667,7 +689,8 @@ class DietViewModel(
             repository.deletePlan(planId)
                 .onSuccess {
                     val remaining = _uiState.value.planHistory.filterNot { it.id == planId }
-                    val newActive = if (_uiState.value.activePlan?.id == planId) {
+                    val deletingActive = _uiState.value.activePlan?.id == planId
+                    val newActive = if (deletingActive) {
                         remaining.firstOrNull()?.let { repository.getPlan(it.id).getOrNull() }
                     } else {
                         _uiState.value.activePlan
@@ -677,6 +700,7 @@ class DietViewModel(
                         it.copy(
                             planHistory = remaining,
                             activePlan = newActive,
+                            selectedDayOfWeek = if (deletingActive) 1 else it.selectedDayOfWeek,
                             infoMessage = "План видалено"
                         )
                     }

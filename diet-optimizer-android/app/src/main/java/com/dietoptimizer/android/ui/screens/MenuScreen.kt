@@ -2,29 +2,34 @@ package com.dietoptimizer.android.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dietoptimizer.android.data.remote.MealPlanItemResponse
+import com.dietoptimizer.android.data.remote.MealPlanSummaryResponse
 import com.dietoptimizer.android.data.remote.PlanStatus
 import com.dietoptimizer.android.ui.components.*
 import com.dietoptimizer.android.ui.theme.DietColors
@@ -32,6 +37,7 @@ import com.dietoptimizer.android.ui.viewmodel.DietUiState
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import kotlin.math.roundToInt
 
 @Composable
@@ -39,7 +45,9 @@ fun MenuScreen(
     uiState: DietUiState,
     estimateRecipeCost: (Long) -> Double,
     onSelectDay: (Int) -> Unit,
+    onSelectPlan: (planId: Long, dayOfWeek: Int) -> Unit,
     onOpenDishDetail: (MealPlanItemResponse) -> Unit,
+    onGenerateCurrentWeekPlan: () -> Unit,
     onGoToProfileSetup: () -> Unit,
     onGoToSummary: () -> Unit
 ) {
@@ -98,21 +106,60 @@ fun MenuScreen(
             }
     }
 
-    // Sync external selectedDay changes -> pager
-    LaunchedEffect(selectedDay) {
+    // Sync external selectedDay / plan changes -> pager
+    LaunchedEffect(plan.id, selectedDay) {
         val targetPage = (selectedDay - 1).coerceIn(0, 6)
         if (pagerState.currentPage != targetPage) {
             pagerState.scrollToPage(targetPage)
         }
     }
 
+    var showHistorySheet by remember { mutableStateOf(false) }
+
+    val orderedPlans = remember(uiState.planHistory) {
+        uiState.planHistory
+            .filter { it.status == PlanStatus.FEASIBLE }
+            .sortedWith(
+                compareByDescending<MealPlanSummaryResponse> { parseIsoDateOrNull(it.startDate) ?: LocalDate.MIN }
+                    .thenByDescending { it.createdAt.orEmpty() }
+                    .thenByDescending { it.id }
+            )
+    }
+    val currentPlanIndex = remember(orderedPlans, plan.id) {
+        orderedPlans.indexOfFirst { it.id == plan.id }
+    }
+    val olderPlan = if (currentPlanIndex >= 0) orderedPlans.getOrNull(currentPlanIndex + 1) else null
+    val newerPlan = if (currentPlanIndex > 0) orderedPlans[currentPlanIndex - 1] else null
+
     val budgetLimit = plan.budgetLimitUah ?: profile?.maxWeeklyBudgetUah ?: uiState.profileDraft.maxWeeklyBudgetUah.toDouble()
     val overBudget = plan.totalCostUah > budgetLimit
-    val baseDate = try {
-        LocalDate.parse(plan.startDate)
-    } catch (_: Exception) {
+    val baseDate = parseIsoDateOrNull(plan.startDate)
+    val planDurationDays = (plan.days.maxOfOrNull { it.dayOfWeek } ?: 7).coerceAtLeast(1)
+    val lastPlanDate = baseDate?.plusDays((planDurationDays - 1).toLong())
+    val today = LocalDate.now()
+    val activeCoversToday = baseDate != null && lastPlanDate != null &&
+        !today.isBefore(baseDate) && !today.isAfter(lastPlanDate)
+    val currentWeekPlan = remember(orderedPlans, today) {
+        orderedPlans.firstOrNull { summary ->
+            val start = parseIsoDateOrNull(summary.startDate) ?: return@firstOrNull false
+            val end = start.plusDays(6)
+            !today.isBefore(start) && !today.isAfter(end)
+        }
+    }
+    val hasCurrentWeekPlan = activeCoversToday || currentWeekPlan != null
+    val showExpiredWeekBanner = !hasCurrentWeekPlan
+    val returnToCurrentPlan = if (!activeCoversToday && currentWeekPlan != null && currentWeekPlan.id != plan.id) {
+        currentWeekPlan
+    } else {
         null
     }
+
+    val density = LocalDensity.current
+    val swipeThresholdPx = remember(density) { with(density) { 48.dp.toPx() } }
+    val latestOlderPlan by rememberUpdatedState(olderPlan)
+    val latestNewerPlan by rememberUpdatedState(newerPlan)
+    val latestSwitching by rememberUpdatedState(uiState.isSwitchingPlan)
+    val latestOnSelectPlan by rememberUpdatedState(onSelectPlan)
 
     Column(
         modifier = Modifier
@@ -120,7 +167,7 @@ fun MenuScreen(
             .background(DietColors.AppBackground)
             .statusBarsPadding()
     ) {
-        // Pinned compact header + 7-day pill bar
+        // Pinned compact header + week switcher + 7-day pill bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -149,12 +196,43 @@ fun MenuScreen(
             )
         }
 
-        // Pinned 7 Day Pills (synced with HorizontalPager)
+        // Compact Week Navigation Bar (< date range + calendar icon >)
+        WeekNavigationBar(
+            dateRangeText = formatPlanDateRange(plan.startDate, planDurationDays),
+            canGoOlder = olderPlan != null && !uiState.isSwitchingPlan,
+            canGoNewer = newerPlan != null && !uiState.isSwitchingPlan,
+            isSwitching = uiState.isSwitchingPlan,
+            onGoOlder = { olderPlan?.let { onSelectPlan(it.id, 1) } },
+            onGoNewer = { newerPlan?.let { onSelectPlan(it.id, 1) } },
+            onOpenHistory = { showHistorySheet = true },
+            modifier = Modifier
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 8.dp)
+        )
+
+        // Pinned 7 Day Pills (synced with HorizontalPager; horizontal swipe switches saved weeks)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 18.dp)
-                .padding(bottom = 10.dp),
+                .padding(bottom = 10.dp)
+                .pointerInput(Unit) {
+                    var totalDrag = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { totalDrag = 0f },
+                        onDragCancel = { totalDrag = 0f },
+                        onHorizontalDrag = { _, dragAmount -> totalDrag += dragAmount },
+                        onDragEnd = {
+                            if (!latestSwitching) {
+                                when {
+                                    totalDrag > swipeThresholdPx -> latestOlderPlan?.let { latestOnSelectPlan(it.id, 1) }
+                                    totalDrag < -swipeThresholdPx -> latestNewerPlan?.let { latestOnSelectPlan(it.id, 1) }
+                                }
+                            }
+                            totalDrag = 0f
+                        }
+                    )
+                },
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             (1..7).forEach { day ->
@@ -192,6 +270,31 @@ fun MenuScreen(
                     }
                 }
             }
+        }
+
+        if (showExpiredWeekBanner) {
+            ExpiredWeekBannerCard(
+                isGenerating = uiState.isGeneratingPlan,
+                onGenerateClick = onGenerateCurrentWeekPlan,
+                modifier = Modifier
+                    .padding(horizontal = 18.dp)
+                    .padding(bottom = 10.dp)
+            )
+        } else if (returnToCurrentPlan != null) {
+            ReturnToCurrentWeekLink(
+                enabled = !uiState.isSwitchingPlan,
+                onClick = {
+                    val targetStart = parseIsoDateOrNull(returnToCurrentPlan.startDate)
+                    val targetDay = if (targetStart != null) {
+                        val diff = ChronoUnit.DAYS.between(targetStart, today).toInt() + 1
+                        if (diff in 1..7) diff else 1
+                    } else 1
+                    onSelectPlan(returnToCurrentPlan.id, targetDay)
+                },
+                modifier = Modifier
+                    .padding(horizontal = 18.dp)
+                    .padding(bottom = 8.dp)
+            )
         }
 
         // Horizontally swipeable days — each day scrolls vertically (DarkHeroCard + Meals together)
@@ -325,6 +428,240 @@ fun MenuScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+
+    if (showHistorySheet) {
+        val selectedDate = baseDate?.plusDays((selectedDay - 1).toLong())
+        PlanHistorySheet(
+            orderedPlans = orderedPlans,
+            activePlanId = plan.id,
+            activePlanStartDate = baseDate,
+            selectedDate = selectedDate,
+            activePlanDurationDays = planDurationDays,
+            onSelectPlan = onSelectPlan,
+            onDismiss = { showHistorySheet = false }
+        )
+    }
+}
+
+@Composable
+private fun WeekNavigationBar(
+    dateRangeText: String,
+    canGoOlder: Boolean,
+    canGoNewer: Boolean,
+    isSwitching: Boolean,
+    onGoOlder: () -> Unit,
+    onGoNewer: () -> Unit,
+    onOpenHistory: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = DietColors.CardSurface,
+        border = BorderStroke(1.dp, DietColors.CardBorder)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            IconButton(
+                onClick = onGoOlder,
+                enabled = canGoOlder,
+                modifier = Modifier.size(34.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ChevronLeft,
+                    contentDescription = "Попередній тиждень",
+                    tint = if (canGoOlder) DietColors.TextPrimary else DietColors.TextSecondary.copy(alpha = 0.32f),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onOpenHistory)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = dateRangeText,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = DietColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.width(6.dp))
+                if (isSwitching) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        color = DietColors.PrimaryGreen,
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.CalendarMonth,
+                        contentDescription = "Історія планів",
+                        tint = DietColors.PrimaryGreen,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = onGoNewer,
+                enabled = canGoNewer,
+                modifier = Modifier.size(34.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = "Наступний тиждень",
+                    tint = if (canGoNewer) DietColors.TextPrimary else DietColors.TextSecondary.copy(alpha = 0.32f),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReturnToCurrentWeekLink(
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = DietColors.SoftGreenBg.copy(alpha = 0.7f),
+            border = BorderStroke(1.dp, DietColors.SoftGreenBorder),
+            enabled = enabled,
+            onClick = onClick
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text(
+                    text = "Повернутися до поточного тижня",
+                    color = DietColors.PrimaryGreen,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                    contentDescription = null,
+                    tint = DietColors.PrimaryGreen,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExpiredWeekBannerCard(
+    isGenerating: Boolean,
+    onGenerateClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = DietColors.WarningBg,
+        border = BorderStroke(1.dp, DietColors.WarningBorder)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(DietColors.WarningText.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CalendarMonth,
+                        contentDescription = null,
+                        tint = DietColors.WarningText,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Почався новий тиждень",
+                        color = DietColors.WarningText,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "Цей план складено на минулий тиждень. Згенеруйте актуальне меню на поточний тиждень.",
+                        color = DietColors.WarningText.copy(alpha = 0.9f),
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = onGenerateClick,
+                enabled = !isGenerating,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = DietColors.WarningText,
+                    contentColor = Color.White,
+                    disabledContainerColor = DietColors.WarningText.copy(alpha = 0.72f),
+                    disabledContentColor = Color.White
+                ),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp)
+            ) {
+                if (isGenerating) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        color = Color.White,
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Генерація плану...",
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp
+                    )
+                } else {
+                    Text(
+                        text = "Оновити на цей тиждень",
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp
+                    )
                 }
             }
         }

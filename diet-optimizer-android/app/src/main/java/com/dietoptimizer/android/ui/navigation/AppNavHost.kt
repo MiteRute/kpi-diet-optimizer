@@ -27,6 +27,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.dietoptimizer.android.data.remote.PlanStatus
 import com.dietoptimizer.android.ui.components.DietSnackbarHost
+import com.dietoptimizer.android.ui.components.PlanGeneratingDialog
 import com.dietoptimizer.android.ui.screens.*
 import com.dietoptimizer.android.ui.theme.DietColors
 import com.dietoptimizer.android.ui.viewmodel.DietViewModel
@@ -276,8 +277,18 @@ fun AppNavHost(viewModel: DietViewModel) {
                     uiState = uiState,
                     estimateRecipeCost = viewModel::estimateRecipeCostUah,
                     onSelectDay = viewModel::selectDay,
+                    onSelectPlan = { planId, dayOfWeek ->
+                        viewModel.openHistoryPlan(planId, dayOfWeek)
+                    },
                     onOpenDishDetail = { item ->
                         navController.navigate(Routes.dishDetail(item.id))
+                    },
+                    onGenerateCurrentWeekPlan = {
+                        viewModel.generatePlanForCurrentWeek { status ->
+                            if (status == PlanStatus.INFEASIBLE) {
+                                navigateToMainTab(Routes.SUMMARY)
+                            }
+                        }
                     },
                     onGoToProfileSetup = { navController.navigate(Routes.PROFILE_SETUP) },
                     onGoToSummary = { navigateToMainTab(Routes.SUMMARY) }
@@ -313,15 +324,6 @@ fun AppNavHost(viewModel: DietViewModel) {
                     onEditProfile = { navController.navigate(Routes.PROFILE_SETUP) },
                     onSavePantry = viewModel::savePantry,
                     onClearPantry = viewModel::clearPantry,
-                    onOpenPlan = { planId ->
-                        viewModel.openHistoryPlan(planId) {
-                            navigateToMainTab(Routes.MENU)
-                        }
-                    },
-                    onDeletePlan = viewModel::deleteHistoryPlan,
-                    onExportData = viewModel::exportUserData,
-                    onExportSaved = viewModel::notifyExportSaved,
-                    onExportError = viewModel::notifyExportError,
                     onDeleteAccount = { password, confirmationText, onSuccess ->
                         viewModel.deleteAccount(password, confirmationText) {
                             onSuccess()
@@ -375,5 +377,9 @@ fun AppNavHost(viewModel: DietViewModel) {
                 }
             }
         }
+    }
+
+    if (uiState.isGeneratingPlan) {
+        PlanGeneratingDialog()
     }
 }

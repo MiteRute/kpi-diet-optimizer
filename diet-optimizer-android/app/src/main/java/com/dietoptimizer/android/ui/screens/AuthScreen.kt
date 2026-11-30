@@ -24,18 +24,11 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.LinkAnnotation
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.withLink
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dietoptimizer.android.data.auth.GoogleSignInHelper
@@ -62,7 +55,6 @@ fun AuthScreen(
     var passwordVisible by remember { mutableStateOf(false) }
     var verificationCode by remember { mutableStateOf("") }
     var localError by remember { mutableStateOf<String?>(null) }
-    var showPrivacyPolicy by remember { mutableStateOf(false) }
     var isGoogleLoading by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
@@ -310,7 +302,7 @@ fun AuthScreen(
 
             if (!uiState.authInfoMessage.isNullOrBlank()) {
                 StatusBannerCard(
-                    title = "Повідомлення",
+                    title = uiState.authInfoTitle?.takeIf { it.isNotBlank() } ?: "Готово",
                     subtitle = uiState.authInfoMessage,
                     icon = Icons.Rounded.CheckCircle,
                     backgroundColor = DietColors.SoftGreenBg,
@@ -504,46 +496,7 @@ fun AuthScreen(
                     }
                 )
             }
-
-            if (isRegisterMode) {
-                Spacer(Modifier.height(14.dp))
-                val policyCaption = remember {
-                    buildAnnotatedString {
-                        withStyle(SpanStyle(color = DietColors.TextSecondary)) {
-                            append("Реєструючись, ви погоджуєтесь з ")
-                        }
-                        withLink(
-                            LinkAnnotation.Clickable(
-                                tag = "privacy_policy",
-                                styles = TextLinkStyles(
-                                    style = SpanStyle(
-                                        color = DietColors.PrimaryGreen,
-                                        fontWeight = FontWeight.Medium,
-                                        textDecoration = TextDecoration.Underline
-                                    )
-                                ),
-                                linkInteractionListener = { showPrivacyPolicy = true }
-                            )
-                        ) {
-                            append("Політикою конфіденційності")
-                        }
-                    }
-                }
-                Text(
-                    text = policyCaption,
-                    fontSize = 12.5.sp,
-                    lineHeight = 18.sp,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp)
-                )
-            }
         }
-    }
-
-    if (showPrivacyPolicy) {
-        PrivacyPolicyDialog(onDismiss = { showPrivacyPolicy = false })
     }
 }
 

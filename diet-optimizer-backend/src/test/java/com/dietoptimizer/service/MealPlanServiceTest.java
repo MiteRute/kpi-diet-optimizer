@@ -262,6 +262,88 @@ class MealPlanServiceTest {
     }
 
     @Test
+    @DisplayName("Preserves plan for another startDate created on the same day and only replaces matching startDate")
+    void shouldPreserveDifferentStartDateCreatedSameDayAndReplaceMatchingStartDate() {
+        LocalDate today = LocalDate.now();
+        LocalDate week1Start = LocalDate.of(2026, 11, 30);
+        LocalDate week2Start = LocalDate.of(2026, 12, 7);
+
+        MealPlan week1Plan = MealPlan.builder()
+                .id(20L).user(user).startDate(week1Start).status(PlanStatus.FEASIBLE)
+                .createdAt(today.atTime(9, 0))
+                .build();
+
+        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(profileRepository.findByUserId(1L)).thenReturn(Optional.of(profile));
+        when(productRepository.findAllByOrderByIdAsc()).thenReturn(List.of(oats));
+        when(recipeRepository.findAllWithIngredients()).thenReturn(List.of(breakfastRecipe));
+        when(pantryItemRepository.findByUserIdOrderByProductNameAsc(1L)).thenReturn(List.of());
+
+        List<SelectedMeal> meals = new ArrayList<>();
+        for (int d = 1; d <= 7; d++) {
+            meals.add(new SelectedMeal(d, MealType.BREAKFAST, 0, 1L, Map.of()));
+        }
+        DietOptimizationResult feasibleResult = new DietOptimizationResult(
+                PlanStatus.FEASIBLE,
+                new BigDecimal("39.90"),
+                new BigDecimal("331.00"),
+                new BigDecimal("12.30"),
+                new BigDecimal("6.20"),
+                new BigDecimal("61.80"),
+                new BigDecimal("10.60"),
+                new BigDecimal("28"),
+                new BigDecimal("303.00"),
+                70,
+                meals,
+                List.of(new CartLine(14L, 1, 700, 0, 100, new BigDecimal("39.90"), false, false, ShelfLifeCategory.LONG)),
+                List.of(),
+                null
+        );
+        when(solver.solve(any())).thenReturn(feasibleResult);
+
+        // 1) Generating for a different startDate (2026-12-07) must NOT delete week1Plan (2026-11-30) even though created today
+        when(mealPlanRepository.findByUserIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(week1Plan));
+        when(mealPlanRepository.save(any(MealPlan.class))).thenAnswer(inv -> {
+            MealPlan p = inv.getArgument(0);
+            p.setId(21L);
+            return p;
+        });
+
+        MealPlanResponse week2Response = mealPlanService.generatePlan(1L, week2Start);
+
+        assertThat(week2Response.id()).isEqualTo(21L);
+        assertThat(week2Response.startDate()).isEqualTo(week2Start);
+        verify(mealPlanRepository, never()).deleteAll(any());
+        verify(mealPlanRepository).save(any(MealPlan.class));
+
+        // 2) Regenerating for week2Start (2026-12-07) replaces ONLY week2Plan and keeps week1Plan intact
+        MealPlan week2Plan = MealPlan.builder()
+                .id(21L).user(user).startDate(week2Start).status(PlanStatus.FEASIBLE)
+                .createdAt(today.atTime(10, 0))
+                .build();
+        reset(mealPlanRepository);
+        when(mealPlanRepository.findByUserIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(week2Plan, week1Plan));
+        when(mealPlanRepository.save(any(MealPlan.class))).thenAnswer(inv -> {
+            MealPlan p = inv.getArgument(0);
+            p.setId(22L);
+            return p;
+        });
+
+        MealPlanResponse regeneratedWeek2 = mealPlanService.generatePlan(1L, week2Start);
+
+        assertThat(regeneratedWeek2.id()).isEqualTo(22L);
+        assertThat(regeneratedWeek2.startDate()).isEqualTo(week2Start);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<MealPlan>> deletedCaptor = ArgumentCaptor.forClass(List.class);
+        verify(mealPlanRepository).deleteAll(deletedCaptor.capture());
+        assertThat(deletedCaptor.getValue())
+                .extracting(MealPlan::getId)
+                .containsExactly(21L);
+        verify(mealPlanRepository).save(any(MealPlan.class));
+    }
+
+    @Test
     @DisplayName("Carries over only MEDIUM and LONG shelf-life leftovers (>0g) into home pantry, adding to existing quantities")
     void shouldCarryOverOnlyMediumAndLongLeftoversToPantry() {
         MealPlan plan = MealPlan.builder()
