@@ -78,12 +78,31 @@ public class MealPlanController {
     }
 
     @PostMapping("/{id}/cart/refresh-prices")
-    @Operation(summary = "Refresh cart product prices via PriceProvider and check weekly budget")
+    @Operation(summary = "Refresh cart prices; over budget returns a replan proposal instead of regenerating")
     public RefreshPricesResponse refreshCartPrices(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id
     ) {
         return mealPlanService.refreshCartPrices(principal.getId(), id);
+    }
+
+    @PostMapping("/{id}/replan")
+    @Operation(summary = "Regenerate the plan's week after the user accepted the replan proposal (409 if purchased)")
+    public MealPlanResponse replanWeek(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long id
+    ) {
+        return mealPlanService.replanWeek(principal.getId(), id);
+    }
+
+    @PutMapping("/{id}/purchased")
+    @Operation(summary = "Mark the plan's cart as purchased (refresh then updates displayed prices only) or unmark it")
+    public MealPlanResponse setPurchased(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long id,
+            @RequestBody PurchasedRequest request
+    ) {
+        return mealPlanService.setPurchased(principal.getId(), id, request.purchased());
     }
 
     @PostMapping("/{id}/carry-over-leftovers")

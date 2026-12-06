@@ -62,6 +62,10 @@ public class MealPlan {
     @Column(name = "budget_limit_uah", precision = 10, scale = 2)
     private BigDecimal budgetLimitUah;
 
+    /** Коли користувач позначив кошик як куплений (null — ще не куплено). */
+    @Column(name = "purchased_at")
+    private LocalDateTime purchasedAt;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     @Builder.Default
     private LocalDateTime createdAt = LocalDateTime.now();

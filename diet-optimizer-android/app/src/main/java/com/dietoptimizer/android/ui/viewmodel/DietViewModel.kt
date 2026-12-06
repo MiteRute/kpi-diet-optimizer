@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.dietoptimizer.android.data.remote.*
+import com.dietoptimizer.android.ui.components.formatPrice
 import com.dietoptimizer.android.data.repository.DietRepository
 import com.dietoptimizer.android.data.repository.EmailNotVerifiedException
 import com.dietoptimizer.android.data.repository.SessionExpiredException
@@ -124,7 +125,11 @@ data class DietUiState(
 
     val swapPreview: SwapPreviewResponse? = null,
     val pendingSwapRecipeId: Long? = null,
-    val lastRefreshPricesResponse: RefreshPricesResponse? = null
+    val lastRefreshPricesResponse: RefreshPricesResponse? = null,
+    /** Відповідь «Оновити ціни» з пропозицією перерахувати меню — показуємо діалог «Перерахувати меню?». */
+    val pendingReplanProposal: RefreshPricesResponse? = null,
+    val isReplanning: Boolean = false,
+    val isSettingPurchased: Boolean = false
 )
 
 class DietViewModel(
@@ -783,19 +788,10 @@ class DietViewModel(
             _uiState.update { it.copy(isRefreshingPrices = true, errorMessage = null) }
             repository.refreshCartPrices(planId)
                 .onSuccess { resp ->
-                    // Після автоперерахунку меню сервер повертає новий план тижня (інший id)
-                    val updatedPlan = if (resp.replanned && resp.plan != null) {
-                        resp.plan
-                    } else {
-                        repository.getPlan(resp.planId).getOrNull()
-                    }
+                    // Куплений план: сервер нічого не зберіг, показуємо поточні ціни тих самих упаковок
+                    val updatedPlan = if (resp.purchased) null else repository.getPlan(resp.planId).getOrNull()
                     val products = repository.getProducts().getOrDefault(_uiState.value.products)
                     val recipes = repository.getRecipes().getOrDefault(_uiState.value.recipes)
-                    val history = if (resp.replanned) {
-                        repository.getPlans().getOrDefault(_uiState.value.planHistory)
-                    } else {
-                        _uiState.value.planHistory
-                    }
                     if (!_uiState.value.isLoggedIn) return@onSuccess
                     _uiState.update { state ->
                         state.copy(
@@ -804,16 +800,11 @@ class DietViewModel(
                                 totalCostUah = resp.newTotalCostUah,
                                 shoppingCart = resp.shoppingCart
                             ),
-                            planHistory = history,
                             products = products,
                             recipes = recipes,
                             lastRefreshPricesResponse = resp,
-                            infoMessage = when {
-                                resp.replanned -> resp.replanMessage
-                                    ?: "Ціни змінилися, меню перераховано, щоб вкластися в бюджет. Ручні заміни страв скинуто."
-                                resp.warning.isNullOrBlank() -> "Ціни успішно оновлено"
-                                else -> null
-                            }
+                            pendingReplanProposal = resp.takeIf { it.replanProposed && !it.purchased },
+                            infoMessage = if (resp.warning.isNullOrBlank()) "Ціни успішно оновлено" else null
                         )
                     }
                 }
@@ -824,6 +815,86 @@ class DietViewModel(
                 }
         }
     }
+
+    /** «Перерахувати меню?» → «Так»: перераховуємо меню того ж тижня (ручні заміни скидаються). */
+    fun acceptReplan() {
+        val proposal = _uiState.value.pendingReplanProposal ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(pendingReplanProposal = null, isReplanning = true, errorMessage = null) }
+            repository.replanWeek(proposal.planId)
+                .onSuccess { plan ->
+                    val history = repository.getPlans().getOrDefault(_uiState.value.planHistory)
+                    if (!_uiState.value.isLoggedIn) return@onSuccess
+                    _uiState.update { state ->
+                        if (plan.status == PlanStatus.INFEASIBLE) {
+                            // Старий план лишається (сервер нічого не видаляв)
+                            state.copy(
+                                isReplanning = false,
+                                planHistory = history,
+                                errorMessage = plan.infeasibilityReport?.primaryReason
+                                    ?: "Перерахувати меню в межах бюджету не вдалося. Меню залишено без змін."
+                            )
+                        } else {
+                            state.copy(
+                                isReplanning = false,
+                                activePlan = plan,
+                                planHistory = history,
+                                lastRefreshPricesResponse = null,
+                                infoMessage = "Меню перераховано: нова вартість ${formatPrice(plan.totalCostUah)} " +
+                                    "(ліміт ${formatPrice(proposal.maxWeeklyBudgetUah ?: plan.budgetLimitUah ?: 0.0)}). " +
+                                    "Ручні заміни страв скинуто."
+                            )
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    handleAuthenticatedFailure(err) { msg ->
+                        _uiState.update { it.copy(isReplanning = false, errorMessage = msg) }
+                    }
+                }
+        }
+    }
+
+    /** «Перерахувати меню?» → «Залишити»: меню й кошик лишаються, попередження про бюджет — у кошику. */
+    fun declineReplan() {
+        _uiState.update { it.copy(pendingReplanProposal = null) }
+    }
+
+    /** Знову показати діалог «Перерахувати меню?» для останньої відповіді «Оновити ціни». */
+    fun reopenReplanProposal() {
+        _uiState.update { state ->
+            state.copy(pendingReplanProposal = state.lastRefreshPricesResponse?.takeIf { it.replanProposed && !it.purchased })
+        }
+    }
+
+    /** Позначка «Я купив(ла)»: після неї «Оновити ціни» лише показує поточні ціни. */
+    fun setPlanPurchased(planId: Long, purchased: Boolean) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSettingPurchased = true, errorMessage = null) }
+            repository.setPurchased(planId, purchased)
+                .onSuccess { plan ->
+                    if (!_uiState.value.isLoggedIn) return@onSuccess
+                    _uiState.update {
+                        it.copy(
+                            isSettingPurchased = false,
+                            activePlan = plan,
+                            lastRefreshPricesResponse = null,
+                            infoMessage = if (purchased) {
+                                "Кошик позначено як куплений: «Оновити ціни» більше не змінює меню й кошик"
+                            } else {
+                                "Позначку «Я купив(ла)» знято"
+                            }
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    handleAuthenticatedFailure(err) { msg ->
+                        _uiState.update { it.copy(isSettingPurchased = false, errorMessage = msg) }
+                    }
+                }
+        }
+    }
+
 
     fun clearPantry() {
         viewModelScope.launch {

@@ -91,6 +91,12 @@ interface DietApiService {
     @POST("api/plans/{id}/cart/refresh-prices")
     suspend fun refreshCartPrices(@Path("id") planId: Long): RefreshPricesResponse
 
+    @POST("api/plans/{id}/replan")
+    suspend fun replanWeek(@Path("id") planId: Long): MealPlanResponse
+
+    @PUT("api/plans/{id}/purchased")
+    suspend fun setPurchased(@Path("id") planId: Long, @Body request: PurchasedRequest): MealPlanResponse
+
     @POST("api/plans/{id}/carry-over-leftovers")
     suspend fun carryOverLeftovers(@Path("id") planId: Long): CarryOverLeftoversResponse
 }

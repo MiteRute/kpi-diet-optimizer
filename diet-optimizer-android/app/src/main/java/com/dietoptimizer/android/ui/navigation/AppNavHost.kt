@@ -302,7 +302,11 @@ fun AppNavHost(viewModel: DietViewModel) {
                     onRefreshPrices = viewModel::refreshCartPrices,
                     onCarryOverLeftovers = viewModel::carryOverLeftovers,
                     onGoToProfileSetup = { navController.navigate(Routes.PROFILE_SETUP) },
-                    onGoToSummary = { navigateToMainTab(Routes.SUMMARY) }
+                    onGoToSummary = { navigateToMainTab(Routes.SUMMARY) },
+                    onAcceptReplan = viewModel::acceptReplan,
+                    onDeclineReplan = viewModel::declineReplan,
+                    onReopenReplan = viewModel::reopenReplanProposal,
+                    onSetPurchased = viewModel::setPlanPurchased
                 )
             }
 

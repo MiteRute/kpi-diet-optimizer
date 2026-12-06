@@ -37,6 +37,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
@@ -54,16 +55,14 @@ public class MealPlanService {
     private static final int DAYS = 7;
 
     /**
-     * «Ціни змінилися: було 2321.00 ₴, стало 2867.33 ₴ (ліміт 2500.00 ₴; найбільше: …). Меню перераховано,
-     * нова вартість 2411.59 ₴. Ручні заміни страв скинуто.»
+     * «Ціни змінилися: було 2321.00 ₴, стало 2867.33 ₴ — понад ліміт 2500.00 ₴ (найбільше подорожчали: …).
+     * Перерахувати меню тижня в межах бюджету? Ручні заміни страв буде скинуто.»
      */
-    static String replanMessage(BigDecimal before, BigDecimal afterSync, BigDecimal budget, BigDecimal replanned,
-                                String topDeltas) {
+    static String replanProposal(BigDecimal before, BigDecimal afterSync, BigDecimal budget, String topDeltas) {
         return String.format("Ціни змінилися: було %s ₴, стало %s ₴ — понад ліміт %s ₴%s. "
-                        + "Меню перераховано, нова вартість %s ₴. Ручні заміни страв скинуто.",
+                        + "Перерахувати меню тижня в межах бюджету? Ручні заміни страв буде скинуто.",
                 before, afterSync, budget,
-                topDeltas == null || topDeltas.isEmpty() ? "" : " (найбільше подорожчали: " + topDeltas + ")",
-                replanned);
+                topDeltas == null || topDeltas.isEmpty() ? "" : " (найбільше подорожчали: " + topDeltas + ")");
     }
 
     /** Віртуальні потоки для синхронізації Сільпо з обмеженням часу під час генерації плану. */
@@ -162,6 +161,7 @@ public class MealPlanService {
                     List.of(),
                     List.of(),
                     List.of(),
+                    null,
                     null
             );
         }
@@ -425,9 +425,11 @@ public class MealPlanService {
 
     /**
      * «Оновити ціни»: синхронізує пропозиції продуктів кошика й заново підбирає упаковки ({@link OfferSelector})
-     * для тих самих потреб — меню не змінюється. Якщо нова вартість перевищує бюджет, меню тижня
-     * перераховується ({@link #generatePlan}); ручні заміни страв при цьому скидаються. Якщо перерахувати
-     * в межах бюджету не вдалося — лишається старий план із попередженням BUDGET_EXCEEDED.
+     * для тих самих потреб — меню не змінюється. Якщо нова вартість перевищує бюджет, меню <b>не</b>
+     * перераховується мовчки: кошик оновлюється, додається BUDGET_EXCEEDED, а у відповіді
+     * {@code replanProposed=true} і текст із цифрами — користувач сам вирішує ({@link #replanWeek}).
+     * Для купленого плану ({@code purchased_at}) оновлюються лише ціни, які показуємо, для тих самих
+     * збережених упаковок; план, кошик і сума в БД не змінюються.
      */
     @Transactional
     public RefreshPricesResponse refreshCartPrices(Long userId, Long planId) {
@@ -442,6 +444,9 @@ public class MealPlanService {
 
         OfferSyncResult refreshResult = offerSyncService.syncOffers(cartProducts);
         OfferCatalog offerCatalog = loadOffers(cartProducts);
+        if (plan.getPurchasedAt() != null) {
+            return refreshPurchasedPrices(plan, profile, refreshResult, offerCatalog);
+        }
 
         // Спершу лише рахуємо новий підбір, план змінюємо після перевірки бюджету
         Map<ShoppingCartItem, CalculatedCartLine> newLines = new LinkedHashMap<>();
@@ -481,33 +486,9 @@ public class MealPlanService {
                 plan.getId(), previousTotal, newTotal, maxBudget, refreshResult.note(), packageChanges.size(),
                 topDeltas.isEmpty() ? "none" : topDeltas);
 
-        boolean replanFailed = false;
         if (exceedsBudget) {
-            // Ціни зросли понад бюджет — перераховуємо меню того ж тижня рівно один раз і без другої
-            // синхронізації (пропозиції кошика щойно оновлено, решта — збережені або резерв каталогу)
-            MealPlanResponse replannedPlan = generatePlan(userId, plan.getStartDate(), false);
-            if (replannedPlan.status() != PlanStatus.INFEASIBLE && replannedPlan.id() != null) {
-                BigDecimal replannedTotal = replannedPlan.totalCostUah();
-                log.info("Refresh prices [plan={}]: before sync {} UAH -> after sync {} UAH > budget {} UAH -> plan {} regenerated: {} UAH",
-                        plan.getId(), previousTotal, newTotal, maxBudget, replannedPlan.id(), replannedTotal);
-                String replanMessage = replanMessage(previousTotal, newTotal, maxBudget, replannedTotal, topDeltas);
-                return new RefreshPricesResponse(
-                        replannedPlan.id(),
-                        previousTotal,
-                        replannedTotal,
-                        replannedTotal.subtract(previousTotal).setScale(2, RoundingMode.HALF_UP),
-                        maxBudget,
-                        replannedTotal.compareTo(maxBudget) > 0,
-                        refreshResult.usedFallback(),
-                        replanMessage,
-                        replannedPlan.shoppingCart(),
-                        List.of(),
-                        true,
-                        replanMessage,
-                        replannedPlan
-                );
-            }
-            replanFailed = true;
+            log.info("Refresh prices [plan={}]: before sync {} UAH -> after sync {} UAH > budget {} UAH -> "
+                    + "replan proposed to the user (menu unchanged)", plan.getId(), previousTotal, newTotal, maxBudget);
         }
 
         boolean hasStaleItems = false;
@@ -542,9 +523,6 @@ public class MealPlanService {
             if (!topDeltas.isEmpty()) {
                 warningMessage += " Найбільше подорожчали: " + topDeltas + ".";
             }
-            if (replanFailed) {
-                warningMessage += " Перерахувати меню в межах бюджету не вдалося.";
-            }
             warnings.add(new PlanWarningDto("BUDGET_EXCEEDED", warningMessage, null, null, null));
         } else if (refreshResult.usedFallback() && hasStaleItems) {
             warningMessage = "Джерело актуальних цін тимчасово недоступне; локальний знімок містить ціни старіші за 7 днів.";
@@ -569,10 +547,108 @@ public class MealPlanService {
                 warningMessage,
                 cartResponses,
                 packageChanges,
+                exceedsBudget,
+                exceedsBudget ? replanProposal(previousTotal, newTotal, maxBudget, topDeltas) : null,
+                false
+        );
+    }
+
+    /**
+     * «Оновити ціни» для купленого плану: ті самі збережені упаковки за поточними цінами пропозицій
+     * (пропозиція зникла або це резерв каталогу — ціна знімка). Нічого не зберігає й меню не пропонує змінити.
+     */
+    private RefreshPricesResponse refreshPurchasedPrices(MealPlan plan, NutritionProfile profile,
+                                                         OfferSyncResult refreshResult, OfferCatalog offerCatalog) {
+        BigDecimal paidTotal = plan.getTotalCostUah() != null ? plan.getTotalCostUah() : BigDecimal.ZERO;
+        List<ShoppingCartItemResponse> cartResponses = plan.getCartItems().stream()
+                .map(this::toCartItemResponse)
+                .map(item -> withCurrentPrices(item, offerCatalog.entities()))
+                .sorted(CART_ITEM_RESPONSE_COMPARATOR)
+                .toList();
+        BigDecimal currentTotal = cartResponses.stream()
+                .map(ShoppingCartItemResponse::totalCostUah)
+                .filter(Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add)
+                .setScale(2, RoundingMode.HALF_UP);
+        BigDecimal delta = currentTotal.subtract(paidTotal).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal maxBudget = profile != null ? profile.getMaxWeeklyBudgetUah() : null;
+        String message = String.format(
+                "План позначено як куплений: оновлено лише ціни, меню й кошик не змінюються. "
+                        + "Сума покупки %s ₴, за сьогоднішніми цінами — %s ₴ (%s%s ₴).",
+                paidTotal.setScale(2, RoundingMode.HALF_UP), currentTotal, delta.signum() > 0 ? "+" : "", delta);
+        log.info("Refresh prices [plan={}, purchased]: paid {} UAH, today {} UAH ({}); nothing saved",
+                plan.getId(), paidTotal, currentTotal, refreshResult.note());
+        return new RefreshPricesResponse(
+                plan.getId(),
+                paidTotal,
+                currentTotal,
+                delta,
+                maxBudget,
+                maxBudget != null && currentTotal.compareTo(maxBudget) > 0,
+                refreshResult.usedFallback(),
+                message,
+                cartResponses,
+                List.of(),
                 false,
                 null,
-                null
+                true
         );
+    }
+
+    /** Рядок кошика з поточними цінами тих самих пропозицій і тією ж кількістю упаковок. */
+    private static ShoppingCartItemResponse withCurrentPrices(ShoppingCartItemResponse item,
+                                                              Map<Long, ProductOffer> currentOffers) {
+        List<CartOfferLineResponse> offers = item.offers().stream()
+                .map(line -> {
+                    ProductOffer current = line.offerId() != null ? currentOffers.get(line.offerId()) : null;
+                    if (current == null) {
+                        return line;
+                    }
+                    BigDecimal price = current.getPriceUah();
+                    BigDecimal oldPrice = current.getOldPriceUah();
+                    return new CartOfferLineResponse(line.offerId(), line.title(), line.packageSizeG(), price, oldPrice,
+                            oldPrice != null && oldPrice.compareTo(price) > 0, line.packagesToBuy(),
+                            price.multiply(BigDecimal.valueOf(line.packagesToBuy())).setScale(2, RoundingMode.HALF_UP),
+                            false, line.isWeighted());
+                })
+                .toList();
+        BigDecimal total = offers.isEmpty() ? item.totalCostUah() : offers.stream()
+                .map(CartOfferLineResponse::totalCostUah)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal unitPrice = offers.size() == 1 ? offers.get(0).unitPriceUah() : item.unitPriceUah();
+        return new ShoppingCartItemResponse(item.id(), item.productId(), item.productName(), item.packageSizeG(),
+                unitPrice, item.packagesToBuy(), item.totalNeededG(), item.pantryUsedG(), item.leftoverG(), total,
+                offers.stream().anyMatch(CartOfferLineResponse::isPriceStale), item.isPerishable(),
+                item.shelfLifeCategory(), item.displayUnit(), item.unitWeightG(), item.isWeighted(),
+                item.purchasedG(), offers);
+    }
+
+    /**
+     * Перерахунок меню тижня після згоди користувача («Перерахувати меню?» → «Так»). Ручні заміни страв
+     * скидаються. Куплений план не перераховується (409).
+     */
+    @Transactional
+    public MealPlanResponse replanWeek(Long userId, Long planId) {
+        MealPlan plan = getOwnedPlan(userId, planId);
+        if (plan.getPurchasedAt() != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "План позначено як куплений — меню не перераховується. Зніміть позначку «Я купив(ла)».");
+        }
+        log.info("Replan week [plan={}] confirmed by the user", plan.getId());
+        return generatePlan(userId, plan.getStartDate(), false);
+    }
+
+    /** Позначка «Я купив(ла)»: після неї «Оновити ціни» лише показує поточні ціни. */
+    @Transactional
+    public MealPlanResponse setPurchased(Long userId, Long planId, boolean purchased) {
+        MealPlan plan = getOwnedPlan(userId, planId);
+        if (purchased && plan.getPurchasedAt() == null) {
+            plan.setPurchasedAt(LocalDateTime.now());
+        } else if (!purchased) {
+            plan.setPurchasedAt(null);
+        }
+        mealPlanRepository.save(plan);
+        return toPlanResponse(plan, null);
     }
 
     @Transactional
@@ -1128,7 +1204,8 @@ public class MealPlanService {
                 itemResponses,
                 dayResponses,
                 cartResponses,
-                plan.getCreatedAt()
+                plan.getCreatedAt(),
+                plan.getPurchasedAt()
         );
     }
 

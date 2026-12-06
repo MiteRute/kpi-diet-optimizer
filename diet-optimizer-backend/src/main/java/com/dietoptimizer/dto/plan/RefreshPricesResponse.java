@@ -5,8 +5,11 @@ import java.util.List;
 
 /**
  * Результат «Оновити ціни». {@code packageChanges} — зміни підбору упаковок («Гречка: 1000 г × 2 → 850 г × 2»).
- * Якщо нова вартість перевищила бюджет і меню вдалося перерахувати, {@code replanned = true},
- * {@code plan} — новий план тижня (ручні заміни страв скинуто), {@code replanMessage} — пояснення.
+ * <p>Меню тут ніколи не перераховується мовчки: якщо нова вартість перевищила бюджет, кошик оновлюється
+ * з попередженням BUDGET_EXCEEDED, а {@code replanProposed = true} і {@code replanProposal} (з цифрами) пропонують
+ * користувачу перерахувати меню — це робить окремий запит {@code POST /api/plans/{id}/replan}.
+ * <p>{@code purchased = true} — кошик позначено як куплений: збережені суми не змінено, {@code shoppingCart} і
+ * {@code newTotalCostUah} — поточні ціни тих самих упаковок (лише для показу), перерахунок не пропонується.
  */
 public record RefreshPricesResponse(
         Long planId,
@@ -19,7 +22,7 @@ public record RefreshPricesResponse(
         String warning,
         List<ShoppingCartItemResponse> shoppingCart,
         List<String> packageChanges,
-        boolean replanned,
-        String replanMessage,
-        MealPlanResponse plan
+        boolean replanProposed,
+        String replanProposal,
+        boolean purchased
 ) {}

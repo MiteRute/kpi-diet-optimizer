@@ -34,7 +34,11 @@ fun CartScreen(
     onRefreshPrices: (Long) -> Unit,
     onCarryOverLeftovers: (Long) -> Unit,
     onGoToProfileSetup: () -> Unit,
-    onGoToSummary: () -> Unit
+    onGoToSummary: () -> Unit,
+    onAcceptReplan: () -> Unit = {},
+    onDeclineReplan: () -> Unit = {},
+    onReopenReplan: () -> Unit = {},
+    onSetPurchased: (Long, Boolean) -> Unit = { _, _ -> }
 ) {
     val plan = uiState.activePlan
     val profile = uiState.profile
@@ -63,7 +67,9 @@ fun CartScreen(
     val cartItems = plan.shoppingCart
     val staleCount = cartItems.count { it.isPriceStale }
     val budgetLimit = plan.budgetLimitUah ?: profile?.maxWeeklyBudgetUah ?: uiState.profileDraft.maxWeeklyBudgetUah.toDouble()
-    val refreshWarning = uiState.lastRefreshPricesResponse?.takeIf { it.planId == plan.id }?.warning
+    val lastRefresh = uiState.lastRefreshPricesResponse?.takeIf { it.planId == plan.id }
+    val refreshWarning = lastRefresh?.warning
+    val isPurchased = plan.purchasedAt != null
     // Упаковки рахуємо по куплених пропозиціях: вагова пропозиція — одна позиція
     val totalPackages = cartItems.sumOf { item ->
         when {
@@ -84,6 +90,34 @@ fun CartScreen(
     val overBudget = plan.totalCostUah > budgetLimit
     val pantryByProductId = uiState.pantry.associate { it.productId to it.quantityG }
 
+    uiState.pendingReplanProposal?.takeIf { it.planId == plan.id }?.let { proposal ->
+        AlertDialog(
+            onDismissRequest = onDeclineReplan,
+            containerColor = DietColors.CardSurface,
+            title = { Text("Перерахувати меню?", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text(
+                    text = proposal.replanProposal
+                        ?: "Ціни змінилися: було ${formatPrice(proposal.previousTotalCostUah)}, стало " +
+                            "${formatPrice(proposal.newTotalCostUah)} — понад ліміт " +
+                            "${formatPrice(proposal.maxWeeklyBudgetUah ?: budgetLimit)}. " +
+                            "Перерахувати меню тижня в межах бюджету? Ручні заміни страв буде скинуто.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = onAcceptReplan) {
+                    Text("Так", color = DietColors.PrimaryGreen, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDeclineReplan) {
+                    Text("Залишити", color = DietColors.TextSecondary)
+                }
+            }
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -102,7 +136,7 @@ fun CartScreen(
             if (staleCount == 0) {
                 OutlinedButton(
                     onClick = { onRefreshPrices(plan.id) },
-                    enabled = !uiState.isRefreshingPrices,
+                    enabled = !uiState.isRefreshingPrices && !uiState.isReplanning,
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, DietColors.CardBorder),
                     colors = ButtonDefaults.outlinedButtonColors(
@@ -111,7 +145,7 @@ fun CartScreen(
                     ),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                 ) {
-                    if (uiState.isRefreshingPrices) {
+                    if (uiState.isRefreshingPrices || uiState.isReplanning) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(15.dp),
                             strokeWidth = 2.dp,
@@ -173,13 +207,33 @@ fun CartScreen(
             if (!refreshWarning.isNullOrBlank()) {
                 item {
                     // Червоний лише коли підсумок справді понад бюджет; інакше (меню перераховано в бюджет) — жовтий
+                    // Куплений план — лише довідка про сьогоднішні ціни, без тривоги про бюджет
+                    val alarm = overBudget && lastRefresh?.purchased != true
                     StatusBannerCard(
-                        title = if (overBudget) "Увага після оновлення цін" else "Ціни оновлено",
+                        title = when {
+                            lastRefresh?.purchased == true -> "Ціни на сьогодні"
+                            alarm -> "Увага після оновлення цін"
+                            else -> "Ціни оновлено"
+                        },
                         subtitle = refreshWarning,
                         icon = Icons.Rounded.WarningAmber,
-                        backgroundColor = if (overBudget) DietColors.ErrorBg else DietColors.WarningBg,
-                        borderColor = if (overBudget) DietColors.ErrorBorder else DietColors.WarningBorder,
-                        contentColor = if (overBudget) DietColors.ErrorText else DietColors.WarningText
+                        backgroundColor = if (alarm) DietColors.ErrorBg else DietColors.WarningBg,
+                        borderColor = if (alarm) DietColors.ErrorBorder else DietColors.WarningBorder,
+                        contentColor = if (alarm) DietColors.ErrorText else DietColors.WarningText,
+                        action = if (alarm && lastRefresh?.replanProposed == true && uiState.pendingReplanProposal == null) {
+                            {
+                                // Користувач обрав «Залишити» — можна повернутися до пропозиції
+                                OutlinedButton(
+                                    onClick = onReopenReplan,
+                                    enabled = !uiState.isRefreshingPrices && !uiState.isReplanning,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, DietColors.ErrorText),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text("Перерахувати", color = DietColors.ErrorText, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                }
+                            }
+                        } else null
                     )
                 }
             }
@@ -242,6 +296,35 @@ fun CartScreen(
                                 .weight(1f)
                                 .fillMaxHeight()
                         )
+                    }
+                }
+            }
+
+            // «Я купив(ла)»: після позначки «Оновити ціни» лише показує сьогоднішні ціни
+            item {
+                DietCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = isPurchased,
+                            onCheckedChange = { checked -> onSetPurchased(plan.id, checked) },
+                            enabled = !uiState.isSettingPurchased,
+                            colors = CheckboxDefaults.colors(checkedColor = DietColors.PrimaryGreen)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Я купив(ла)", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                            Text(
+                                text = if (isPurchased) {
+                                    "Кошик куплено: «Оновити ціни» лише показує сьогоднішні ціни, меню й кошик не змінюються"
+                                } else {
+                                    "Позначте після покупки, щоб оновлення цін не змінювало меню"
+                                },
+                                fontSize = 12.sp,
+                                color = DietColors.TextSecondary
+                            )
+                        }
                     }
                 }
             }

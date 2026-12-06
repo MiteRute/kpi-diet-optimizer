@@ -27,5 +27,7 @@ public record MealPlanResponse(
         List<MealPlanItemResponse> items,
         List<MealPlanDayResponse> days,
         List<ShoppingCartItemResponse> shoppingCart,
-        LocalDateTime createdAt
+        LocalDateTime createdAt,
+        /** Коли кошик позначено як куплений (null — не куплено). */
+        LocalDateTime purchasedAt
 ) {}

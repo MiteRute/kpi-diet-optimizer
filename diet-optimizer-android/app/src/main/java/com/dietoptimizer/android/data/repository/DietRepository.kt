@@ -256,6 +256,14 @@ class DietRepository(
         api.refreshCartPrices(planId)
     }
 
+    suspend fun replanWeek(planId: Long): Result<MealPlanResponse> = safeCall {
+        api.replanWeek(planId)
+    }
+
+    suspend fun setPurchased(planId: Long, purchased: Boolean): Result<MealPlanResponse> = safeCall {
+        api.setPurchased(planId, PurchasedRequest(purchased))
+    }
+
     suspend fun carryOverLeftovers(planId: Long): Result<CarryOverLeftoversResponse> = safeCall {
         api.carryOverLeftovers(planId)
     }
