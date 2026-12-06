@@ -346,6 +346,15 @@ class SilpoPriceMatcherTest {
                 item(3603L, "Хліб Цар-Хліб Цей тост Цільнозерновий нарізаний", "38.84", false, "330г")), 5))
                 .extracting(m -> m.candidate().externalId()).containsExactly(3603L);
 
+        Product chicken = Product.builder().id(1L).name("Куряче філе охолоджене").packageSizeG(100)
+                .priceUah(new BigDecimal("25.00")).unitWeightG(1).build();
+        assertThat(matcher.matchOffers(chicken, List.of(
+                item(3801L, "Куряче філе гриль", "62.90", false, "100г"),
+                item(3802L, "Куряче філе гриль сувід", "68.90", false, "100г"),
+                item(3803L, "Куряче філе по-французьки", "64.90", false, "100г"),
+                item(3804L, "Куряче філе", "26.68", false, "100г")), 5))
+                .extracting(m -> m.candidate().externalId()).containsExactly(3804L);
+
         Product lavash = Product.builder().id(19L).name("Лаваш тонкий вірменський").packageSizeG(250)
                 .priceUah(new BigDecimal("40.00")).unitWeightG(1).build();
         assertThat(matcher.matchOffers(lavash, List.of(

@@ -115,6 +115,51 @@ public class DietOptimizationSolver {
     public DietOptimizationResult solve(DietOptimizationInput input) {
         ensureNativeLoaded();
 
+        Prepared prep = prepare(input);
+        if (prep.missingMealTypes() != null) {
+            return DietOptimizationResult.infeasible(buildFilterInfeasibilityReport(input, prep.missingMealTypes()));
+        }
+        List<MealType> slotTypes = prep.slotTypes();
+        Map<MealType, List<RecipeData>> recipesByMealType = prep.recipesByMealType();
+        List<RecipeData> eligibleRecipes = prep.eligibleRecipes();
+        List<ProductData> activeProducts = prep.activeProducts();
+        Map<Long, RecipeNutrition> nutritionByRecipeId = prep.nutritionByRecipeId();
+
+        int baseRepeatLimit = VarietyLimits.baseLimit(input.priorityVariety());
+        if (repeatLimitBinds(baseRepeatLimit, slotTypes, recipesByMealType)) {
+            return solveTwoPhase(input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts,
+                    nutritionByRecipeId, baseRepeatLimit);
+        }
+
+        // Ліміт повторів нічого не обмежує (мало рецептів): один основний розв'язок з повною ціллю
+        // - Hard weekly budget
+        // - Hard daily calorie corridor [0.92..1.08] * targetCalories & 7-day avg [0.97..1.03] * targetCalories
+        // - Hard daily total cook-time limit: sum(cook_time_min per day) <= maxCookTimeMin
+        SolveContext primary = buildModel(
+                input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts, nutritionByRecipeId,
+                true, true, true, baseRepeatLimit
+        );
+        CpSolver solver = new CpSolver();
+        configure(solver, primaryTimeLimitSec);
+
+        CpSolverStatus status = solver.solve(primary.model);
+        log.info("Primary CP-SAT solve (daily ±8% kcal, weekly avg ±3% kcal, daily cookTime <= {} min) finished with status={} in {}s",
+                input.maxCookTimeMin(), status, solver.wallTime());
+
+        if (status == CpSolverStatus.OPTIMAL || status == CpSolverStatus.FEASIBLE) {
+            return extractFeasibleResult(input, slotTypes, primary, solver, nutritionByRecipeId, List.of())
+                    .withSolverDiagnostics(status.name(), solver.wallTime());
+        }
+        return solveWithoutRepeatLimit(input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts,
+                nutritionByRecipeId, solver.wallTime(), baseRepeatLimit);
+    }
+
+    /** Відфільтровані рецепти, активні продукти й поживність рецептів — спільна підготовка моделей. */
+    private record Prepared(List<MealType> slotTypes, Map<MealType, List<RecipeData>> recipesByMealType,
+                            List<RecipeData> eligibleRecipes, List<ProductData> activeProducts,
+                            Map<Long, RecipeNutrition> nutritionByRecipeId, List<MealType> missingMealTypes) {}
+
+    private Prepared prepare(DietOptimizationInput input) {
         List<MealType> slotTypes = getSlotMapping(input.mealsPerDay());
         Map<Long, ProductData> productById = input.products().stream()
                 .collect(Collectors.toMap(ProductData::id, Function.identity()));
@@ -144,7 +189,7 @@ public class DietOptimizationSolver {
                 .toList();
 
         if (!missingMealTypes.isEmpty()) {
-            return DietOptimizationResult.infeasible(buildFilterInfeasibilityReport(input, missingMealTypes));
+            return new Prepared(slotTypes, null, null, null, null, missingMealTypes);
         }
 
         // Precompute integer macros per recipe
@@ -162,33 +207,40 @@ public class DietOptimizationSolver {
                 .sorted(Comparator.comparing(ProductData::id))
                 .toList();
 
-        int baseRepeatLimit = VarietyLimits.baseLimit(input.priorityVariety());
-        if (repeatLimitBinds(baseRepeatLimit, slotTypes, recipesByMealType)) {
-            return solveTwoPhase(input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts,
-                    nutritionByRecipeId, baseRepeatLimit);
-        }
+        return new Prepared(slotTypes, recipesByMealType, eligibleRecipes, activeProducts, nutritionByRecipeId, null);
+    }
 
-        // Ліміт повторів нічого не обмежує (мало рецептів): один основний розв'язок з повною ціллю
-        // - Hard weekly budget
-        // - Hard daily calorie corridor [0.92..1.08] * targetCalories & 7-day avg [0.97..1.03] * targetCalories
-        // - Hard daily total cook-time limit: sum(cook_time_min per day) <= maxCookTimeMin
-        SolveContext primary = buildModel(
-                input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts, nutritionByRecipeId,
-                true, true, true, baseRepeatLimit
-        );
+    /** Мінімальна вартість кошика та статус CP-SAT (OPTIMAL — доведений мінімум). */
+    public record MinCost(String status, BigDecimal costUah, BigDecimal lowerBoundUah, double timeSec) {}
+
+    /**
+     * Найдешевший тиждень без обмеження бюджету (коридор калорій і ліміт часу — жорсткі, КБЖВ не враховується):
+     * для оцінки реального мінімального бюджету в експериментах.
+     *
+     * @param repeatLimit жорсткий ліміт повторів (null — без нього, тобто нижня межа)
+     */
+    public MinCost minCartCost(DietOptimizationInput input, Integer repeatLimit, double timeLimitSec) {
+        ensureNativeLoaded();
+        Prepared prep = prepare(input);
+        if (prep.missingMealTypes() != null) {
+            return new MinCost("INFEASIBLE", null, null, 0);
+        }
+        DietOptimizationInput unlimited = new DietOptimizationInput(input.targetCalories(), input.minProtein(),
+                input.maxProtein(), input.minFat(), input.maxFat(), input.minCarbs(), input.maxCarbs(),
+                new BigDecimal("1000000"), input.maxCookTimeMin(), input.mealsPerDay(), input.allowedPrepTypes(),
+                input.excludedProductIds(), input.priorityCost(), input.priorityMacros(), input.priorityTime(),
+                input.priorityVariety(), input.products(), input.recipes(), input.pantryGramsByProductId(),
+                input.offers());
+        SolveContext ctx = buildModel(unlimited, prep.slotTypes(), prep.recipesByMealType(), prep.eligibleRecipes(),
+                prep.activeProducts(), prep.nutritionByRecipeId(), true, true, true, repeatLimit, true);
         CpSolver solver = new CpSolver();
-        configure(solver, primaryTimeLimitSec);
-
-        CpSolverStatus status = solver.solve(primary.model);
-        log.info("Primary CP-SAT solve (daily ±8% kcal, weekly avg ±3% kcal, daily cookTime <= {} min) finished with status={} in {}s",
-                input.maxCookTimeMin(), status, solver.wallTime());
-
-        if (status == CpSolverStatus.OPTIMAL || status == CpSolverStatus.FEASIBLE) {
-            return extractFeasibleResult(input, slotTypes, primary, solver, nutritionByRecipeId, List.of())
-                    .withSolverDiagnostics(status.name(), solver.wallTime());
-        }
-        return solveWithoutRepeatLimit(input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts,
-                nutritionByRecipeId, solver.wallTime(), baseRepeatLimit);
+        configure(solver, timeLimitSec);
+        CpSolverStatus status = solver.solve(ctx.model);
+        BigDecimal cost = status == CpSolverStatus.OPTIMAL || status == CpSolverStatus.FEASIBLE
+                ? kopToUah(cartCostKop(ctx, solver)) : null;
+        BigDecimal bound = status == CpSolverStatus.INFEASIBLE ? null
+                : kopToUah((long) Math.ceil(solver.bestObjectiveBound()));
+        return new MinCost(status.name(), cost, bound, solver.wallTime());
     }
 
     /**

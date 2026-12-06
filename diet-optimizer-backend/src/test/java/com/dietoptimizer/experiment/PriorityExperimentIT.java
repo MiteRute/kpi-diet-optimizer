@@ -98,6 +98,19 @@ class PriorityExperimentIT {
             }
         }
         System.out.println("[experiment] settings: " + settings);
+        if (Boolean.getBoolean("experiment.minCost")) {
+            // Мінімальна вартість тижня без бюджету: без ліміту повторів (нижня межа), з лімітом 3 і 2
+            double sec = Double.parseDouble(System.getProperty("experiment.minCostSec", "60"));
+            Profile mp = userProfile != null ? userProfile : PROFILES.get(0);
+            DietOptimizationInput in = buildInput(mp, data, settings);
+            DietOptimizationSolver minSolver = new DietOptimizationSolver(8, null, 15);
+            for (Integer limit : Arrays.asList(null, 2)) {
+                DietOptimizationSolver.MinCost mc = minSolver.minCartCost(in, limit, sec);
+                System.out.println("[experiment] min cart cost, repeat limit " + (limit == null ? "none" : limit)
+                        + ": " + mc.status() + " " + mc.costUah() + " UAH (lower bound " + mc.lowerBoundUah() + ") in " + String.format(Locale.ROOT, "%.1f", mc.timeSec()) + " s");
+            }
+            return;
+        }
 
         // Додаткові параметри: -Dexperiment.profiles=B,H  -Dexperiment.primarySec=60  -Dexperiment.runs=3
         Set<String> onlyProfiles = Arrays.stream(System.getProperty("experiment.profiles", "").split(","))
