@@ -1148,6 +1148,87 @@ class DietOptimizationSolverTest {
         assertThat(fast.totalCookTimeMin()).isLessThanOrEqualTo(slow.totalCookTimeMin());
     }
 
+    // ---------- Hard weekly repeat limit (priorityVariety) ----------
+
+    /** 4 recipes per meal type: one on a cheap grain, three on an expensive one (identical nutrition). */
+    private static List<RecipeData> fourRecipesPerMealType() {
+        List<RecipeData> recipes = new ArrayList<>();
+        long id = 3001L;
+        for (MealType mt : List.of(MealType.BREAKFAST, MealType.LUNCH, MealType.DINNER)) {
+            recipes.add(recipe(id++, mt + " дешевий", mt, PrepType.FROM_SCRATCH, 10, 200, List.of(ing(1001L, 200))));
+            for (int k = 0; k < 3; k++) {
+                recipes.add(recipe(id++, mt + " дорогий " + k, mt, PrepType.FROM_SCRATCH, 10, 200, List.of(ing(1003L, 200))));
+            }
+        }
+        return recipes;
+    }
+
+    private static DietOptimizationInput repeatLimitInput(String budget, int cost, int variety, List<RecipeData> recipes) {
+        return new DietOptimizationInput(
+                2130, 50, 100, 10, 40, 300, 500,
+                new BigDecimal(budget),
+                120,
+                3,
+                EnumSet.of(PrepType.FROM_SCRATCH),
+                Set.of(),
+                cost, 1, 1, variety,
+                PRIORITY_PRODUCTS,
+                recipes,
+                Map.of()
+        );
+    }
+
+    @Test
+    @DisplayName("priorityVariety = 5: no recipe appears more than 2 times per week even when repeating is cheaper")
+    void shouldEnforceHardRepeatLimitAtVarietyFive() {
+        DietOptimizationResult result = new DietOptimizationSolver(1, 42)
+                .solve(repeatLimitInput("3000.00", 5, 5, fourRecipesPerMealType()));
+
+        assertThat(result.status()).isEqualTo(PlanStatus.FEASIBLE);
+        Map<Long, Long> uses = result.selectedMeals().stream()
+                .collect(Collectors.groupingBy(SelectedMeal::recipeId, Collectors.counting()));
+        assertThat(uses.values()).allSatisfy(n -> assertThat(n).isLessThanOrEqualTo(2L));
+    }
+
+    @Test
+    @DisplayName("Repeat limit auto-relaxes when a meal type has too few eligible recipes (never INFEASIBLE because of variety)")
+    void shouldRelaxRepeatLimitWhenTooFewRecipes() {
+        // Only one dinner recipe: limit 2 is impossible for 7 dinners -> relaxed to 7
+        List<RecipeData> recipes = new ArrayList<>(fourRecipesPerMealType().stream()
+                .filter(r -> r.mealType() != MealType.DINNER)
+                .toList());
+        recipes.add(recipe(3999L, "Єдина вечеря", MealType.DINNER, PrepType.FROM_SCRATCH, 10, 200, List.of(ing(1001L, 200))));
+
+        DietOptimizationResult result = new DietOptimizationSolver(1, 42)
+                .solve(repeatLimitInput("3000.00", 3, 5, recipes));
+
+        assertThat(result.status()).isEqualTo(PlanStatus.FEASIBLE);
+        assertThat(result.selectedMeals())
+                .filteredOn(m -> m.mealType() == MealType.DINNER)
+                .hasSize(7)
+                .allMatch(m -> m.recipeId().equals(3999L));
+    }
+
+    @Test
+    @DisplayName("When only the repeat limit blocks the plan, relaxes it and warns to lower «Різноманітність»")
+    void shouldRelaxRepeatLimitWithWarningWhenItIsTheOnlyBlocker() {
+        // Cheap-only week costs 150 UAH; with max 2 cheap meals per type the cart needs ~660 UAH > 300 UAH budget
+        DietOptimizationResult result = new DietOptimizationSolver(1, 42)
+                .solve(repeatLimitInput("300.00", 3, 5, fourRecipesPerMealType()));
+
+        assertThat(result.status()).isEqualTo(PlanStatus.FEASIBLE);
+        assertThat(result.totalCostUah()).isLessThanOrEqualTo(new BigDecimal("300.00"));
+        assertThat(result.warnings())
+                .filteredOn(w -> "VARIETY_RELAXED".equals(w.code()))
+                .singleElement()
+                .satisfies(w -> assertThat(w.message()).contains(DietOptimizationSolver.VARIETY_SUGGESTION));
+
+        // A plan that fits the limit gets no such warning
+        DietOptimizationResult roomy = new DietOptimizationSolver(1, 42)
+                .solve(repeatLimitInput("3000.00", 3, 5, fourRecipesPerMealType()));
+        assertThat(roomy.warnings()).noneMatch(w -> "VARIETY_RELAXED".equals(w.code()));
+    }
+
     private static ProductData productWithFiber(
             Long id, String name, int pkgSizeG, String priceUah,
             String kcal, String prot, String fat, String carbs, String fiber,
