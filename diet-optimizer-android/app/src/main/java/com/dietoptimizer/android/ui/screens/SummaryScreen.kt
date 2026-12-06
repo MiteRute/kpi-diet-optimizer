@@ -91,16 +91,27 @@ private fun FeasibleSummaryContent(
             contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Soft-green banner with circle checkmark («План складено»)
+            // Soft-green banner «План складено»; with any warning — yellow «План складено з обмеженнями»
             item {
-                StatusBannerCard(
-                    title = "План складено",
-                    subtitle = "Оптимізовано на 7 днів з урахуванням бюджету, упаковок та КБЖВ",
-                    icon = Icons.Rounded.CheckCircle,
-                    backgroundColor = DietColors.SoftGreenBg,
-                    borderColor = DietColors.SoftGreenBorder,
-                    contentColor = DietColors.PrimaryGreen
-                )
+                if (plan.warnings.isEmpty()) {
+                    StatusBannerCard(
+                        title = "План складено",
+                        subtitle = "Оптимізовано на 7 днів з урахуванням бюджету, упаковок та КБЖВ",
+                        icon = Icons.Rounded.CheckCircle,
+                        backgroundColor = DietColors.SoftGreenBg,
+                        borderColor = DietColors.SoftGreenBorder,
+                        contentColor = DietColors.PrimaryGreen
+                    )
+                } else {
+                    StatusBannerCard(
+                        title = "План складено з обмеженнями",
+                        subtitle = plan.warnings.map { warningTitle(it.code) }.distinct().joinToString(" · "),
+                        icon = Icons.Rounded.WarningAmber,
+                        backgroundColor = DietColors.WarningBg,
+                        borderColor = DietColors.WarningBorder,
+                        contentColor = DietColors.WarningText
+                    )
+                }
             }
 
             // 2 side-by-side metric cards
@@ -264,16 +275,26 @@ private fun LightMacroTile(
     }
 }
 
+/** Читабельний заголовок попередження замість коду. */
+internal fun warningTitle(code: String): String = when (code) {
+    "VARIETY_RELAXED" -> "Різноманітність послаблена"
+    "COOK_TIME_EXCEEDED" -> "Перевищено час приготування"
+    "STALE_PRICE" -> "Застаріла ціна продукту"
+    "BUDGET_EXCEEDED" -> "Перевищено тижневий бюджет"
+    else -> "Попередження"
+}
+
 @Composable
 private fun WarningItemCard(
     warning: PlanWarningDto,
     plan: MealPlanResponse,
     onOpenWarningDish: (MealPlanItemResponse) -> Unit
 ) {
-    val isStale = warning.code == "STALE_PRICE"
-    val bg = if (isStale) DietColors.WarningBg else DietColors.ErrorBg
-    val border = if (isStale) DietColors.WarningBorder else DietColors.ErrorBorder
-    val contentColor = if (isStale) DietColors.WarningText else DietColors.ErrorText
+    // М'які обмеження (ціна, різноманітність) — жовті; перевищення бюджету / часу — червоні
+    val isSoft = warning.code == "STALE_PRICE" || warning.code == "VARIETY_RELAXED"
+    val bg = if (isSoft) DietColors.WarningBg else DietColors.ErrorBg
+    val border = if (isSoft) DietColors.WarningBorder else DietColors.ErrorBorder
+    val contentColor = if (isSoft) DietColors.WarningText else DietColors.ErrorText
 
     val matchingItem = if (warning.recipeId != null) {
         plan.items.find {
@@ -287,7 +308,7 @@ private fun WarningItemCard(
     ) {
         Row(verticalAlignment = Alignment.Top) {
             Icon(
-                imageVector = if (isStale) Icons.Rounded.WarningAmber else Icons.Rounded.ErrorOutline,
+                imageVector = if (isSoft) Icons.Rounded.WarningAmber else Icons.Rounded.ErrorOutline,
                 contentDescription = null,
                 tint = contentColor,
                 modifier = Modifier.size(20.dp)
@@ -295,12 +316,7 @@ private fun WarningItemCard(
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = when (warning.code) {
-                        "COOK_TIME_EXCEEDED" -> "Перевищено час приготування"
-                        "STALE_PRICE" -> "Застаріла ціна продукту"
-                        "BUDGET_EXCEEDED" -> "Перевищено тижневий бюджет"
-                        else -> warning.code
-                    },
+                    text = warningTitle(warning.code),
                     color = contentColor,
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp

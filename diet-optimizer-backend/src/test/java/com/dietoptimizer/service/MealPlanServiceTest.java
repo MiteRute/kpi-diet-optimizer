@@ -1,6 +1,8 @@
 package com.dietoptimizer.service;
 
 import com.dietoptimizer.dto.plan.CarryOverLeftoversResponse;
+import com.dietoptimizer.dto.plan.CartOfferLineResponse;
+import com.dietoptimizer.dto.plan.ShoppingCartItemResponse;
 import com.dietoptimizer.dto.plan.InfeasibilityReportDto;
 import com.dietoptimizer.dto.plan.MealPlanResponse;
 import com.dietoptimizer.dto.plan.RefreshPricesResponse;
@@ -558,6 +560,13 @@ class MealPlanServiceTest {
         assertThat(plan.getCartItems().get(0).getOfferLines()).hasSize(1);
         verify(solver, never()).solve(any());
         verify(mealPlanRepository).save(plan);
+        // «Підсумок» і кошик показують одну суму: план = Σ рядків кошика = Σ упаковок пропозицій
+        assertThat(plan.getTotalCostUah()).isEqualByComparingTo(r.newTotalCostUah());
+        assertThat(r.shoppingCart().stream().map(ShoppingCartItemResponse::totalCostUah)
+                .reduce(BigDecimal.ZERO, BigDecimal::add)).isEqualByComparingTo(r.newTotalCostUah());
+        assertThat(r.shoppingCart().stream().flatMap(i -> i.offers().stream())
+                .map(CartOfferLineResponse::totalCostUah)
+                .reduce(BigDecimal.ZERO, BigDecimal::add)).isEqualByComparingTo(r.newTotalCostUah());
     }
 
     @Test
