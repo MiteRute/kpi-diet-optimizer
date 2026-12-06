@@ -23,6 +23,8 @@ Monolithic REST API backend in `diet-optimizer-backend/` for a mobile app that g
 7. `meal_plans`: `id`, `user_id`, `start_date`, `total_cost_uah`, `avg_calories`, `avg_protein`, `avg_fat`, `avg_carbs`, `total_cook_time_min`, `status` (`FEASIBLE`, `INFEASIBLE`), `warnings_json`, `created_at`
 8. `meal_plan_items`: `id`, `plan_id`, `day_of_week` (1..7), `meal_type`, `recipe_id`
 9. `shopping_cart_items`: `id`, `plan_id`, `product_id`, `packages_to_buy` (int), `total_needed_g` (int), `pantry_used_g` (int), `leftover_g` (int), `total_cost_uah`, `is_price_stale` (boolean)
+10. `product_offers` (`V15__product_offers.sql`): real store offers of a product (= recipe ingredient), up to `app.silpo.offers-per-product` (5) per product: `id`, `product_id` (FK, `ON DELETE CASCADE`), `silpo_external_id`, `title`, `package_size_g` (for weighted goods — the product step), `price_uah`, `old_price_uah` (price before a promo, if Silpo returns it), `is_weighted`, `is_available`, `source` (`SILPO_MCP`), `price_updated_at`; `UNIQUE (product_id, silpo_external_id)`, index on `product_id`. Offers missing from a new Silpo answer are marked `is_available = false`, never deleted. `products.package_size_g / price_uah` stay as the **catalog fallback offer** (used when a product has no available offers) and as the anchor of the ×4 price sanity check.
+11. `shopping_cart_offer_lines` (`V15`): bought offers inside a cart row (one cart row per product, a list of offer lines): `id`, `cart_item_id` (FK, `ON DELETE CASCADE`), `offer_id` (FK, `ON DELETE SET NULL`; `NULL` for the catalog fallback), snapshot `title`, `package_size_g`, `unit_price_uah`, `old_price_uah`, `is_weighted`, `packages_to_buy` (`CHECK >= 0`), `total_cost_uah`, `is_price_stale`. `shopping_cart_items.packages_to_buy` is the sum over its lines. Old plans without lines are shown as one catalog-package line.
 
 ## 4. Seed Data (Flyway `V2__seed_data.sql`)
 - Add **35–40 realistic Ukrainian supermarket products** (Silpo-like prices in UAH, realistic package sizes in grams, accurate K/P/F/C per 100g). Set `price_updated_at` to 10 days ago for 3 products so stale-price warnings can be demonstrated.
@@ -39,31 +41,42 @@ Before building the model, exclude recipes that:
 ### Decision Variables:
 - `x[d][s][r]` in `{0, 1}`: recipe `r` chosen for day `d` (`0..6`), meal slot `s` (`0..meals_per_day-1`).
     - Slot mapping: 3 meals = `[BREAKFAST, LUNCH, DINNER]`; 4 meals = `[BREAKFAST, LUNCH, SNACK, DINNER]`; 5 meals = `[BREAKFAST, SNACK, LUNCH, SNACK, DINNER]`.
-- `p[i]` in `[0..50]`: integer number of packages of product `i` to buy.
+- `q[i][o]` in `[0 .. max(1, ceil(maxNeed_i / size_o) + 1)]`: number of packages of offer `o` of product `i`. Offers of `i` = its available `product_offers`, or one synthetic catalog fallback offer (`products.package_size_g / price_uah`). `supply[i] = sum_o(q[i][o] * size_o)`.
+- `u[i][o]` in `{0, 1}` (only for products with > 1 offer): offer `o` is bought (`q[i][o] <= M * u[i][o]`).
+- `l[i][o] >= 0`: grams of the leftover attributed to offer `o` (`l[i][o] <= q[i][o] * size_o`, `sum_o l[i][o] = leftover[i]`).
 
 ### Hard Constraints:
 1. **One recipe per slot:** For each `(d, s)`, `sum_r(x[d][s][r]) == 1` (only recipes matching the slot's `meal_type`).
 2. **Packaging & Pantry:** For each product `i`:
-   `p[i] * package_size_g[i] + pantry_g[i] >= sum_{d,s,r}(x[d][s][r] * amount_g[r][i])`
+   `supply[i] + pantry_g[i] >= sum_{d,s,r}(x[d][s][r] * amount_g[r][i])`, `leftover[i] = supply[i] + pantry_g[i] - need[i]` (pantry first).
 3. **Weekly Budget:**
-   `sum_i(p[i] * price_kop[i]) <= max_weekly_budget_uah * 100`
+   `sum_{i,o}(q[i][o] * price_kop[o]) <= max_weekly_budget_uah * 100`
 
 ### Objective Function (Minimize weighted sum of normalized penalties using user priorities 1..5):
-- **Cost (`priority_cost`):** minimize total cart cost `sum_i(p[i] * price_kop[i])`.
+- **Cost (`priority_cost`):** minimize total cart cost `sum_{i,o}(q[i][o] * price_kop[o])` (weighted by `priority_cost` via `PriorityWeights`).
+- **Leftovers (by the bought offer):** `sum_{i,o}(l[i][o] * price_kop[o] / size_o * waste_share(shelf_life_i))`, waste share SHORT 1.0 / MEDIUM 0.3 / LONG 0.05; SHORT micro-leftovers (<= 50 g and <= 15 % of the purchase, not for `шт`) are free. With one bought offer this is exactly its price per gram; with several, the leftover goes to the cheapest-per-gram bought offer (a linear lower bound of the average price per gram — the exact average is non-linear).
+- **Extra offer / brand (`ObjectiveRates.EXTRA_OFFER` = 4 ₴):** `extra[i] >= sum_o u[i][o] - 1`, penalty `extra[i] * 4 ₴` in base cost points, **not** scaled by `priority_cost`. A second brand or size is bought only if it saves more than ~4 ₴ (two items to find on the shelf, two receipts lines; less than a typical 5–10 ₴ promo saving, more than kopeck differences).
 - **Calories & Macros (`priority_macros`):** penalize daily deviation from `target_calories` and any violation outside `[min_protein..max_protein]`, `[min_fat..max_fat]`, `[min_carbs..max_carbs]`.
 - **Cook time (`priority_time`):** heavily penalize recipes where `cook_time_min > max_cook_time_min` (and gently minimize total cook time). If a dish still exceeds `max_cook_time_min`, add a warning entry to `warnings_json`.
 - **Variety (`priority_variety`):** penalize repeating the same recipe more than twice per week.
 
+### Package selection outside the solver (`OfferSelector`)
+Swap preview / confirm and price refresh do not re-run CP-SAT; for each product with a known deficit (`need - pantry`) `OfferSelector.selectCheapest(deficit, offers, shelfLife, displayUnit)` minimizes **the same composite criterion as the solver**: `cost + leftover × price per gram of the bought offer × waste share (same SHORT micro-leftover exemption) + 4 ₴ per extra offer`. All offer subsets (<= 5 offers → <= 31) are enumerated, each with an exact DP over grams up to `deficit + max_size`; ties → smaller leftover, then fewer offers. Deficit 0 → nothing bought.
+
 ### Time Limit & Infeasibility Diagnosis:
-- Set solver time limit to **15 seconds** (requirement is <= 30s).
+- Set solver time limit to **15 seconds** (requirement is <= 30s). If the primary solve ends without a solution, a relaxed solve (no repeat limit) gets the rest of a **28 s total** budget (at least 3 s).
 - **If `INFEASIBLE`:** Run a second fast solve **without the budget hard constraint**, minimizing ONLY total cart cost. Return a structured `INFEASIBLE` response containing:
     - primary reason (e.g., budget too low, estimated minimum budget in UAH);
     - secondary factors (strict cook time / excluded ingredients);
     - actionable suggestions (e.g., increase budget to ~X UAH, allow semi-finished/ready-made food).
 
-## 6. Price Provider Abstraction (Silpo MCP Fallback)
-Create a `PriceProvider` interface (`refreshPrices(List<Product> products)`).
-Implement `LocalSnapshotPriceProvider` as the active bean: simulates fetching live prices from Silpo MCP, updates `price_updated_at` (with optional small realistic price delta), and supports graceful fallback to the local DB snapshot with `is_price_stale = true` if a product price is older than 7 days.
+## 6. Store Offers & Prices (Silpo MCP with offline fallback)
+- `ProductOfferSyncService.syncOffers(products)`: one batch search in Silpo MCP (`silpo_search_query` or product name), `SilpoPriceMatcher.matchOffers` keeps up to `offers-per-product` relevant offers (head word must match, stop-words for processed goods, multipacks, ×4 price-per-kg sanity check against the catalog price), package size from `displayRatio` or the title; weighted goods use the product step and price per kg × step. Upsert by `(product_id, silpo_external_id)`, missing offers → `is_available = false`, `price_updated_at = now`. Each product's offers are logged (`Silpo offers for product [...]: 'title' N г = P ₴ (X ₴/кг, було Y ₴)`).
+- Silpo disabled, no tokens file, an error or an empty answer → nothing is changed; stored offers or the catalog fallback are used (works offline).
+- **When:** `refresh-prices` (cart products); `SilpoPriceSyncScheduler` (whole catalog, if enabled); `generatePlan` — only products with no offers or offers older than `offers-max-age-hours` (24 h), at most one attempt per product per that window. During generation the sync has a **total limit of `plan-sync-budget-seconds` = 18 s**; after it generation continues with stored offers / catalog fallback (sync time is logged separately from solver time).
+- Staleness: an offer or catalog price older than `app.prices.stale-days-threshold` (7 days) is `is_price_stale`.
+- `ProductResponse.referencePricePerKgUah` = the cheapest fresh available offer per kg, else the catalog price per kg; dish cost (`RecipeResponse.estimatedCostUah`, Android estimate) uses it.
+- **Refresh with auto re-plan:** `refresh-prices` re-selects packages with `OfferSelector` for the same menu and lists changes (`Гречка: 1000 г × 2 → 850 г × 2`). If the new total exceeds the weekly budget, the week is re-planned (`generatePlan` for the same Monday): on success the response has `replanned = true`, the new `plan` and the message «Ціни змінилися, меню перераховано, щоб вкластися в бюджет. Ручні заміни страв скинуто.» — **manual dish swaps of that week are reset**. If re-planning is infeasible, the old plan stays with a `BUDGET_EXCEEDED` warning.
 
 ## 7. Core REST Endpoints
 - `POST /api/auth/register`, `POST /api/auth/login`
@@ -74,4 +87,4 @@ Implement `LocalSnapshotPriceProvider` as the active bean: simulates fetching li
 - `GET /api/plans`, `GET /api/plans/{id}`, `DELETE /api/plans/{id}`
 - `POST /api/plans/{id}/items/{itemId}/swap-preview` — accepts `{ "newRecipeId": ... }`, calculates delta in daily K/P/F/C and weekly cart cost/leftovers WITHOUT saving
 - `PUT /api/plans/{id}/items/{itemId}` — confirms meal swap, updates plan & recalculates cart packages/cost/leftovers
-- `POST /api/plans/{id}/cart/refresh-prices` — calls `PriceProvider`, recalculates cart total, returns warning if new total exceeds bud
+- `POST /api/plans/{id}/cart/refresh-prices` — syncs store offers of the cart products, re-selects packages (`OfferSelector`, menu unchanged), returns `packageChanges`, a warning if the new total exceeds the budget, and — when over budget — re-plans the week (`replanned`, `replanMessage`, `plan`; manual dish swaps are reset). Cart rows carry `purchasedG` and `offers` (`offerId`, `title`, `packageSizeG`, `unitPriceUah`, `oldPriceUah`, `isPromo`, `packagesToBuy`, `totalCostUah`, `isPriceStale`, `isWeighted`); legacy `packageSizeG` / `unitPriceUah` are `null` when several offers are bought.
