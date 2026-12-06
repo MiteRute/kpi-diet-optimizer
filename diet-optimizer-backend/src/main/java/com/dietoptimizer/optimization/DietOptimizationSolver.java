@@ -38,6 +38,14 @@ public class DietOptimizationSolver {
      */
     private static final double TOTAL_TIME_LIMIT_SEC = 28.0;
     private static final double MIN_RELAXED_TIME_LIMIT_SEC = 3.0;
+    /**
+     * Двофазний пошук для пріоритету «Різноманітність» 4–5 (жорсткий ліміт — 2 повтори страви на тиждень):
+     * фаза 1 шукає будь-який розв'язок із лімітом повторів, мінімізуючи лише вартість (швидко потрапляє в
+     * область, де виконується бюджет), фаза 2 — основна ціль із розв'язком фази 1 як підказкою.
+     */
+    static final int TWO_PHASE_MIN_VARIETY = 4;
+    private static final double PHASE1_TIME_LIMIT_SEC = 5.0;
+    private static final double MIN_PHASE2_TIME_LIMIT_SEC = 10.0;
     private static final double DAILY_CALORIE_MIN_RATIO = 0.92;
     private static final double DAILY_CALORIE_MAX_RATIO = 1.08;
     private static final double WEEKLY_CALORIE_MIN_RATIO = 0.97;
@@ -154,6 +162,11 @@ public class DietOptimizationSolver {
                 true, true, true, true
         );
 
+        if (input.priorityVariety() >= TWO_PHASE_MIN_VARIETY) {
+            return solveTwoPhase(input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts,
+                    nutritionByRecipeId, primary);
+        }
+
         CpSolver solver = new CpSolver();
         configure(solver, primaryTimeLimitSec);
 
@@ -165,7 +178,80 @@ public class DietOptimizationSolver {
             return extractFeasibleResult(input, slotTypes, primary, solver, nutritionByRecipeId, List.of())
                     .withSolverDiagnostics(status.name(), solver.wallTime());
         }
+        return solveWithoutRepeatLimit(input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts,
+                nutritionByRecipeId, solver.wallTime());
+    }
 
+    /**
+     * Двофазний основний розв'язок (див. {@link #TWO_PHASE_MIN_VARIETY}). Фаза 1 (~5 с): ті самі жорсткі обмеження
+     * (бюджет, калорійність, час, ліміт повторів), ціль — лише вартість. Фаза 2 (решта основного ліміту, не менше
+     * 10 с): повна ціль, розв'язок фази 1 (x і q) — підказка {@code addHint}. Якщо фаза 1 не знайшла розв'язку —
+     * запасний режим без ліміту повторів (VARIETY_RELAXED); якщо фаза 2 нічого не знайшла — розв'язок фази 1.
+     */
+    private DietOptimizationResult solveTwoPhase(
+            DietOptimizationInput input,
+            List<MealType> slotTypes,
+            Map<MealType, List<RecipeData>> recipesByMealType,
+            List<RecipeData> eligibleRecipes,
+            List<ProductData> activeProducts,
+            Map<Long, RecipeNutrition> nutritionByRecipeId,
+            SolveContext primary
+    ) {
+        SolveContext costOnly = buildModel(
+                input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts, nutritionByRecipeId,
+                true, true, true, true, true
+        );
+        CpSolver phase1 = new CpSolver();
+        configure(phase1, Math.min(PHASE1_TIME_LIMIT_SEC, primaryTimeLimitSec));
+        CpSolverStatus phase1Status = phase1.solve(costOnly.model);
+        log.info("Two-phase CP-SAT, phase 1 (repeat limit, minimize cost only) finished with status={} in {}s",
+                phase1Status, phase1.wallTime());
+        if (phase1Status != CpSolverStatus.OPTIMAL && phase1Status != CpSolverStatus.FEASIBLE) {
+            return solveWithoutRepeatLimit(input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts,
+                    nutritionByRecipeId, phase1.wallTime());
+        }
+
+        // Підказка: вибір страв і упаковок із фази 1 (моделі однакові, змінні збігаються за індексами)
+        for (int d = 0; d < primary.x.length; d++) {
+            for (int sIdx = 0; sIdx < primary.x[d].length; sIdx++) {
+                for (int k = 0; k < primary.x[d][sIdx].length; k++) {
+                    primary.model.addHint(primary.x[d][sIdx][k], phase1.booleanValue(costOnly.x[d][sIdx][k]) ? 1 : 0);
+                }
+            }
+        }
+        for (int i = 0; i < primary.q.length; i++) {
+            for (int o = 0; o < primary.q[i].length; o++) {
+                primary.model.addHint(primary.q[i][o], phase1.value(costOnly.q[i][o]));
+            }
+        }
+
+        double phase2Limit = Math.min(TOTAL_TIME_LIMIT_SEC - phase1.wallTime(),
+                Math.max(MIN_PHASE2_TIME_LIMIT_SEC, primaryTimeLimitSec - phase1.wallTime()));
+        CpSolver phase2 = new CpSolver();
+        configure(phase2, phase2Limit);
+        CpSolverStatus phase2Status = phase2.solve(primary.model);
+        double totalSec = phase1.wallTime() + phase2.wallTime();
+        log.info("Two-phase CP-SAT, phase 2 (full objective, hinted) finished with status={} in {}s (limit {}s), total {}s",
+                phase2Status, phase2.wallTime(), phase2Limit, totalSec);
+        if (phase2Status == CpSolverStatus.OPTIMAL || phase2Status == CpSolverStatus.FEASIBLE) {
+            return extractFeasibleResult(input, slotTypes, primary, phase2, nutritionByRecipeId, List.of())
+                    .withSolverDiagnostics(phase2Status.name() + " (2 фази)", totalSec);
+        }
+        // Фаза 2 не встигла навіть з підказкою: розв'язок фази 1 допустимий для всіх жорстких обмежень
+        return extractFeasibleResult(input, slotTypes, costOnly, phase1, nutritionByRecipeId, List.of())
+                .withSolverDiagnostics(phase1Status.name() + " (фаза 1)", totalSec);
+    }
+
+    /** Запасний режим: без жорсткого ліміту повторів, на залишок загального ліміту часу; далі — діагностика. */
+    private DietOptimizationResult solveWithoutRepeatLimit(
+            DietOptimizationInput input,
+            List<MealType> slotTypes,
+            Map<MealType, List<RecipeData>> recipesByMealType,
+            List<RecipeData> eligibleRecipes,
+            List<ProductData> activeProducts,
+            Map<Long, RecipeNutrition> nutritionByRecipeId,
+            double spentSec
+    ) {
         // Variety must never be the only reason for INFEASIBLE: if the hard repeat limit cannot be combined
         // with budget, calorie corridor and cook time, solve again without it (soft penalties stay)
         // and tell the user why some dishes repeat more often.
@@ -176,7 +262,7 @@ public class DietOptimizationSolver {
         );
         CpSolver relaxedSolver = new CpSolver();
         double relaxedLimit = Math.max(MIN_RELAXED_TIME_LIMIT_SEC,
-                Math.min(primaryTimeLimitSec, TOTAL_TIME_LIMIT_SEC - solver.wallTime()));
+                Math.min(primaryTimeLimitSec, TOTAL_TIME_LIMIT_SEC - spentSec));
         configure(relaxedSolver, relaxedLimit);
         CpSolverStatus relaxedStatus = relaxedSolver.solve(relaxed.model);
         log.info("CP-SAT solve without hard repeat limit finished with status={} in {}s (limit {}s)",
@@ -192,7 +278,7 @@ public class DietOptimizationSolver {
             return extractFeasibleResult(input, slotTypes, relaxed, relaxedSolver, nutritionByRecipeId,
                     List.of(varietyWarning))
                     .withSolverDiagnostics(relaxedStatus.name() + " (без ліміту повторів)",
-                            solver.wallTime() + relaxedSolver.wallTime());
+                            spentSec + relaxedSolver.wallTime());
         }
 
         // Honest INFEASIBLE diagnosis (never silently under-eat by 300-600 kcal)
@@ -200,7 +286,7 @@ public class DietOptimizationSolver {
                 input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts, nutritionByRecipeId
         );
         return DietOptimizationResult.infeasible(report)
-                .withSolverDiagnostics(status.name(), solver.wallTime() + relaxedSolver.wallTime());
+                .withSolverDiagnostics(CpSolverStatus.INFEASIBLE.name(), spentSec + relaxedSolver.wallTime());
     }
 
     /**
@@ -240,6 +326,25 @@ public class DietOptimizationSolver {
             boolean enforceCalorieCorridor,
             boolean enforceDailyCookTimeLimit,
             boolean enforceRepeatLimit
+    ) {
+        return buildModel(input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts, nutritionByRecipeId,
+                enforceBudgetAndFullObjective, enforceCalorieCorridor, enforceDailyCookTimeLimit, enforceRepeatLimit,
+                false);
+    }
+
+    /** @param costOnlyObjective усі жорсткі обмеження (з бюджетом), але ціль — лише вартість (фаза 1). */
+    private SolveContext buildModel(
+            DietOptimizationInput input,
+            List<MealType> slotTypes,
+            Map<MealType, List<RecipeData>> recipesByMealType,
+            List<RecipeData> eligibleRecipes,
+            List<ProductData> activeProducts,
+            Map<Long, RecipeNutrition> nutritionByRecipeId,
+            boolean enforceBudgetAndFullObjective,
+            boolean enforceCalorieCorridor,
+            boolean enforceDailyCookTimeLimit,
+            boolean enforceRepeatLimit,
+            boolean costOnlyObjective
     ) {
         CpModel model = new CpModel();
         int numSlots = slotTypes.size();
@@ -669,7 +774,8 @@ public class DietOptimizationSolver {
             }
         }
 
-        model.minimize(objective.build());
+        // Фаза 1 двофазного пошуку: ті самі жорсткі обмеження (у т. ч. ліміт повторів), ціль — лише вартість
+        model.minimize(costOnlyObjective ? totalCostKopExpr : objective.build());
         return new SolveContext(model, x, slotCandidates, q, offers, activeProducts);
     }
 

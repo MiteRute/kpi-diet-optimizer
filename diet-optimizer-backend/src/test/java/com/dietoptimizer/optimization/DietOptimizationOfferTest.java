@@ -61,6 +61,10 @@ class DietOptimizationOfferTest {
     }
 
     private static DietOptimizationInput input(List<OfferData> offers, Map<Long, Integer> pantry) {
+        return input(offers, pantry, 3);
+    }
+
+    private static DietOptimizationInput input(List<OfferData> offers, Map<Long, Integer> pantry, int variety) {
         // Ціль = точна калорійність фіксованого меню, щоб коридор ±3 % тижня завжди виконувався
         BigDecimal dayKcal = kcal(COTTAGE_PRODUCT, 500).add(kcal(BUCKWHEAT_PRODUCT, 250));
         int target = dayKcal.setScale(0, RoundingMode.HALF_UP).intValue();
@@ -68,7 +72,7 @@ class DietOptimizationOfferTest {
                 target, 0, 1000, 0, 1000, 0, 1000,
                 new BigDecimal("5000.00"), 60, 3,
                 EnumSet.allOf(PrepType.class), Set.of(),
-                3, 3, 3, 3,
+                3, 3, 3, variety,
                 List.of(BUCKWHEAT_PRODUCT, COTTAGE_PRODUCT), RECIPES, pantry, offers);
     }
 
@@ -155,5 +159,18 @@ class DietOptimizationOfferTest {
         ), Map.of()));
         assertThat(buckwheatLine(small).offers()).extracting(CartOfferLine::offerId).containsExactly(301L);
         assertThat(buckwheatLine(small).packagesToBuy()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("Variety 4-5 uses the two-phase search (cost-only phase 1 + hinted phase 2); variety 3 does not")
+    void twoPhaseOnlyForHighVariety() {
+        DietOptimizationResult twoPhase = new DietOptimizationSolver(1, 42).solve(input(BUCKWHEAT_OFFERS, Map.of(), 5));
+        assertThat(twoPhase.status()).isEqualTo(PlanStatus.FEASIBLE);
+        assertThat(twoPhase.solverStatus()).contains("2 фази");
+        // Той самий вибір упаковок, що й в однофазному режимі
+        assertThat(buckwheatLine(twoPhase).totalCostUah()).isEqualByComparingTo("120.00");
+
+        DietOptimizationResult single = new DietOptimizationSolver(1, 42).solve(input(BUCKWHEAT_OFFERS, Map.of(), 3));
+        assertThat(single.solverStatus()).doesNotContain("фаз");
     }
 }

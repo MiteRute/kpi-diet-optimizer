@@ -65,6 +65,7 @@ Swap preview / confirm and price refresh do not re-run CP-SAT; for each product 
 
 ### Time Limit & Infeasibility Diagnosis:
 - Set solver time limit to **15 seconds** (requirement is <= 30s). If the primary solve ends without a solution, a relaxed solve (no repeat limit) gets the rest of a **28 s total** budget (at least 3 s).
+- **Two-phase search for `priority_variety` 4–5** (hard limit of 2 repeats per dish per week): phase 1 (~5 s) solves the same hard constraints (budget, calorie corridor, cook time, repeat limit) minimizing **only cart cost**, which quickly reaches the budget-feasible region; phase 2 (the rest of the 15 s, at least 10 s, within the 28 s total) solves the full objective with the phase 1 solution (`x`, `q`) as `addHint`. If phase 1 finds nothing → the relaxed solve without the repeat limit (`VARIETY_RELAXED`); if phase 2 finds nothing → the phase 1 solution. Priorities 1–3 keep the single primary solve. On real Silpo prices this removed the fallback for profiles B/F/H (0 of 9 vs 3 of 9 runs) and cut their time from ~28 s to ~15 s (`experiments/priority_compare_2phase.md`).
 - **If `INFEASIBLE`:** Run a second fast solve **without the budget hard constraint**, minimizing ONLY total cart cost. Return a structured `INFEASIBLE` response containing:
     - primary reason (e.g., budget too low, estimated minimum budget in UAH);
     - secondary factors (strict cook time / excluded ingredients);
