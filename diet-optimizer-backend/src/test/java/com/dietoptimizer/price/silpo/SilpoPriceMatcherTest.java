@@ -298,4 +298,31 @@ class SilpoPriceMatcherTest {
                 item(42L, "Шинка «Глобино» соковита з яловичини к/в в/ґ", "99.90", true, "100г")
         ), 5)).isEmpty();
     }
+
+    @Test
+    @DisplayName("Real mismatches: frozen spinach for fresh, garlic spray for olive oil, ready beef dish")
+    void rejectsFrozenSprayAndReadyDishes() {
+        Product spinach = Product.builder().id(28L).name("Шпинат свіжий бебі").packageSizeG(125)
+                .priceUah(new BigDecimal("45.00")).unitWeightG(1).build();
+        assertThat(matcher.matchOffers(spinach, List.of(
+                item(3001L, "Шпинат «Премія»® різаний швидкозаморожений", "81.49", false, "400г")), 5)).isEmpty();
+
+        Product oil = Product.builder().id(33L).name("Олія оливкова Extra Virgin").packageSizeG(500)
+                .priceUah(new BigDecimal("320.00")).unitWeightG(1).build();
+        assertThat(matcher.matchOffers(oil, List.of(
+                item(3101L, "Олія оливкова Creat Extra Virgin з часником в спреї", "300.00", false, "200г"),
+                item(3102L, "Олія оливкова Olivari Extra Virgin", "364.00", false, "500г")), 5))
+                .extracting(m -> m.candidate().externalId()).containsExactly(3102L);
+
+        Product beef = Product.builder().id(3L).name("Яловичина нежирна (м'якоть)").packageSizeG(500)
+                .priceUah(new BigDecimal("165.00")).unitWeightG(1).build();
+        assertThat(matcher.matchOffers(beef, List.of(
+                item(3201L, "Яловичина М'ясторія по-бургундськи з тальятеле", "269.00", false, "350г")), 5)).isEmpty();
+
+        // Заморожений продукт каталогу як і раніше приймає заморожені товари
+        Product broccoli = Product.builder().id(21L).name("Броколі заморожена").packageSizeG(400)
+                .priceUah(new BigDecimal("70.00")).unitWeightG(1).build();
+        assertThat(matcher.matchOffers(broccoli, List.of(
+                item(3301L, "Капуста броколі Bauer заморожена", "89.00", false, "400г")), 5)).hasSize(1);
+    }
 }

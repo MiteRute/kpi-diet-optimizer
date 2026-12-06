@@ -66,7 +66,7 @@ public class DietOptimizationSolver {
     }
 
     /** Конструктор для тестів і експериментів з іншим лімітом часу основного розв'язку. */
-    DietOptimizationSolver(int numSearchWorkers, Integer randomSeed, double primaryTimeLimitSec) {
+    public DietOptimizationSolver(int numSearchWorkers, Integer randomSeed, double primaryTimeLimitSec) {
         this.numSearchWorkers = numSearchWorkers;
         this.randomSeed = randomSeed;
         this.primaryTimeLimitSec = primaryTimeLimitSec;

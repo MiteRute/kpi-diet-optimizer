@@ -139,4 +139,24 @@ class ProductOfferSyncServiceTest {
         assertThat(r.usedFallback()).isTrue();
         assertThat(stored.getIsAvailable()).isTrue();
     }
+
+    @Test
+    @DisplayName("Product with matching disabled: not searched, its stored offers become unavailable, not due for sync")
+    @SuppressWarnings("unchecked")
+    void matchingDisabledProduct() {
+        when(silpoMcpClient.hasTokensFile()).thenReturn(true);
+        Product beef = Product.builder().id(3L).name("Яловичина нежирна (м'якоть)").packageSizeG(500)
+                .priceUah(new BigDecimal("165.00")).silpoMatchEnabled(false).build();
+        ProductOffer readyDish = ProductOffer.builder().id(7L).product(beef).silpoExternalId(70L)
+                .title("Яловичина по-бургундськи").packageSizeG(350).priceUah(new BigDecimal("269.00"))
+                .isAvailable(true).priceUpdatedAt(java.time.LocalDateTime.now()).build();
+        when(offerRepository.findByProductIdIn(any())).thenReturn(List.of(readyDish));
+
+        OfferSyncResult r = service.syncOffers(List.of(beef));
+
+        assertThat(r.usedFallback()).isTrue();
+        assertThat(readyDish.getIsAvailable()).isFalse();
+        verify(silpoMcpClient, never()).findProductsBatch(any(), anyList());
+        assertThat(service.productsDueForSync(List.of(beef))).isEmpty();
+    }
 }

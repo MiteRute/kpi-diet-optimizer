@@ -564,6 +564,8 @@ class MealPlanServiceTest {
     @DisplayName("Refresh: prices above budget -> the week is re-planned within budget, manual swaps reset")
     void refreshOverBudgetReplans() {
         MealPlan plan = oatsPlan();
+        // Сільпо ввімкнено: перерахунок однаково не має запускати другу синхронізацію
+        lenient().when(offerSyncService.isEnabled()).thenReturn(true);
         when(mealPlanRepository.findByIdAndUserId(20L, 1L)).thenReturn(Optional.of(plan));
         when(profileRepository.findByUserId(1L)).thenReturn(Optional.of(profile));
         when(offerSyncService.syncOffers(any())).thenReturn(new OfferSyncResult(1, false, "ok"));
@@ -601,6 +603,10 @@ class MealPlanServiceTest {
         assertThat(r.newTotalCostUah()).isEqualByComparingTo("1500.00");
         assertThat(r.exceedsBudget()).isFalse();
         verify(mealPlanRepository).deleteAll(List.of(plan));
+        // Рівно один перерахунок і одна синхронізація за запит
+        verify(solver, times(1)).solve(any());
+        verify(offerSyncService, times(1)).syncOffers(any());
+        verify(offerSyncService, never()).productsDueForSync(any());
     }
 
     @Test

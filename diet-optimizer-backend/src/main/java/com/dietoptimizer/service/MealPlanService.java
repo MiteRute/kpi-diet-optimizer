@@ -97,13 +97,23 @@ public class MealPlanService {
 
     @Transactional
     public MealPlanResponse generatePlan(Long userId, LocalDate requestedStartDate) {
+        return generatePlan(userId, requestedStartDate, true);
+    }
+
+    /**
+     * @param syncOffers false — не синхронізувати пропозиції (автоперерахунок у {@link #refreshCartPrices}
+     *                   щойно їх оновив; другої синхронізації в тому ж запиті не буде)
+     */
+    private MealPlanResponse generatePlan(Long userId, LocalDate requestedStartDate, boolean syncOffers) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Користувача не знайдено"));
         NutritionProfile profile = profileRepository.findByUserId(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Спочатку необхідно налаштувати профіль харчування"));
 
         List<Product> products = productRepository.findAllByOrderByIdAsc();
-        syncOffersWithinBudget(products);
+        if (syncOffers) {
+            syncOffersWithinBudget(products);
+        }
         OfferCatalog offerCatalog = loadOffers(products);
         List<Recipe> recipes = recipeRepository.findAllWithIngredients();
         List<PantryItem> pantryItems = pantryItemRepository.findByUserIdOrderByProductNameAsc(userId);
@@ -512,8 +522,9 @@ public class MealPlanService {
 
         boolean replanFailed = false;
         if (exceedsBudget) {
-            // Ціни зросли понад бюджет — перераховуємо меню того ж тижня
-            MealPlanResponse replannedPlan = generatePlan(userId, plan.getStartDate());
+            // Ціни зросли понад бюджет — перераховуємо меню того ж тижня рівно один раз і без другої
+            // синхронізації (пропозиції кошика щойно оновлено, решта — збережені або резерв каталогу)
+            MealPlanResponse replannedPlan = generatePlan(userId, plan.getStartDate(), false);
             if (replannedPlan.status() != PlanStatus.INFEASIBLE && replannedPlan.id() != null) {
                 log.info("Refresh prices: cart {} UAH exceeds budget {} UAH -> plan {} regenerated ({} UAH)",
                         newTotal, maxBudget, replannedPlan.id(), replannedPlan.totalCostUah());

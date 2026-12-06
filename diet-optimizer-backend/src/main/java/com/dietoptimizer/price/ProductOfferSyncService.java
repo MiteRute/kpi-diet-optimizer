@@ -69,6 +69,7 @@ public class ProductOfferSyncService {
                     (a, b) -> a.isAfter(b) ? a : b);
         }
         return products.stream()
+                .filter(Product::isSilpoMatchEnabled)
                 .filter(p -> {
                     LocalDateTime newest = newestByProduct.get(p.getId());
                     if (newest != null && newest.isAfter(freshAfter)) {
@@ -97,6 +98,20 @@ public class ProductOfferSyncService {
                     "Файл токенів Сільпо MCP відсутній; використано збережені ціни.");
         }
 
+        // Продукти з вимкненим пошуком не синхронізуються; їхні збережені пропозиції стають недоступними
+        List<Product> disabled = products.stream().filter(p -> !p.isSilpoMatchEnabled()).toList();
+        if (!disabled.isEmpty()) {
+            List<ProductOffer> stale = offerRepository.findByProductIdIn(disabled.stream().map(Product::getId).toList())
+                    .stream().filter(o -> Boolean.TRUE.equals(o.getIsAvailable())).toList();
+            stale.forEach(o -> o.setIsAvailable(false));
+            if (!stale.isEmpty()) {
+                offerRepository.saveAll(stale);
+            }
+            products = products.stream().filter(Product::isSilpoMatchEnabled).toList();
+            if (products.isEmpty()) {
+                return new OfferSyncResult(0, true, "Пошук товарів Сільпо вимкнено для цих продуктів; використано ціни каталогу.");
+            }
+        }
         Instant attemptAt = Instant.now();
         products.forEach(p -> lastAttemptByProduct.put(p.getId(), attemptAt));
         try {

@@ -86,6 +86,15 @@ public class Product {
     @Column(name = "silpo_search_query", length = 255)
     private String silpoSearchQuery;
 
+    /** false — пропозиції Сільпо не шукаються, продукт купується упаковкою каталогу. */
+    @Column(name = "silpo_match_enabled", nullable = false)
+    @Builder.Default
+    private Boolean silpoMatchEnabled = true;
+
+    public boolean isSilpoMatchEnabled() {
+        return !Boolean.FALSE.equals(silpoMatchEnabled);
+    }
+
     public boolean isWeighted() {
         return Boolean.TRUE.equals(isWeighted);
     }

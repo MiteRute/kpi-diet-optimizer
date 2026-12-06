@@ -38,5 +38,5 @@ public class SilpoProperties {
     private long offersMaxAgeHours = 24;
 
     /** Загальний ліміт часу синхронізації перед генерацією плану, с; далі — збережені пропозиції або резерв. */
-    private long planSyncBudgetSeconds = 18;
+    private long planSyncBudgetSeconds = 10;
 }

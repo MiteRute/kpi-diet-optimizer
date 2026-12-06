@@ -41,7 +41,8 @@ class PriorityExperimentIT {
 
     /** Спільні налаштування профілю: 2100 ккал, бюджет 2500 ₴, 3 прийоми, 45 хв/день, усі типи, без виключень. */
     private static final int TARGET_KCAL = 2100;
-    private static final BigDecimal BUDGET = new BigDecimal("2500.00");
+    /** Бюджет, ₴ (можна змінити: -Dexperiment.budget=3500). */
+    private static final BigDecimal BUDGET = new BigDecimal(System.getProperty("experiment.budget", "2500.00"));
     private static final int MEALS_PER_DAY = 3;
     private static final int COOK_LIMIT = 45;
     private static final int MIN_P = 90, MAX_P = 120, MIN_F = 60, MAX_F = 75, MIN_C = 230, MAX_C = 315;
@@ -72,15 +73,25 @@ class PriorityExperimentIT {
             data = loadCatalog(conn);
         }
 
-        DietOptimizationSolver solver = new DietOptimizationSolver();
+        // Додаткові параметри: -Dexperiment.profiles=B,H  -Dexperiment.primarySec=60  -Dexperiment.runs=3
+        Set<String> onlyProfiles = Arrays.stream(System.getProperty("experiment.profiles", "").split(","))
+                .map(String::trim).filter(x -> !x.isEmpty()).collect(java.util.stream.Collectors.toSet());
+        double primarySec = Double.parseDouble(System.getProperty("experiment.primarySec", "15"));
+        int runs = Integer.parseInt(System.getProperty("experiment.runs", "1"));
+        DietOptimizationSolver solver = new DietOptimizationSolver(4, null, primarySec);
         List<String[]> rows = new ArrayList<>();
         for (Profile p : PROFILES) {
-            DietOptimizationInput input = buildInput(p, data);
-            long t0 = System.nanoTime();
-            DietOptimizationResult r = solver.solve(input);
-            double wallSec = (System.nanoTime() - t0) / 1e9;
-            rows.add(metrics(p, r, wallSec, data));
-            System.out.println("[experiment] " + String.join(" | ", rows.get(rows.size() - 1)));
+            if (!onlyProfiles.isEmpty() && !onlyProfiles.contains(p.code())) {
+                continue;
+            }
+            for (int run = 0; run < runs; run++) {
+                DietOptimizationInput input = buildInput(p, data);
+                long t0 = System.nanoTime();
+                DietOptimizationResult r = solver.solve(input);
+                double wallSec = (System.nanoTime() - t0) / 1e9;
+                rows.add(metrics(p, r, wallSec, data));
+                System.out.println("[experiment] " + String.join(" | ", rows.get(rows.size() - 1)));
+            }
         }
         writeReport(label, data, rows);
     }
@@ -218,7 +229,7 @@ class PriorityExperimentIT {
         StringBuilder md = new StringBuilder();
         md.append("# Експеримент пріоритетів A–H — ").append(label).append("\n\n");
         md.append("Дата: ").append(LocalDateTime.now().withNano(0)).append(". Дані: ").append(d.source())
-                .append(". Профіль: 2100 ккал, бюджет 2500 ₴, 3 прийоми, 45 хв/день, усі типи приготування, без виключень, без запасів. ")
+                .append(". Профіль: 2100 ккал, бюджет ").append(BUDGET.toPlainString()).append(" ₴, 3 прийоми, 45 хв/день, усі типи приготування, без виключень, без запасів. ")
                 .append("Решатель: 4 потоки, ліміт 15 с.\n\n");
         md.append("| ").append(String.join(" | ", HEADER)).append(" |\n|");
         md.append("---|".repeat(HEADER.length)).append("\n");
