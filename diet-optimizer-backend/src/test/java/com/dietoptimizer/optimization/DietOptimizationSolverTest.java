@@ -299,6 +299,9 @@ class DietOptimizationSolverTest {
                         List.of(ing(101L, 50))),   // 350g/week -> 650g perishable leftover
                 recipe(2L, "Сніданок (довготривалий із залишком)", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 10, 100,
                         List.of(ing(102L, 50))),   // 350g/week -> 650g shelf-stable leftover
+                // Repeat cap (max 4 uses/week even at variety 1) needs a 2nd recipe on the preferred product
+                recipe(5L, "Сніданок (довготривалий, варіант 2)", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 10, 100,
+                        List.of(ing(102L, 50))),
                 recipe(3L, "Обід базовий", MealType.LUNCH, PrepType.FROM_SCRATCH, 10, 100,
                         List.of(ing(103L, 50))),
                 recipe(4L, "Вечеря базова", MealType.DINNER, PrepType.FROM_SCRATCH, 10, 100,
@@ -321,10 +324,10 @@ class DietOptimizationSolverTest {
         DietOptimizationResult result = solver.solve(input);
 
         assertThat(result.status()).isEqualTo(PlanStatus.FEASIBLE);
-        // Should pick shelf-stable breakfast (recipe 2) instead of perishable leftover breakfast (recipe 1)
+        // Should pick shelf-stable breakfasts (recipes 2/5) instead of perishable leftover breakfast (recipe 1)
         assertThat(result.selectedMeals())
                 .filteredOn(m -> m.mealType() == MealType.BREAKFAST)
-                .allMatch(m -> m.recipeId().equals(2L));
+                .allMatch(m -> m.recipeId().equals(2L) || m.recipeId().equals(5L));
     }
 
     @Test
@@ -501,6 +504,9 @@ class DietOptimizationSolverTest {
                         List.of(ing(301L, 100), ing(303L, 50))),
                 recipe(2L, "Сніданок з Йогуртом Б", MealType.BREAKFAST, PrepType.READY_MADE, 5, 150,
                         List.of(ing(302L, 100), ing(303L, 50))),
+                // Repeat cap (max 4 uses/week even at variety 1) needs a 2nd recipe on the preferred product
+                recipe(5L, "Сніданок з Йогуртом А, варіант 2", MealType.BREAKFAST, PrepType.READY_MADE, 5, 150,
+                        List.of(ing(301L, 100), ing(303L, 50))),
                 recipe(3L, "Обід базовий з Йогуртом А", MealType.LUNCH, PrepType.READY_MADE, 5, 250,
                         List.of(ing(301L, 200), ing(303L, 50))),
                 recipe(4L, "Вечеря базова", MealType.DINNER, PrepType.READY_MADE, 5, 150,
@@ -574,7 +580,11 @@ class DietOptimizationSolverTest {
                 recipe(3L, "Пісний обід", MealType.LUNCH, PrepType.FROM_SCRATCH, 15, 400, List.of(ing(401L, 400))),
                 recipe(4L, "Жирний обід", MealType.LUNCH, PrepType.FROM_SCRATCH, 15, 400, List.of(ing(402L, 400))),
                 recipe(5L, "Пісна вечеря", MealType.DINNER, PrepType.FROM_SCRATCH, 15, 400, List.of(ing(401L, 400))),
-                recipe(6L, "Жирна вечеря", MealType.DINNER, PrepType.FROM_SCRATCH, 15, 400, List.of(ing(402L, 400)))
+                recipe(6L, "Жирна вечеря", MealType.DINNER, PrepType.FROM_SCRATCH, 15, 400, List.of(ing(402L, 400))),
+                // Repeat cap (max 4 uses/week) needs 2 lean recipes per meal type to keep a fully lean week possible
+                recipe(7L, "Пісний сніданок 2", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 10, 400, List.of(ing(401L, 400))),
+                recipe(8L, "Пісний обід 2", MealType.LUNCH, PrepType.FROM_SCRATCH, 15, 400, List.of(ing(401L, 400))),
+                recipe(9L, "Пісна вечеря 2", MealType.DINNER, PrepType.FROM_SCRATCH, 15, 400, List.of(ing(401L, 400)))
         );
 
         DietOptimizationInput input = new DietOptimizationInput(
@@ -607,6 +617,8 @@ class DietOptimizationSolverTest {
         List<RecipeData> recipes = List.of(
                 recipe(1L, "Сніданок SHORT", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 10, 100, List.of(ing(501L, 50))),
                 recipe(2L, "Сніданок MEDIUM", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 10, 100, List.of(ing(502L, 50))),
+                // Repeat cap (max 4 uses/week even at variety 1) needs a 2nd recipe on the preferred product
+                recipe(5L, "Сніданок MEDIUM 2", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 10, 100, List.of(ing(502L, 50))),
                 recipe(3L, "Обід", MealType.LUNCH, PrepType.FROM_SCRATCH, 10, 100, List.of(ing(503L, 50))),
                 recipe(4L, "Вечеря", MealType.DINNER, PrepType.FROM_SCRATCH, 10, 100, List.of(ing(503L, 50)))
         );
@@ -628,7 +640,7 @@ class DietOptimizationSolverTest {
         assertThat(result.status()).isEqualTo(PlanStatus.FEASIBLE);
         assertThat(result.selectedMeals())
                 .filteredOn(m -> m.mealType() == MealType.BREAKFAST)
-                .allMatch(m -> m.recipeId().equals(2L));
+                .allMatch(m -> m.recipeId().equals(2L) || m.recipeId().equals(5L));
     }
 
     @Test
@@ -868,6 +880,9 @@ class DietOptimizationSolverTest {
                 // 7 * 51g = 357g (43g leftover on breadB -> micro-leftover absorbed to 0g!)
                 recipe(2L, "Повна пачка хліба Б", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 5, 100,
                         List.of(ing(702L, 51))),
+                // Repeat cap (max 4 uses/week even at variety 1) needs a 2nd recipe on the preferred product
+                recipe(5L, "Повна пачка хліба Б, варіант 2", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 5, 100,
+                        List.of(ing(702L, 51))),
                 recipe(3L, "Обід", MealType.LUNCH, PrepType.FROM_SCRATCH, 10, 100, List.of(ing(703L, 50))),
                 recipe(4L, "Вечеря", MealType.DINNER, PrepType.FROM_SCRATCH, 10, 100, List.of(ing(703L, 50)))
         );
@@ -887,10 +902,10 @@ class DietOptimizationSolverTest {
 
         DietOptimizationResult result = solver.solve(input);
         assertThat(result.status()).isEqualTo(PlanStatus.FEASIBLE);
-        // Solver picks Recipe 2 (breadB, 43g -> auto-absorbed to 0g) instead of leaving breadA 70% empty
+        // Solver picks breadB recipes 2/5 (43g -> auto-absorbed to 0g) instead of leaving breadA 70% empty
         assertThat(result.selectedMeals())
                 .filteredOn(m -> m.mealType() == MealType.BREAKFAST)
-                .allMatch(m -> m.recipeId().equals(2L));
+                .allMatch(m -> m.recipeId().equals(2L) || m.recipeId().equals(5L));
         CartLine breadBLine = result.cartLines().stream()
                 .filter(c -> c.productId().equals(702L))
                 .findFirst()
@@ -1188,6 +1203,21 @@ class DietOptimizationSolverTest {
         Map<Long, Long> uses = result.selectedMeals().stream()
                 .collect(Collectors.groupingBy(SelectedMeal::recipeId, Collectors.counting()));
         assertThat(uses.values()).allSatisfy(n -> assertThat(n).isLessThanOrEqualTo(2L));
+    }
+
+    @Test
+    @DisplayName("priorityVariety = 1: still no recipe more than 4 times per week, the cap is reached but never exceeded")
+    void shouldCapRepeatsAtFourEvenWhenVarietyPriorityIsLowest() {
+        DietOptimizationResult result = new DietOptimizationSolver(1, 42)
+                .solve(repeatLimitInput("3000.00", 5, 1, fourRecipesPerMealType()));
+
+        assertThat(result.status()).isEqualTo(PlanStatus.FEASIBLE);
+        assertThat(result.warnings()).noneMatch(w -> "VARIETY_RELAXED".equals(w.code()));
+        Map<Long, Long> uses = result.selectedMeals().stream()
+                .collect(Collectors.groupingBy(SelectedMeal::recipeId, Collectors.counting()));
+        // cost priority 5 would repeat the cheap recipe 7 times; the cap of 4 binds but is never exceeded
+        // (which cheap recipe reaches 4 depends on package granularity, so only the maximum is asserted)
+        assertThat(uses.values().stream().mapToLong(Long::longValue).max().orElseThrow()).isEqualTo(4L);
     }
 
     @Test

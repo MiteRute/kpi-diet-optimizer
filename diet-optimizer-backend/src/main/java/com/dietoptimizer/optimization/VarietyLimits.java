@@ -1,7 +1,5 @@
 package com.dietoptimizer.optimization;
 
-import java.util.OptionalInt;
-
 /**
  * Жорсткий ліміт повторів однієї страви за тиждень залежно від пріоритету «Різноманітність».
  *
@@ -10,7 +8,7 @@ import java.util.OptionalInt;
  *       5, 4      | 2
  *        3        | 3
  *        2        | 4
- *        1        | без жорсткого ліміту (лише м'який штраф)
+ *        1        | 4
  * </pre>
  *
  * <p>Ліміт автоматично послаблюється для типу прийому їжі, якщо придатних рецептів замало:
@@ -23,13 +21,12 @@ public final class VarietyLimits {
     }
 
     /** Базовий ліміт для пріоритету 1–5; значення поза діапазоном трактуються як 3. */
-    public static OptionalInt baseLimit(int priorityVariety) {
+    public static int baseLimit(int priorityVariety) {
         int p = priorityVariety < 1 || priorityVariety > 5 ? PriorityWeights.NEUTRAL_PRIORITY : priorityVariety;
         return switch (p) {
-            case 5, 4 -> OptionalInt.of(2);
-            case 3 -> OptionalInt.of(3);
-            case 2 -> OptionalInt.of(4);
-            default -> OptionalInt.empty();
+            case 5, 4 -> 2;
+            case 3 -> 3;
+            default -> 4; // 2 і 1: навіть без пріоритету різноманітності одна страва не частіше 4 разів
         };
     }
 
@@ -38,14 +35,14 @@ public final class VarietyLimits {
      *
      * @param slotsPerWeek    кількість слотів цього типу за тиждень (наприклад, 7 обідів)
      * @param eligibleRecipes кількість придатних рецептів цього типу після фільтрів
-     * @return ліміт або empty, якщо жорсткого ліміту немає
+     * @return максимум використань одного рецепта за тиждень
      */
-    public static OptionalInt effectiveLimit(int priorityVariety, int slotsPerWeek, int eligibleRecipes) {
-        OptionalInt base = baseLimit(priorityVariety);
-        if (base.isEmpty() || eligibleRecipes <= 0) {
+    public static int effectiveLimit(int priorityVariety, int slotsPerWeek, int eligibleRecipes) {
+        int base = baseLimit(priorityVariety);
+        if (eligibleRecipes <= 0) {
             return base;
         }
         int minFeasible = (slotsPerWeek + eligibleRecipes - 1) / eligibleRecipes;
-        return OptionalInt.of(Math.max(base.getAsInt(), minFeasible));
+        return Math.max(base, minFeasible);
     }
 }

@@ -161,27 +161,25 @@ public class DietOptimizationSolver {
         // Variety must never be the only reason for INFEASIBLE: if the hard repeat limit cannot be combined
         // with budget, calorie corridor and cook time, solve again without it (soft penalties stay)
         // and tell the user why some dishes repeat more often.
-        OptionalInt baseRepeatLimit = VarietyLimits.baseLimit(input.priorityVariety());
-        if (baseRepeatLimit.isPresent()) {
-            SolveContext relaxed = buildModel(
-                    input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts, nutritionByRecipeId,
-                    true, true, true, false
+        int baseRepeatLimit = VarietyLimits.baseLimit(input.priorityVariety());
+        SolveContext relaxed = buildModel(
+                input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts, nutritionByRecipeId,
+                true, true, true, false
+        );
+        CpSolver relaxedSolver = new CpSolver();
+        configure(relaxedSolver, primaryTimeLimitSec);
+        CpSolverStatus relaxedStatus = relaxedSolver.solve(relaxed.model);
+        log.info("CP-SAT solve without hard repeat limit finished with status={}", relaxedStatus);
+        if (relaxedStatus == CpSolverStatus.OPTIMAL || relaxedStatus == CpSolverStatus.FEASIBLE) {
+            PlanWarningDto varietyWarning = new PlanWarningDto(
+                    "VARIETY_RELAXED",
+                    String.format(
+                            "Не вдалося обмежити повтори (не частіше %d разів одна страва на тиждень) разом із бюджетом, лімітом часу та калорійністю, тому деякі страви повторюються частіше. %s",
+                            baseRepeatLimit, VARIETY_SUGGESTION),
+                    null, null, null
             );
-            CpSolver relaxedSolver = new CpSolver();
-            configure(relaxedSolver, primaryTimeLimitSec);
-            CpSolverStatus relaxedStatus = relaxedSolver.solve(relaxed.model);
-            log.info("CP-SAT solve without hard repeat limit finished with status={}", relaxedStatus);
-            if (relaxedStatus == CpSolverStatus.OPTIMAL || relaxedStatus == CpSolverStatus.FEASIBLE) {
-                PlanWarningDto varietyWarning = new PlanWarningDto(
-                        "VARIETY_RELAXED",
-                        String.format(
-                                "Не вдалося обмежити повтори (не частіше %d разів одна страва на тиждень) разом із бюджетом, лімітом часу та калорійністю, тому деякі страви повторюються частіше. %s",
-                                baseRepeatLimit.getAsInt(), VARIETY_SUGGESTION),
-                        null, null, null
-                );
-                return extractFeasibleResult(input, slotTypes, relaxed, relaxedSolver, nutritionByRecipeId,
-                        List.of(varietyWarning));
-            }
+            return extractFeasibleResult(input, slotTypes, relaxed, relaxedSolver, nutritionByRecipeId,
+                    List.of(varietyWarning));
         }
 
         // Honest INFEASIBLE diagnosis (never silently under-eat by 300-600 kcal)
@@ -531,7 +529,7 @@ public class DietOptimizationSolver {
         // (a) each use of a recipe beyond 2 per week, (b) the same recipe on 2 consecutive days
         long repeatPenalty = PriorityWeights.scale(ObjectiveRates.EXTRA_REPEAT, input.priorityVariety());
         long consecutiveDayPenalty = PriorityWeights.scale(ObjectiveRates.CONSECUTIVE_DAY, input.priorityVariety());
-        Map<MealType, OptionalInt> repeatLimitByMealType = enforceRepeatLimit
+        Map<MealType, Integer> repeatLimitByMealType = enforceRepeatLimit
                 ? repeatLimits(input, slotTypes, recipesByMealType)
                 : Map.of();
         Map<Long, MealType> mealTypeByRecipeId = new HashMap<>();
@@ -561,11 +559,10 @@ public class DietOptimizationSolver {
         }
         for (Map.Entry<Long, List<BoolVar>> entry : varsByRecipeId.entrySet()) {
             List<BoolVar> usageVars = entry.getValue();
-            OptionalInt hardLimit = repeatLimitByMealType.getOrDefault(
-                    mealTypeByRecipeId.get(entry.getKey()), OptionalInt.empty());
-            if (hardLimit.isPresent() && usageVars.size() > hardLimit.getAsInt()) {
+            Integer hardLimit = repeatLimitByMealType.get(mealTypeByRecipeId.get(entry.getKey()));
+            if (hardLimit != null && usageVars.size() > hardLimit) {
                 // Hard constraint 4: recipe used at most `limit` times per week
-                model.addLessOrEqual(LinearExpr.sum(usageVars.toArray(new BoolVar[0])), hardLimit.getAsInt());
+                model.addLessOrEqual(LinearExpr.sum(usageVars.toArray(new BoolVar[0])), hardLimit);
             }
             if (usageVars.size() > 2) {
                 IntVar repeatExcess = model.newIntVar(0, usageVars.size(), "repExcess_r" + entry.getKey());
@@ -602,12 +599,12 @@ public class DietOptimizationSolver {
     }
 
     /** Effective hard repeat limit per meal type (auto-relaxed when too few eligible recipes). */
-    private static Map<MealType, OptionalInt> repeatLimits(
+    private static Map<MealType, Integer> repeatLimits(
             DietOptimizationInput input,
             List<MealType> slotTypes,
             Map<MealType, List<RecipeData>> recipesByMealType
     ) {
-        Map<MealType, OptionalInt> limits = new EnumMap<>(MealType.class);
+        Map<MealType, Integer> limits = new EnumMap<>(MealType.class);
         for (MealType mt : EnumSet.copyOf(slotTypes)) {
             int slotsPerWeek = DAYS * (int) slotTypes.stream().filter(t -> t == mt).count();
             limits.put(mt, VarietyLimits.effectiveLimit(input.priorityVariety(), slotsPerWeek, recipesByMealType.get(mt).size()));
