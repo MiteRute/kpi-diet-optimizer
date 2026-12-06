@@ -10,8 +10,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 /**
@@ -36,8 +39,45 @@ public class ProductOfferSyncService {
     /** Результат синхронізації. */
     public record OfferSyncResult(int updatedProducts, boolean usedFallback, String note) {}
 
+    /** Час останньої спроби синхронізації продукту (у т. ч. без знайдених товарів) — щоб не шукати їх щоразу. */
+    private final Map<Long, Instant> lastAttemptByProduct = new ConcurrentHashMap<>();
+
     public boolean isEnabled() {
         return silpoProperties.isEnabled();
+    }
+
+    /** Ліміт часу синхронізації під час генерації плану, с. */
+    public long planSyncBudgetSeconds() {
+        return silpoProperties.getPlanSyncBudgetSeconds();
+    }
+
+    /**
+     * Продукти, яким потрібна синхронізація перед генерацією плану: немає збережених пропозицій або найсвіжіша
+     * старша за {@code app.silpo.offers-max-age-hours}, і в межах цього вікна ще не було спроби.
+     */
+    @Transactional(readOnly = true)
+    public List<Product> productsDueForSync(List<Product> products) {
+        if (!isEnabled() || products == null || products.isEmpty()) {
+            return List.of();
+        }
+        Duration maxAge = Duration.ofHours(Math.max(1, silpoProperties.getOffersMaxAgeHours()));
+        LocalDateTime freshAfter = LocalDateTime.now().minus(maxAge);
+        Instant attemptAfter = Instant.now().minus(maxAge);
+        Map<Long, LocalDateTime> newestByProduct = new HashMap<>();
+        for (ProductOffer o : offerRepository.findByProductIdIn(products.stream().map(Product::getId).toList())) {
+            newestByProduct.merge(o.getProduct().getId(), o.getPriceUpdatedAt(),
+                    (a, b) -> a.isAfter(b) ? a : b);
+        }
+        return products.stream()
+                .filter(p -> {
+                    LocalDateTime newest = newestByProduct.get(p.getId());
+                    if (newest != null && newest.isAfter(freshAfter)) {
+                        return false;
+                    }
+                    Instant attempt = lastAttemptByProduct.get(p.getId());
+                    return attempt == null || attempt.isBefore(attemptAfter);
+                })
+                .toList();
     }
 
     @Transactional
@@ -57,6 +97,8 @@ public class ProductOfferSyncService {
                     "Файл токенів Сільпо MCP відсутній; використано збережені ціни.");
         }
 
+        Instant attemptAt = Instant.now();
+        products.forEach(p -> lastAttemptByProduct.put(p.getId(), attemptAt));
         try {
             StoreContext context = silpoMcpClient.getStoreContext();
             Map<Long, String> queryByProductId = new LinkedHashMap<>();

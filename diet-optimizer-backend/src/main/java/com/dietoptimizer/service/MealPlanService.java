@@ -8,13 +8,18 @@ import com.dietoptimizer.model.enums.PlanStatus;
 import com.dietoptimizer.model.enums.ShelfLifeCategory;
 import com.dietoptimizer.optimization.DietOptimizationInput;
 import com.dietoptimizer.optimization.DietOptimizationInput.IngredientData;
+import com.dietoptimizer.optimization.DietOptimizationInput.OfferData;
 import com.dietoptimizer.optimization.DietOptimizationInput.ProductData;
 import com.dietoptimizer.optimization.DietOptimizationInput.RecipeData;
 import com.dietoptimizer.optimization.DietOptimizationResult;
 import com.dietoptimizer.optimization.DietOptimizationResult.CartLine;
+import com.dietoptimizer.optimization.DietOptimizationResult.CartOfferLine;
 import com.dietoptimizer.optimization.DietOptimizationResult.SelectedMeal;
 import com.dietoptimizer.optimization.DietOptimizationSolver;
 import com.dietoptimizer.optimization.NutritionCalculator;
+import com.dietoptimizer.optimization.OfferSelector;
+import com.dietoptimizer.optimization.OfferSelector.Pick;
+import com.dietoptimizer.optimization.OfferSelector.Selection;
 import com.dietoptimizer.price.PriceProvider;
 import com.dietoptimizer.price.ProductOfferSyncService;
 import com.dietoptimizer.price.ProductOfferSyncService.OfferSyncResult;
@@ -33,6 +38,11 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -42,6 +52,13 @@ import java.util.stream.Collectors;
 public class MealPlanService {
 
     private static final int DAYS = 7;
+
+    /** Повідомлення про автоматичний перерахунок меню після оновлення цін. */
+    static final String REPLAN_MESSAGE =
+            "Ціни змінилися, меню перераховано, щоб вкластися в бюджет. Ручні заміни страв скинуто.";
+
+    /** Віртуальні потоки для синхронізації Сільпо з обмеженням часу під час генерації плану. */
+    private static final ExecutorService SYNC_EXECUTOR = Executors.newVirtualThreadPerTaskExecutor();
 
     private static final Comparator<ShoppingCartItemResponse> CART_ITEM_RESPONSE_COMPARATOR =
             Comparator.comparingInt((ShoppingCartItemResponse item) -> shelfLifeSortOrder(item.shelfLifeCategory()))
@@ -86,6 +103,8 @@ public class MealPlanService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Спочатку необхідно налаштувати профіль харчування"));
 
         List<Product> products = productRepository.findAllByOrderByIdAsc();
+        syncOffersWithinBudget(products);
+        OfferCatalog offerCatalog = loadOffers(products);
         List<Recipe> recipes = recipeRepository.findAllWithIngredients();
         List<PantryItem> pantryItems = pantryItemRepository.findByUserIdOrderByProductNameAsc(userId);
 
@@ -156,7 +175,8 @@ public class MealPlanService {
                 profile.getPriorityVariety(),
                 productDataList,
                 recipeDataList,
-                pantryMap
+                pantryMap,
+                offerCatalog.storeOffers()
         );
 
         DietOptimizationResult result = solver.solve(input);
@@ -226,7 +246,7 @@ public class MealPlanService {
         }
 
         for (CartLine line : result.cartLines()) {
-            plan.getCartItems().add(ShoppingCartItem.builder()
+            ShoppingCartItem cartItem = ShoppingCartItem.builder()
                     .plan(plan)
                     .product(productById.get(line.productId()))
                     .packagesToBuy(line.packagesToBuy())
@@ -235,7 +255,22 @@ public class MealPlanService {
                     .leftoverG(line.leftoverG())
                     .totalCostUah(line.totalCostUah())
                     .isPriceStale(line.isPriceStale())
-                    .build());
+                    .build();
+            for (CartOfferLine offerLine : line.offers()) {
+                cartItem.getOfferLines().add(ShoppingCartOfferLine.builder()
+                        .cartItem(cartItem)
+                        .offer(offerLine.offerId() != null ? offerCatalog.entities().get(offerLine.offerId()) : null)
+                        .title(offerLine.title())
+                        .packageSizeG(offerLine.packageSizeG())
+                        .unitPriceUah(offerLine.unitPriceUah())
+                        .oldPriceUah(offerLine.oldPriceUah())
+                        .isWeighted(offerLine.isWeighted())
+                        .packagesToBuy(offerLine.packagesToBuy())
+                        .totalCostUah(offerLine.totalCostUah())
+                        .isPriceStale(offerLine.isPriceStale())
+                        .build());
+            }
+            plan.getCartItems().add(cartItem);
         }
 
         MealPlan saved = mealPlanRepository.save(plan);
@@ -314,28 +349,7 @@ public class MealPlanService {
                 && projectedCart.totalCostUah().compareTo(profile.getMaxWeeklyBudgetUah()) > 0;
 
         List<ShoppingCartItemResponse> projectedCartResponses = projectedCart.items().stream()
-                .map(c -> {
-                    Product p = c.product();
-                    ShelfLifeCategory shelfLife = effectiveShelfLife(p);
-                    return new ShoppingCartItemResponse(
-                            null,
-                            p.getId(),
-                            p.getName(),
-                            p.getPackageSizeG(),
-                            p.getPriceUah(),
-                            c.packagesToBuy(),
-                            c.totalNeededG(),
-                            c.pantryUsedG(),
-                            c.leftoverG(),
-                            c.totalCostUah(),
-                            c.isPriceStale(),
-                            shelfLife == ShelfLifeCategory.SHORT,
-                            shelfLife,
-                            p.getDisplayUnit() != null ? p.getDisplayUnit() : "г",
-                            p.getUnitWeightG() != null && p.getUnitWeightG() > 0 ? p.getUnitWeightG() : 1,
-                            p.isWeighted()
-                    );
-                })
+                .map(c -> toCartItemResponse(toCartItem(null, c, projectedCart.offerEntities())))
                 .sorted(CART_ITEM_RESPONSE_COMPARATOR)
                 .toList();
 
@@ -417,16 +431,7 @@ public class MealPlanService {
         plan.getCartItems().clear();
         List<String> staleProductNames = new ArrayList<>();
         for (CalculatedCartLine line : recalculated.items()) {
-            plan.getCartItems().add(ShoppingCartItem.builder()
-                    .plan(plan)
-                    .product(line.product())
-                    .packagesToBuy(line.packagesToBuy())
-                    .totalNeededG(line.totalNeededG())
-                    .pantryUsedG(line.pantryUsedG())
-                    .leftoverG(line.leftoverG())
-                    .totalCostUah(line.totalCostUah())
-                    .isPriceStale(line.isPriceStale())
-                    .build());
+            plan.getCartItems().add(toCartItem(plan, line, recalculated.offerEntities()));
 
             if (line.isPriceStale() && line.packagesToBuy() > 0) {
                 staleProductNames.add(line.product().getName());
@@ -460,6 +465,12 @@ public class MealPlanService {
         return toPlanResponse(saved, null);
     }
 
+    /**
+     * «Оновити ціни»: синхронізує пропозиції продуктів кошика й заново підбирає упаковки ({@link OfferSelector})
+     * для тих самих потреб — меню не змінюється. Якщо нова вартість перевищує бюджет, меню тижня
+     * перераховується ({@link #generatePlan}); ручні заміни страв при цьому скидаються. Якщо перерахувати
+     * в межах бюджету не вдалося — лишається старий план із попередженням BUDGET_EXCEEDED.
+     */
     @Transactional
     public RefreshPricesResponse refreshCartPrices(Long userId, Long planId) {
         MealPlan plan = getOwnedPlan(userId, planId);
@@ -472,28 +483,68 @@ public class MealPlanService {
                 .toList();
 
         OfferSyncResult refreshResult = offerSyncService.syncOffers(cartProducts);
+        OfferCatalog offerCatalog = loadOffers(cartProducts);
 
+        // Спершу лише рахуємо новий підбір, план змінюємо після перевірки бюджету
+        Map<ShoppingCartItem, CalculatedCartLine> newLines = new LinkedHashMap<>();
         BigDecimal newTotal = BigDecimal.ZERO;
-        boolean hasStaleItems = false;
-
+        List<String> packageChanges = new ArrayList<>();
         for (ShoppingCartItem cartItem : plan.getCartItems()) {
             Product product = cartItem.getProduct();
-            BigDecimal lineCost = product.getPriceUah()
-                    .multiply(BigDecimal.valueOf(cartItem.getPackagesToBuy()))
-                    .setScale(2, RoundingMode.HALF_UP);
-            boolean stale = priceProvider.isPriceStale(product);
-            cartItem.setTotalCostUah(lineCost);
-            cartItem.setIsPriceStale(stale);
-            newTotal = newTotal.add(lineCost);
-            if (stale && cartItem.getPackagesToBuy() > 0) {
-                hasStaleItems = true;
+            int needed = cartItem.getTotalNeededG() != null ? cartItem.getTotalNeededG() : 0;
+            int pantryUsed = cartItem.getPantryUsedG() != null ? cartItem.getPantryUsedG() : 0;
+            CalculatedCartLine line = calculateLine(product, needed, pantryUsed, offerCatalog);
+            newLines.put(cartItem, line);
+            newTotal = newTotal.add(line.totalCostUah());
+
+            String before = describePackages(storedOfferLines(cartItem));
+            String after = describePackages(line.picks().stream()
+                    .map(pick -> new PackageCount(pick.offer().packageSizeG(), pick.packages()))
+                    .toList());
+            if (!before.equals(after)) {
+                packageChanges.add(product.getName() + ": " + before + " → " + after);
             }
         }
         newTotal = newTotal.setScale(2, RoundingMode.HALF_UP);
-        plan.setTotalCostUah(newTotal);
 
         BigDecimal maxBudget = profile != null ? profile.getMaxWeeklyBudgetUah() : null;
         boolean exceedsBudget = maxBudget != null && newTotal.compareTo(maxBudget) > 0;
+
+        boolean replanFailed = false;
+        if (exceedsBudget) {
+            // Ціни зросли понад бюджет — перераховуємо меню того ж тижня
+            MealPlanResponse replannedPlan = generatePlan(userId, plan.getStartDate());
+            if (replannedPlan.status() != PlanStatus.INFEASIBLE && replannedPlan.id() != null) {
+                log.info("Refresh prices: cart {} UAH exceeds budget {} UAH -> plan {} regenerated ({} UAH)",
+                        newTotal, maxBudget, replannedPlan.id(), replannedPlan.totalCostUah());
+                BigDecimal replannedTotal = replannedPlan.totalCostUah();
+                return new RefreshPricesResponse(
+                        replannedPlan.id(),
+                        previousTotal,
+                        replannedTotal,
+                        replannedTotal.subtract(previousTotal).setScale(2, RoundingMode.HALF_UP),
+                        maxBudget,
+                        replannedTotal.compareTo(maxBudget) > 0,
+                        refreshResult.usedFallback(),
+                        REPLAN_MESSAGE,
+                        replannedPlan.shoppingCart(),
+                        List.of(),
+                        true,
+                        REPLAN_MESSAGE,
+                        replannedPlan
+                );
+            }
+            replanFailed = true;
+        }
+
+        boolean hasStaleItems = false;
+        for (Map.Entry<ShoppingCartItem, CalculatedCartLine> e : newLines.entrySet()) {
+            applyLine(e.getKey(), e.getValue(), offerCatalog.entities());
+            if (e.getValue().isPriceStale() && e.getValue().packagesToBuy() > 0) {
+                hasStaleItems = true;
+            }
+        }
+        plan.setTotalCostUah(newTotal);
 
         List<PlanWarningDto> warnings = deserializeWarnings(plan.getWarningsJson()).stream()
                 .filter(w -> !"STALE_PRICE".equals(w.code()) && !"BUDGET_EXCEEDED".equals(w.code()))
@@ -515,6 +566,9 @@ public class MealPlanService {
                     "Оновлена вартість кошика (%s ₴) перевищує ваш тижневий бюджет (%s ₴) на %s ₴.",
                     newTotal, maxBudget, newTotal.subtract(maxBudget).setScale(2, RoundingMode.HALF_UP)
             );
+            if (replanFailed) {
+                warningMessage += " Перерахувати меню в межах бюджету не вдалося.";
+            }
             warnings.add(new PlanWarningDto("BUDGET_EXCEEDED", warningMessage, null, null, null));
         } else if (refreshResult.usedFallback() && hasStaleItems) {
             warningMessage = "Джерело актуальних цін тимчасово недоступне; локальний знімок містить ціни старіші за 7 днів.";
@@ -537,7 +591,11 @@ public class MealPlanService {
                 exceedsBudget,
                 refreshResult.usedFallback(),
                 warningMessage,
-                cartResponses
+                cartResponses,
+                packageChanges,
+                false,
+                null,
+                null
         );
     }
 
@@ -698,6 +756,7 @@ public class MealPlanService {
             }
         }
 
+        OfferCatalog offerCatalog = loadOffers(productById.values());
         List<CalculatedCartLine> lines = new ArrayList<>();
         BigDecimal totalCost = BigDecimal.ZERO;
         int totalLeftover = 0;
@@ -709,31 +768,166 @@ public class MealPlanService {
             int totalNeeded = neededByProductId.get(prodId);
             int pantryAvailable = Math.max(0, pantryMap.getOrDefault(prodId, 0));
             int pantryUsed = Math.min(totalNeeded, pantryAvailable);
-            int deficit = totalNeeded - pantryUsed;
-            int packagesToBuy = deficit == 0 ? 0 : (deficit + prod.getPackageSizeG() - 1) / prod.getPackageSizeG();
-            int leftover = packagesToBuy * prod.getPackageSizeG() + pantryUsed - totalNeeded;
-            BigDecimal lineCost = prod.getPriceUah()
-                    .multiply(BigDecimal.valueOf(packagesToBuy))
-                    .setScale(2, RoundingMode.HALF_UP);
+            CalculatedCartLine line = calculateLine(prod, totalNeeded, pantryUsed, offerCatalog);
 
-            totalCost = totalCost.add(lineCost);
-            totalLeftover += leftover;
+            totalCost = totalCost.add(line.totalCostUah());
+            totalLeftover += line.leftoverG();
             if (effectiveShelfLife(prod) == ShelfLifeCategory.SHORT) {
-                perishableLeftover += leftover;
+                perishableLeftover += line.leftoverG();
             }
-
-            lines.add(new CalculatedCartLine(
-                    prod,
-                    packagesToBuy,
-                    totalNeeded,
-                    pantryUsed,
-                    leftover,
-                    lineCost,
-                    priceProvider.isPriceStale(prod)
-            ));
+            lines.add(line);
         }
 
-        return new CartCalculation(totalCost.setScale(2, RoundingMode.HALF_UP), totalLeftover, perishableLeftover, lines);
+        return new CartCalculation(totalCost.setScale(2, RoundingMode.HALF_UP), totalLeftover, perishableLeftover,
+                lines, offerCatalog.entities());
+    }
+
+    /** Підбір упаковок для дефіциту продукту тим самим складеним критерієм, що й у решателі. */
+    private CalculatedCartLine calculateLine(Product prod, int totalNeeded, int pantryUsed, OfferCatalog offerCatalog) {
+        int deficit = Math.max(0, totalNeeded - pantryUsed);
+        Selection selection = OfferSelector.selectCheapest(deficit, offersFor(offerCatalog, prod),
+                effectiveShelfLife(prod), prod.getDisplayUnit() != null ? prod.getDisplayUnit() : "г");
+        int leftover = selection.purchasedG() + pantryUsed - totalNeeded;
+        boolean stale = selection.picks().isEmpty()
+                ? priceProvider.isPriceStale(prod)
+                : selection.picks().stream().anyMatch(pick -> pick.offer().isPriceStale());
+        return new CalculatedCartLine(prod, selection.packages(), totalNeeded, pantryUsed, Math.max(0, leftover),
+                selection.costUah(), stale, selection.purchasedG(), selection.picks());
+    }
+
+    /** Новий рядок кошика з розрахунку (plan = null — лише для попереднього перегляду). */
+    private ShoppingCartItem toCartItem(MealPlan plan, CalculatedCartLine line, Map<Long, ProductOffer> offerEntities) {
+        ShoppingCartItem item = ShoppingCartItem.builder()
+                .plan(plan)
+                .product(line.product())
+                .build();
+        applyLine(item, line, offerEntities);
+        return item;
+    }
+
+    /** Записує в рядок кошика підбір упаковок і знімки куплених пропозицій. */
+    private void applyLine(ShoppingCartItem item, CalculatedCartLine line, Map<Long, ProductOffer> offerEntities) {
+        item.setPackagesToBuy(line.packagesToBuy());
+        item.setTotalNeededG(line.totalNeededG());
+        item.setPantryUsedG(line.pantryUsedG());
+        item.setLeftoverG(line.leftoverG());
+        item.setTotalCostUah(line.totalCostUah());
+        item.setIsPriceStale(line.isPriceStale());
+        item.getOfferLines().clear();
+        for (Pick pick : line.picks()) {
+            OfferData o = pick.offer();
+            item.getOfferLines().add(ShoppingCartOfferLine.builder()
+                    .cartItem(item)
+                    .offer(o.offerId() != null ? offerEntities.get(o.offerId()) : null)
+                    .title(o.title())
+                    .packageSizeG(o.packageSizeG())
+                    .unitPriceUah(o.priceUah())
+                    .oldPriceUah(o.oldPriceUah())
+                    .isWeighted(o.isWeighted())
+                    .packagesToBuy(pick.packages())
+                    .totalCostUah(pick.costUah())
+                    .isPriceStale(o.isPriceStale())
+                    .build());
+        }
+    }
+
+    /**
+     * Синхронізація пропозицій перед генерацією плану: лише продукти без пропозицій або з пропозиціями,
+     * старшими за {@code offers-max-age-hours}. Загальний ліміт — {@code plan-sync-budget-seconds}; після нього
+     * генерація йде на збережених пропозиціях або резерві каталогу (синхронізація дописує результат у фоні).
+     */
+    private void syncOffersWithinBudget(List<Product> products) {
+        if (!offerSyncService.isEnabled()) {
+            return;
+        }
+        List<Product> due = offerSyncService.productsDueForSync(products);
+        if (due == null || due.isEmpty()) {
+            return;
+        }
+        long budgetSec = Math.max(1, offerSyncService.planSyncBudgetSeconds());
+        long started = System.nanoTime();
+        CompletableFuture<OfferSyncResult> future =
+                CompletableFuture.supplyAsync(() -> offerSyncService.syncOffers(due), SYNC_EXECUTOR);
+        try {
+            OfferSyncResult r = future.get(budgetSec, TimeUnit.SECONDS);
+            log.info("Plan generation: Silpo offer sync for {} product(s) took {} ms ({})",
+                    due.size(), (System.nanoTime() - started) / 1_000_000, r != null ? r.note() : "-");
+        } catch (TimeoutException e) {
+            log.warn("Plan generation: Silpo offer sync exceeded {} s for {} product(s); using stored offers / catalog",
+                    budgetSec, due.size());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception e) {
+            log.warn("Plan generation: Silpo offer sync failed ({}); using stored offers / catalog", e.getMessage());
+        }
+    }
+
+    /**
+     * Доступні пропозиції магазину для продуктів. Продукт без них купується резервною упаковкою каталогу
+     * ({@code products.package_size_g / price_uah}, див. {@link #offersFor}).
+     */
+    private OfferCatalog loadOffers(Collection<Product> products) {
+        Map<Long, Product> byId = new LinkedHashMap<>();
+        products.forEach(p -> byId.put(p.getId(), p));
+        List<ProductOffer> entities = byId.isEmpty()
+                ? List.of()
+                : productOfferRepository.findByProductIdInAndIsAvailableTrue(byId.keySet());
+        Map<Long, List<OfferData>> byProduct = new HashMap<>();
+        Map<Long, ProductOffer> entityById = new HashMap<>();
+        for (ProductOffer o : entities == null ? List.<ProductOffer>of() : entities) {
+            if (o.getPackageSizeG() == null || o.getPackageSizeG() <= 0
+                    || o.getPriceUah() == null || o.getPriceUah().signum() <= 0) {
+                continue;
+            }
+            Long productId = o.getProduct().getId();
+            entityById.put(o.getId(), o);
+            byProduct.computeIfAbsent(productId, k -> new ArrayList<>()).add(new OfferData(
+                    o.getId(), productId, o.getTitle(), o.getPackageSizeG(), o.getPriceUah(), o.getOldPriceUah(),
+                    Boolean.TRUE.equals(o.getIsWeighted()), priceProvider.isStale(o.getPriceUpdatedAt()), false));
+        }
+        return new OfferCatalog(byProduct, entityById);
+    }
+
+    private List<OfferData> offersFor(OfferCatalog catalog, Product p) {
+        List<OfferData> offers = catalog.byProduct().get(p.getId());
+        if (offers != null && !offers.isEmpty()) {
+            return offers;
+        }
+        // Резервна пропозиція каталогу для продукту без пропозицій магазину
+        return List.of(new OfferData(null, p.getId(), p.getName(), p.getPackageSizeG(), p.getPriceUah(), null,
+                p.isWeighted(), priceProvider.isPriceStale(p), true));
+    }
+
+    /** Збережені упаковки рядка кошика; для старих планів без знімків — упаковки каталогу. */
+    private static List<PackageCount> storedOfferLines(ShoppingCartItem item) {
+        if (!item.getOfferLines().isEmpty()) {
+            return item.getOfferLines().stream()
+                    .map(l -> new PackageCount(l.getPackageSizeG(), l.getPackagesToBuy()))
+                    .toList();
+        }
+        int packages = item.getPackagesToBuy() != null ? item.getPackagesToBuy() : 0;
+        return packages > 0
+                ? List.of(new PackageCount(item.getProduct().getPackageSizeG(), packages))
+                : List.of();
+    }
+
+    /** «1000 г × 2 + 750 г × 1»; без покупки — «не купуємо». */
+    private static String describePackages(List<PackageCount> packages) {
+        List<PackageCount> bought = packages.stream().filter(p -> p.count() > 0)
+                .sorted(Comparator.comparingInt(PackageCount::sizeG).reversed()).toList();
+        if (bought.isEmpty()) {
+            return "не купуємо";
+        }
+        return bought.stream().map(p -> p.sizeG() + " г × " + p.count()).collect(Collectors.joining(" + "));
+    }
+
+    private record PackageCount(int sizeG, int count) {}
+
+    /** Пропозиції магазину з БД (без резерву каталогу) і їхні сутності за id. */
+    private record OfferCatalog(Map<Long, List<OfferData>> byProduct, Map<Long, ProductOffer> entities) {
+        List<OfferData> storeOffers() {
+            return byProduct.values().stream().flatMap(List::stream).toList();
+        }
     }
 
     private MealPlanResponse toPlanResponse(MealPlan plan, InfeasibilityReportDto infeasibilityReport) {
@@ -865,13 +1059,42 @@ public class MealPlanService {
     private ShoppingCartItemResponse toCartItemResponse(ShoppingCartItem c) {
         Product p = c.getProduct();
         ShelfLifeCategory shelfLife = effectiveShelfLife(p);
+        int packages = c.getPackagesToBuy() != null ? c.getPackagesToBuy() : 0;
+        List<CartOfferLineResponse> offers;
+        if (!c.getOfferLines().isEmpty()) {
+            offers = c.getOfferLines().stream()
+                    .map(l -> new CartOfferLineResponse(
+                            l.getOffer() != null ? l.getOffer().getId() : null,
+                            l.getTitle(),
+                            l.getPackageSizeG(),
+                            l.getUnitPriceUah(),
+                            l.getOldPriceUah(),
+                            l.getOldPriceUah() != null && l.getOldPriceUah().compareTo(l.getUnitPriceUah()) > 0,
+                            l.getPackagesToBuy(),
+                            l.getTotalCostUah(),
+                            Boolean.TRUE.equals(l.getIsPriceStale()),
+                            Boolean.TRUE.equals(l.getIsWeighted())))
+                    .toList();
+        } else if (packages > 0) {
+            // Старий план без знімків пропозицій — одна упаковка каталогу
+            offers = List.of(new CartOfferLineResponse(null, p.getName(), p.getPackageSizeG(), p.getPriceUah(), null,
+                    false, packages, c.getTotalCostUah(), Boolean.TRUE.equals(c.getIsPriceStale()), p.isWeighted()));
+        } else {
+            offers = List.of();
+        }
+        int purchasedG = offers.stream().mapToInt(o -> o.packageSizeG() * o.packagesToBuy()).sum();
+        // Старі поля: одна пропозиція — з неї; кілька — null; нічого не куплено — упаковка каталогу
+        Integer packageSizeG = offers.size() > 1 ? null
+                : offers.size() == 1 ? Integer.valueOf(offers.get(0).packageSizeG()) : p.getPackageSizeG();
+        BigDecimal unitPriceUah = offers.size() > 1 ? null
+                : offers.size() == 1 ? offers.get(0).unitPriceUah() : p.getPriceUah();
         return new ShoppingCartItemResponse(
                 c.getId(),
                 p.getId(),
                 p.getName(),
-                p.getPackageSizeG(),
-                p.getPriceUah(),
-                c.getPackagesToBuy(),
+                packageSizeG,
+                unitPriceUah,
+                packages,
                 c.getTotalNeededG(),
                 c.getPantryUsedG(),
                 c.getLeftoverG(),
@@ -881,7 +1104,9 @@ public class MealPlanService {
                 shelfLife,
                 p.getDisplayUnit() != null ? p.getDisplayUnit() : "г",
                 p.getUnitWeightG() != null && p.getUnitWeightG() > 0 ? p.getUnitWeightG() : 1,
-                p.isWeighted()
+                p.isWeighted(),
+                purchasedG,
+                offers
         );
     }
 
@@ -937,13 +1162,16 @@ public class MealPlanService {
             int pantryUsedG,
             int leftoverG,
             BigDecimal totalCostUah,
-            boolean isPriceStale
+            boolean isPriceStale,
+            int purchasedG,
+            List<Pick> picks
     ) {}
 
     private record CartCalculation(
             BigDecimal totalCostUah,
             int totalLeftoverG,
             int perishableLeftoverG,
-            List<CalculatedCartLine> items
+            List<CalculatedCartLine> items,
+            Map<Long, ProductOffer> offerEntities
     ) {}
 }

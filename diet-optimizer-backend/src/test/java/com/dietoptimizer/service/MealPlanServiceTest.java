@@ -3,6 +3,7 @@ package com.dietoptimizer.service;
 import com.dietoptimizer.dto.plan.CarryOverLeftoversResponse;
 import com.dietoptimizer.dto.plan.InfeasibilityReportDto;
 import com.dietoptimizer.dto.plan.MealPlanResponse;
+import com.dietoptimizer.dto.plan.RefreshPricesResponse;
 import com.dietoptimizer.dto.profile.ProfileRequest;
 import com.dietoptimizer.model.*;
 import com.dietoptimizer.model.enums.MealType;
@@ -16,6 +17,7 @@ import com.dietoptimizer.optimization.DietOptimizationSolver;
 import com.dietoptimizer.optimization.NutritionCalculator;
 import com.dietoptimizer.price.PriceProvider;
 import com.dietoptimizer.price.ProductOfferSyncService;
+import com.dietoptimizer.price.ProductOfferSyncService.OfferSyncResult;
 import com.dietoptimizer.repository.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -501,5 +503,130 @@ class MealPlanServiceTest {
         PantryService pantryService = new PantryService(pantryItemRepository, productRepository, userRepository);
         pantryService.clearPantry(1L);
         verify(pantryItemRepository).deleteByUserId(1L);
+    }
+
+    // ---------- Оновлення цін: підбір пропозицій і автоперерахунок ----------
+
+    /** План: вівсянка щодня (7 × 100 г = 700 г), у кошику 1 упаковка каталогу 800 г за 39.90 ₴. */
+    private MealPlan oatsPlan() {
+        MealPlan plan = MealPlan.builder()
+                .id(20L).user(user).startDate(PlanWeek.resolveStart(LocalDate.now(), LocalDate.now()))
+                .status(PlanStatus.FEASIBLE).totalCostUah(new BigDecimal("39.90"))
+                .budgetLimitUah(profile.getMaxWeeklyBudgetUah())
+                .build();
+        for (int d = 1; d <= 7; d++) {
+            plan.getItems().add(MealPlanItem.builder().id(100L + d).plan(plan).dayOfWeek(d)
+                    .mealType(MealType.BREAKFAST).slotIndex(0).recipe(breakfastRecipe).build());
+        }
+        plan.getCartItems().add(ShoppingCartItem.builder().id(30L).plan(plan).product(oats)
+                .packagesToBuy(1).totalNeededG(700).pantryUsedG(0).leftoverG(100)
+                .totalCostUah(new BigDecimal("39.90")).isPriceStale(false).build());
+        return plan;
+    }
+
+    private ProductOffer oatsOffer(long id, String title, int size, String price) {
+        return ProductOffer.builder().id(id).product(oats).silpoExternalId(id).title(title)
+                .packageSizeG(size).priceUah(new BigDecimal(price)).isAvailable(true)
+                .priceUpdatedAt(LocalDateTime.now()).build();
+    }
+
+    @Test
+    @DisplayName("Refresh: offers are re-selected for the same needs, menu stays, package changes are listed")
+    void refreshReselectsPackagesWithoutChangingMenu() {
+        MealPlan plan = oatsPlan();
+        when(mealPlanRepository.findByIdAndUserId(20L, 1L)).thenReturn(Optional.of(plan));
+        when(profileRepository.findByUserId(1L)).thenReturn(Optional.of(profile));
+        when(offerSyncService.syncOffers(any())).thenReturn(new OfferSyncResult(1, false, "ok"));
+        when(productOfferRepository.findByProductIdInAndIsAvailableTrue(any()))
+                .thenReturn(List.of(oatsOffer(501L, "Пластівці вівсяні Х 400 г", 400, "15.00")));
+
+        RefreshPricesResponse r = mealPlanService.refreshCartPrices(1L, 20L);
+
+        assertThat(r.replanned()).isFalse();
+        assertThat(r.plan()).isNull();
+        assertThat(r.newTotalCostUah()).isEqualByComparingTo("30.00");
+        assertThat(r.packageChanges()).containsExactly("Вівсяні пластівці: 800 г × 1 → 400 г × 2");
+        assertThat(r.shoppingCart()).hasSize(1);
+        var line = r.shoppingCart().get(0);
+        assertThat(line.purchasedG()).isEqualTo(800);
+        assertThat(line.leftoverG()).isEqualTo(100);
+        assertThat(line.offers()).hasSize(1);
+        assertThat(line.offers().get(0).title()).isEqualTo("Пластівці вівсяні Х 400 г");
+        assertThat(line.offers().get(0).packagesToBuy()).isEqualTo(2);
+        // Меню не змінено, решатель не викликався
+        assertThat(plan.getItems()).allMatch(i -> i.getRecipe() == breakfastRecipe);
+        assertThat(plan.getCartItems().get(0).getOfferLines()).hasSize(1);
+        verify(solver, never()).solve(any());
+        verify(mealPlanRepository).save(plan);
+    }
+
+    @Test
+    @DisplayName("Refresh: prices above budget -> the week is re-planned within budget, manual swaps reset")
+    void refreshOverBudgetReplans() {
+        MealPlan plan = oatsPlan();
+        when(mealPlanRepository.findByIdAndUserId(20L, 1L)).thenReturn(Optional.of(plan));
+        when(profileRepository.findByUserId(1L)).thenReturn(Optional.of(profile));
+        when(offerSyncService.syncOffers(any())).thenReturn(new OfferSyncResult(1, false, "ok"));
+        // Ціна зросла: 2 × 400 г по 950 ₴ = 1900 ₴ > бюджету 1800 ₴
+        when(productOfferRepository.findByProductIdInAndIsAvailableTrue(any()))
+                .thenReturn(List.of(oatsOffer(501L, "Пластівці вівсяні Х 400 г", 400, "950.00")));
+        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(productRepository.findAllByOrderByIdAsc()).thenReturn(List.of(oats));
+        when(recipeRepository.findAllWithIngredients()).thenReturn(List.of(breakfastRecipe));
+        when(pantryItemRepository.findByUserIdOrderByProductNameAsc(1L)).thenReturn(List.of());
+        when(mealPlanRepository.findByUserIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(plan));
+        List<SelectedMeal> meals = new ArrayList<>();
+        for (int d = 1; d <= 7; d++) {
+            meals.add(new SelectedMeal(d, MealType.BREAKFAST, 0, 1L, Map.of()));
+        }
+        when(solver.solve(any())).thenReturn(new DietOptimizationResult(
+                PlanStatus.FEASIBLE, new BigDecimal("1500.00"), new BigDecimal("331.00"), new BigDecimal("12.30"),
+                new BigDecimal("6.20"), new BigDecimal("61.80"), new BigDecimal("10.60"), new BigDecimal("28"),
+                new BigDecimal("303.00"), 70, meals,
+                List.of(new CartLine(14L, 1, 700, 0, 100, new BigDecimal("1500.00"), false, false, ShelfLifeCategory.LONG)),
+                List.of(), null));
+        when(mealPlanRepository.save(any(MealPlan.class))).thenAnswer(inv -> {
+            MealPlan p = inv.getArgument(0);
+            p.setId(21L);
+            return p;
+        });
+
+        RefreshPricesResponse r = mealPlanService.refreshCartPrices(1L, 20L);
+
+        assertThat(r.replanned()).isTrue();
+        assertThat(r.replanMessage()).isEqualTo(MealPlanService.REPLAN_MESSAGE).contains("Ручні заміни страв скинуто");
+        assertThat(r.planId()).isEqualTo(21L);
+        assertThat(r.plan()).isNotNull();
+        assertThat(r.plan().id()).isEqualTo(21L);
+        assertThat(r.newTotalCostUah()).isEqualByComparingTo("1500.00");
+        assertThat(r.exceedsBudget()).isFalse();
+        verify(mealPlanRepository).deleteAll(List.of(plan));
+    }
+
+    @Test
+    @DisplayName("Refresh: over budget and re-planning is infeasible -> old plan kept with BUDGET_EXCEEDED")
+    void refreshOverBudgetInfeasibleKeepsPlan() {
+        MealPlan plan = oatsPlan();
+        when(mealPlanRepository.findByIdAndUserId(20L, 1L)).thenReturn(Optional.of(plan));
+        when(profileRepository.findByUserId(1L)).thenReturn(Optional.of(profile));
+        when(offerSyncService.syncOffers(any())).thenReturn(new OfferSyncResult(1, false, "ok"));
+        when(productOfferRepository.findByProductIdInAndIsAvailableTrue(any()))
+                .thenReturn(List.of(oatsOffer(501L, "Пластівці вівсяні Х 400 г", 400, "950.00")));
+        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(productRepository.findAllByOrderByIdAsc()).thenReturn(List.of(oats));
+        when(recipeRepository.findAllWithIngredients()).thenReturn(List.of(breakfastRecipe));
+        when(pantryItemRepository.findByUserIdOrderByProductNameAsc(1L)).thenReturn(List.of());
+        when(solver.solve(any())).thenReturn(DietOptimizationResult.infeasible(new InfeasibilityReportDto(
+                "Бюджету недостатньо", new BigDecimal("1900.00"), new BigDecimal("1800.00"), List.of(), List.of())));
+
+        RefreshPricesResponse r = mealPlanService.refreshCartPrices(1L, 20L);
+
+        assertThat(r.replanned()).isFalse();
+        assertThat(r.planId()).isEqualTo(20L);
+        assertThat(r.exceedsBudget()).isTrue();
+        assertThat(r.newTotalCostUah()).isEqualByComparingTo("1900.00");
+        assertThat(r.warning()).contains("перевищує").contains("не вдалося");
+        assertThat(plan.getWarningsJson()).contains("BUDGET_EXCEEDED");
+        verify(mealPlanRepository, never()).deleteAll(any());
     }
 }
