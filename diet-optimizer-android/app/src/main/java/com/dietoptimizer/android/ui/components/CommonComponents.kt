@@ -403,8 +403,10 @@ fun PrioritySliderItem(
                 thumbColor = DietColors.PrimaryGreen,
                 activeTrackColor = DietColors.PrimaryGreen,
                 inactiveTrackColor = DietColors.MacroTrack,
+                // Усі 5 поділок видимі: білі на активній частині, напівпрозорі зелені на неактивній
+                // (раніше колір неактивних поділок збігався з треком #E6EAE4, і поділка «4» зникала)
                 activeTickColor = Color.White,
-                inactiveTickColor = DietColors.CardBorder
+                inactiveTickColor = DietColors.PrimaryGreen.copy(alpha = 0.45f)
             )
         )
     }
