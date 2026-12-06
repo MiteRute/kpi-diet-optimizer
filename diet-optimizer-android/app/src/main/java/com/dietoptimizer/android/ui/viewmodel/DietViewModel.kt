@@ -8,6 +8,8 @@ import com.dietoptimizer.android.data.repository.DietRepository
 import com.dietoptimizer.android.data.repository.EmailNotVerifiedException
 import com.dietoptimizer.android.data.repository.SessionExpiredException
 import com.dietoptimizer.android.data.repository.VerificationLockedException
+import com.dietoptimizer.android.ui.components.formatPlanDateRange
+import com.dietoptimizer.android.ui.components.parseIsoDateOrNull
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -591,30 +593,7 @@ class DietViewModel(
             val savedProfile = profileUpdate.getOrThrow()
             _uiState.update { it.copy(profile = savedProfile, profileDraft = ProfileDraft.fromResponse(savedProfile)) }
 
-            repository.generatePlan()
-                .onSuccess { plan ->
-                    val history = repository.getPlans().getOrDefault(_uiState.value.planHistory)
-                    if (!_uiState.value.isLoggedIn) return@onSuccess
-                    _uiState.update {
-                        it.copy(
-                            isGeneratingPlan = false,
-                            activePlan = plan,
-                            planHistory = history,
-                            selectedDayOfWeek = 1,
-                            infoMessage = if (plan.status == PlanStatus.FEASIBLE) {
-                                "План харчування на 7 днів успішно складено"
-                            } else null
-                        )
-                    }
-                    onResult(plan.status)
-                }
-                .onFailure { err ->
-                    handleAuthenticatedFailure(err) { msg ->
-                        _uiState.update {
-                            it.copy(isGeneratingPlan = false, errorMessage = msg)
-                        }
-                    }
-                }
+            requestPlanGeneration(onResult)
         }
     }
 
@@ -622,32 +601,47 @@ class DietViewModel(
         if (_uiState.value.isGeneratingPlan) return
         viewModelScope.launch {
             _uiState.update { it.copy(isGeneratingPlan = true, errorMessage = null, lastRefreshPricesResponse = null) }
-            val todayIso = LocalDate.now().toString()
-            repository.generatePlan(startDate = todayIso)
-                .onSuccess { plan ->
-                    val history = repository.getPlans().getOrDefault(_uiState.value.planHistory)
-                    if (!_uiState.value.isLoggedIn) return@onSuccess
-                    _uiState.update {
-                        it.copy(
-                            isGeneratingPlan = false,
-                            activePlan = plan,
-                            planHistory = history,
-                            selectedDayOfWeek = 1,
-                            infoMessage = if (plan.status == PlanStatus.FEASIBLE) {
-                                "План харчування на поточний тиждень успішно складено"
-                            } else null
-                        )
-                    }
-                    onResult?.invoke(plan.status)
-                }
-                .onFailure { err ->
-                    handleAuthenticatedFailure(err) { msg ->
-                        _uiState.update {
-                            it.copy(isGeneratingPlan = false, errorMessage = msg)
-                        }
-                    }
-                }
+            requestPlanGeneration { status -> onResult?.invoke(status) }
         }
+    }
+
+    /**
+     * Спільна генерація плану для «Скласти меню» в профілі та банера в меню. Дату не передаємо:
+     * сервер сам обирає тиждень (понеділок–неділя; у суботу й неділю — наступний тиждень).
+     * Після успіху активним стає саме щойно створений план, тож меню, кошик і підсумок показують його тиждень.
+     */
+    private suspend fun requestPlanGeneration(onResult: (PlanStatus) -> Unit) {
+        repository.generatePlan()
+            .onSuccess { plan ->
+                val history = repository.getPlans().getOrDefault(_uiState.value.planHistory)
+                if (!_uiState.value.isLoggedIn) return@onSuccess
+                _uiState.update {
+                    it.copy(
+                        isGeneratingPlan = false,
+                        activePlan = plan,
+                        planHistory = history,
+                        selectedDayOfWeek = initialDayFor(plan.startDate),
+                        infoMessage = if (plan.status == PlanStatus.FEASIBLE) {
+                            "План харчування на ${formatPlanDateRange(plan.startDate)} успішно складено"
+                        } else null
+                    )
+                }
+                onResult(plan.status)
+            }
+            .onFailure { err ->
+                handleAuthenticatedFailure(err) { msg ->
+                    _uiState.update {
+                        it.copy(isGeneratingPlan = false, errorMessage = msg)
+                    }
+                }
+            }
+    }
+
+    /** День плану, який показати першим: сьогоднішній, якщо план його охоплює, інакше понеділок. */
+    private fun initialDayFor(startDateIso: String?): Int {
+        val start = parseIsoDateOrNull(startDateIso) ?: return 1
+        val diff = java.time.temporal.ChronoUnit.DAYS.between(start, LocalDate.now()).toInt() + 1
+        return if (diff in 1..7) diff else 1
     }
 
     fun selectDay(dayOfWeek: Int) {

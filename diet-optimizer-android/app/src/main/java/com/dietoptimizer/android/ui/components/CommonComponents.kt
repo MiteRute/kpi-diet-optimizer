@@ -129,6 +129,19 @@ fun parseIsoDateOrNull(isoDate: String?): LocalDate? {
     }
 }
 
+/**
+ * Понеділок тижня, на який сервер складе план без дати (дзеркало PlanWeek.defaultStart на бекенді):
+ * у суботу й неділю — наступний понеділок, інакше — понеділок поточного тижня.
+ */
+fun defaultPlanWeekStart(today: LocalDate): LocalDate {
+    val dow = today.dayOfWeek
+    return if (dow == java.time.DayOfWeek.SATURDAY || dow == java.time.DayOfWeek.SUNDAY) {
+        today.with(java.time.temporal.TemporalAdjusters.next(java.time.DayOfWeek.MONDAY))
+    } else {
+        today.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
+    }
+}
+
 fun formatPlanDateRange(startDateIso: String?, durationDays: Int = 7): String {
     val start = parseIsoDateOrNull(startDateIso) ?: return startDateIso.orEmpty()
     val safeDays = durationDays.coerceAtLeast(1)

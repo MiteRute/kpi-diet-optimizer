@@ -344,6 +344,58 @@ class MealPlanServiceTest {
     }
 
     @Test
+    @DisplayName("Normalizes requested date to Monday and replaces only plans of the same week (incl. legacy mid-week plans)")
+    void shouldNormalizeToMondayAndReplaceOnlySameWeekPlans() {
+        LocalDate monday = LocalDate.of(2026, 11, 30);
+        MealPlan mondayPlan = MealPlan.builder()
+                .id(30L).user(user).startDate(monday).status(PlanStatus.FEASIBLE)
+                .createdAt(monday.atTime(9, 0)).build();
+        MealPlan legacySundayPlan = MealPlan.builder()
+                .id(31L).user(user).startDate(LocalDate.of(2026, 12, 6)).status(PlanStatus.FEASIBLE)
+                .createdAt(LocalDate.of(2026, 12, 6).atTime(14, 0)).build();
+        MealPlan nextWeekPlan = MealPlan.builder()
+                .id(32L).user(user).startDate(LocalDate.of(2026, 12, 7)).status(PlanStatus.FEASIBLE)
+                .createdAt(monday.atTime(10, 0)).build();
+
+        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(profileRepository.findByUserId(1L)).thenReturn(Optional.of(profile));
+        when(productRepository.findAllByOrderByIdAsc()).thenReturn(List.of(oats));
+        when(recipeRepository.findAllWithIngredients()).thenReturn(List.of(breakfastRecipe));
+        when(pantryItemRepository.findByUserIdOrderByProductNameAsc(1L)).thenReturn(List.of());
+        when(mealPlanRepository.findByUserIdOrderByCreatedAtDesc(1L))
+                .thenReturn(List.of(legacySundayPlan, nextWeekPlan, mondayPlan));
+
+        List<SelectedMeal> meals = new ArrayList<>();
+        for (int d = 1; d <= 7; d++) {
+            meals.add(new SelectedMeal(d, MealType.BREAKFAST, 0, 1L, Map.of()));
+        }
+        when(solver.solve(any())).thenReturn(new DietOptimizationResult(
+                PlanStatus.FEASIBLE,
+                new BigDecimal("39.90"), new BigDecimal("331.00"), new BigDecimal("12.30"), new BigDecimal("6.20"),
+                new BigDecimal("61.80"), new BigDecimal("10.60"), new BigDecimal("28"), new BigDecimal("303.00"),
+                70, meals,
+                List.of(new CartLine(14L, 1, 700, 0, 100, new BigDecimal("39.90"), false, false, ShelfLifeCategory.LONG)),
+                List.of(), null
+        ));
+        when(mealPlanRepository.save(any(MealPlan.class))).thenAnswer(inv -> {
+            MealPlan p = inv.getArgument(0);
+            p.setId(33L);
+            return p;
+        });
+
+        // Wednesday of the week 30.11..06.12 -> plan starts on Monday 30.11
+        MealPlanResponse response = mealPlanService.generatePlan(1L, LocalDate.of(2026, 12, 2));
+
+        assertThat(response.startDate()).isEqualTo(monday);
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<MealPlan>> deletedCaptor = ArgumentCaptor.forClass(List.class);
+        verify(mealPlanRepository).deleteAll(deletedCaptor.capture());
+        assertThat(deletedCaptor.getValue())
+                .extracting(MealPlan::getId)
+                .containsExactlyInAnyOrder(30L, 31L);
+    }
+
+    @Test
     @DisplayName("Carries over only MEDIUM and LONG shelf-life leftovers (>0g) into home pantry, adding to existing quantities")
     void shouldCarryOverOnlyMediumAndLongLeftoversToPantry() {
         MealPlan plan = MealPlan.builder()

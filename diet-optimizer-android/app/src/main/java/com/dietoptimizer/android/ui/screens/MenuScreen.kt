@@ -139,6 +139,8 @@ fun MenuScreen(
     val today = LocalDate.now()
     val activeCoversToday = baseDate != null && lastPlanDate != null &&
         !today.isBefore(baseDate) && !today.isAfter(lastPlanDate)
+    // Тиждень, на який сервер складе план без дати (у вихідні — наступний понеділок)
+    val defaultWeekStart = remember(today) { defaultPlanWeekStart(today) }
     val currentWeekPlan = remember(orderedPlans, today) {
         orderedPlans.firstOrNull { summary ->
             val start = parseIsoDateOrNull(summary.startDate) ?: return@firstOrNull false
@@ -146,7 +148,11 @@ fun MenuScreen(
             !today.isBefore(start) && !today.isAfter(end)
         }
     }
-    val hasCurrentWeekPlan = activeCoversToday || currentWeekPlan != null
+    val defaultWeekPlanExists = remember(orderedPlans, defaultWeekStart) {
+        orderedPlans.any { parseIsoDateOrNull(it.startDate) == defaultWeekStart }
+    }
+    // Банер «скласти план» не показуємо, якщо вже є план, що охоплює сьогодні, або план на тиждень за замовчуванням
+    val hasCurrentWeekPlan = activeCoversToday || currentWeekPlan != null || defaultWeekPlanExists
     val showExpiredWeekBanner = !hasCurrentWeekPlan
     val returnToCurrentPlan = if (!activeCoversToday && currentWeekPlan != null && currentWeekPlan.id != plan.id) {
         currentWeekPlan
@@ -275,6 +281,7 @@ fun MenuScreen(
         if (showExpiredWeekBanner) {
             ExpiredWeekBannerCard(
                 isGenerating = uiState.isGeneratingPlan,
+                targetIsNextWeek = defaultWeekStart.isAfter(today),
                 onGenerateClick = onGenerateCurrentWeekPlan,
                 modifier = Modifier
                     .padding(horizontal = 18.dp)
@@ -578,6 +585,8 @@ private fun ReturnToCurrentWeekLink(
 private fun ExpiredWeekBannerCard(
     isGenerating: Boolean,
     onGenerateClick: () -> Unit,
+    /** true у вихідні: сервер складе план на наступний тиждень. */
+    targetIsNextWeek: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -612,14 +621,18 @@ private fun ExpiredWeekBannerCard(
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Почався новий тиждень",
+                        text = if (targetIsNextWeek) "Скоро новий тиждень" else "Почався новий тиждень",
                         color = DietColors.WarningText,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "Цей план складено на минулий тиждень. Згенеруйте актуальне меню на поточний тиждень.",
+                        text = if (targetIsNextWeek) {
+                            "Складіть меню на наступний тиждень — з понеділка по неділю."
+                        } else {
+                            "Цей план складено на минулий тиждень. Згенеруйте актуальне меню на поточний тиждень."
+                        },
                         color = DietColors.WarningText.copy(alpha = 0.9f),
                         fontSize = 13.sp,
                         lineHeight = 18.sp
@@ -657,7 +670,7 @@ private fun ExpiredWeekBannerCard(
                     )
                 } else {
                     Text(
-                        text = "Оновити на цей тиждень",
+                        text = if (targetIsNextWeek) "Скласти на наступний тиждень" else "Оновити на цей тиждень",
                         color = Color.White,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 14.sp

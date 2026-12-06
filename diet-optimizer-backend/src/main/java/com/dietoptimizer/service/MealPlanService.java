@@ -157,7 +157,8 @@ public class MealPlanService {
         );
 
         DietOptimizationResult result = solver.solve(input);
-        LocalDate startDate = requestedStartDate != null ? requestedStartDate : LocalDate.now();
+        // Plan week is always Monday..Sunday (PlanWeek): requested date -> its Monday, no date -> default rule
+        LocalDate startDate = PlanWeek.resolveStart(requestedStartDate, LocalDate.now(PlanWeek.PLAN_ZONE));
 
         if (result.status() == PlanStatus.INFEASIBLE) {
             return new MealPlanResponse(
@@ -184,11 +185,11 @@ public class MealPlanService {
             );
         }
 
-        // Overwrite only existing plans for the same startDate (plus any stale INFEASIBLE entries),
-        // preserving plans for other weeks regardless of when they were created
+        // Replace only the user's plans of the same week (same Monday; legacy plans that started mid-week
+        // count by their Monday) plus stale INFEASIBLE entries, preserving plans of all other weeks
         List<MealPlan> plansToReplace = mealPlanRepository.findByUserIdOrderByCreatedAtDesc(userId).stream()
                 .filter(existing -> existing.getStatus() == PlanStatus.INFEASIBLE
-                        || startDate.equals(existing.getStartDate()))
+                        || PlanWeek.sameWeek(existing.getStartDate(), startDate))
                 .toList();
         if (!plansToReplace.isEmpty()) {
             mealPlanRepository.deleteAll(plansToReplace);
