@@ -783,8 +783,19 @@ class DietViewModel(
             _uiState.update { it.copy(isRefreshingPrices = true, errorMessage = null) }
             repository.refreshCartPrices(planId)
                 .onSuccess { resp ->
-                    val updatedPlan = repository.getPlan(planId).getOrNull()
+                    // Після автоперерахунку меню сервер повертає новий план тижня (інший id)
+                    val updatedPlan = if (resp.replanned && resp.plan != null) {
+                        resp.plan
+                    } else {
+                        repository.getPlan(resp.planId).getOrNull()
+                    }
                     val products = repository.getProducts().getOrDefault(_uiState.value.products)
+                    val recipes = repository.getRecipes().getOrDefault(_uiState.value.recipes)
+                    val history = if (resp.replanned) {
+                        repository.getPlans().getOrDefault(_uiState.value.planHistory)
+                    } else {
+                        _uiState.value.planHistory
+                    }
                     if (!_uiState.value.isLoggedIn) return@onSuccess
                     _uiState.update { state ->
                         state.copy(
@@ -793,9 +804,16 @@ class DietViewModel(
                                 totalCostUah = resp.newTotalCostUah,
                                 shoppingCart = resp.shoppingCart
                             ),
+                            planHistory = history,
                             products = products,
+                            recipes = recipes,
                             lastRefreshPricesResponse = resp,
-                            infoMessage = if (resp.warning.isNullOrBlank()) "Ціни успішно оновлено" else null
+                            infoMessage = when {
+                                resp.replanned -> resp.replanMessage
+                                    ?: "Ціни змінилися, меню перераховано, щоб вкластися в бюджет. Ручні заміни страв скинуто."
+                                resp.warning.isNullOrBlank() -> "Ціни успішно оновлено"
+                                else -> null
+                            }
                         )
                     }
                 }
@@ -865,11 +883,12 @@ class DietViewModel(
         val recipe = _uiState.value.recipes.find { it.id == recipeId } ?: return 0.0
         val productsById = _uiState.value.products.associateBy { it.id }
         var sum = 0.0
+        // Вартість страви — за опорною ціною за кг (найдешевша свіжа пропозиція або ціна каталогу)
         for (ing in recipe.ingredients) {
             val p = productsById[ing.productId] ?: continue
-            if (p.packageSizeG > 0) {
-                sum += p.priceUah * (ing.amountG.toDouble() / p.packageSizeG.toDouble())
-            }
+            val perKg = p.referencePricePerKgUah
+                ?: if (p.packageSizeG > 0) p.priceUah * 1000.0 / p.packageSizeG else continue
+            sum += perKg * ing.amountG / 1000.0
         }
         return sum
     }

@@ -175,7 +175,9 @@ data class ProductResponse(
     val shelfLifeCategory: ShelfLifeCategory? = null,
     val displayUnit: String = "г",
     val unitWeightG: Int = 1,
-    val allergenTags: List<String> = emptyList()
+    val allergenTags: List<String> = emptyList(),
+    /** Опорна ціна за кг: найдешевша свіжа пропозиція магазину, інакше ціна каталогу. */
+    val referencePricePerKgUah: Double? = null
 ) {
     fun effectiveShelfLife(): ShelfLifeCategory =
         shelfLifeCategory ?: if (isPerishable) ShelfLifeCategory.SHORT else ShelfLifeCategory.LONG
@@ -200,7 +202,8 @@ data class RecipeResponse(
     val fat: Double,
     val carbs: Double,
     val fiberG: Double = 0.0,
-    val ingredients: List<RecipeIngredientResponse> = emptyList()
+    val ingredients: List<RecipeIngredientResponse> = emptyList(),
+    val estimatedCostUah: Double? = null
 )
 
 // ==================== Meal Plans & Cart ====================
@@ -260,12 +263,33 @@ data class CarryOverLeftoversResponse(
     val pantry: List<PantryItemResponse> = emptyList()
 )
 
+/** Конкретний товар магазину в рядку кошика; offerId = null — упаковка каталогу. */
+data class CartOfferLineResponse(
+    val offerId: Long? = null,
+    val title: String,
+    val packageSizeG: Int,
+    val unitPriceUah: Double,
+    val oldPriceUah: Double? = null,
+    @SerializedName("isPromo")
+    val isPromo: Boolean = false,
+    val packagesToBuy: Int,
+    val totalCostUah: Double,
+    @SerializedName("isPriceStale")
+    val isPriceStale: Boolean = false,
+    @SerializedName("isWeighted")
+    val isWeighted: Boolean = false
+)
+
+/**
+ * Рядок кошика: продукт і куплені пропозиції [offers]. [packageSizeG]/[unitPriceUah] null,
+ * коли куплено кілька різних пропозицій.
+ */
 data class ShoppingCartItemResponse(
     val id: Long? = null,
     val productId: Long,
     val productName: String,
-    val packageSizeG: Int,
-    val unitPriceUah: Double,
+    val packageSizeG: Int? = null,
+    val unitPriceUah: Double? = null,
     val packagesToBuy: Int,
     val totalNeededG: Int,
     val pantryUsedG: Int,
@@ -279,10 +303,18 @@ data class ShoppingCartItemResponse(
     val displayUnit: String = "г",
     val unitWeightG: Int = 1,
     @SerializedName("isWeighted")
-    val isWeighted: Boolean = false
+    val isWeighted: Boolean = false,
+    /** Куплено грамів (сума упаковок усіх пропозицій). */
+    val purchasedG: Int? = null,
+    val offers: List<CartOfferLineResponse> = emptyList()
 ) {
     fun effectiveShelfLife(): ShelfLifeCategory =
         shelfLifeCategory ?: if (isPerishable) ShelfLifeCategory.SHORT else ShelfLifeCategory.LONG
+
+    /** Куплені грами: з сервера, або (старі відповіді) упаковки × розмір. */
+    fun boughtGrams(): Int = purchasedG
+        ?: offers.sumOf { it.packageSizeG * it.packagesToBuy }.takeIf { offers.isNotEmpty() }
+        ?: packagesToBuy * (packageSizeG ?: 0)
 }
 
 data class MealPlanSummaryResponse(
@@ -363,7 +395,13 @@ data class RefreshPricesResponse(
     val exceedsBudget: Boolean,
     val usedFallbackSnapshot: Boolean,
     val warning: String? = null,
-    val shoppingCart: List<ShoppingCartItemResponse> = emptyList()
+    val shoppingCart: List<ShoppingCartItemResponse> = emptyList(),
+    /** Зміни підбору упаковок, напр. «Гречка: 1000 г × 2 → 850 г × 2». */
+    val packageChanges: List<String> = emptyList(),
+    /** true — ціни перевищили бюджет і меню тижня перераховано (ручні заміни скинуто). */
+    val replanned: Boolean = false,
+    val replanMessage: String? = null,
+    val plan: MealPlanResponse? = null
 )
 
 data class BackendErrorResponse(

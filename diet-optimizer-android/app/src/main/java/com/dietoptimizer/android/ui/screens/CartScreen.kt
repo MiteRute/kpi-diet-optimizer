@@ -16,9 +16,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dietoptimizer.android.data.remote.CartOfferLineResponse
 import com.dietoptimizer.android.data.remote.PlanStatus
 import com.dietoptimizer.android.data.remote.ShelfLifeCategory
 import com.dietoptimizer.android.data.remote.ShoppingCartItemResponse
@@ -62,11 +64,15 @@ fun CartScreen(
     val staleCount = cartItems.count { it.isPriceStale }
     val budgetLimit = plan.budgetLimitUah ?: profile?.maxWeeklyBudgetUah ?: uiState.profileDraft.maxWeeklyBudgetUah.toDouble()
     val refreshWarning = uiState.lastRefreshPricesResponse?.takeIf { it.planId == plan.id }?.warning
-    val totalPackages = cartItems.sumOf {
+    // Упаковки рахуємо по куплених пропозиціях: вагова пропозиція — одна позиція
+    val totalPackages = cartItems.sumOf { item ->
         when {
-            it.packagesToBuy <= 0 -> 0
-            it.isWeighted -> 1
-            else -> it.packagesToBuy
+            item.packagesToBuy <= 0 -> 0
+            item.offers.isNotEmpty() -> item.offers.sumOf { o ->
+                if (o.isWeighted || item.isWeighted) (if (o.packagesToBuy > 0) 1 else 0) else o.packagesToBuy
+            }
+            item.isWeighted -> 1
+            else -> item.packagesToBuy
         }
     }
     val perishableLeftover = cartItems
@@ -353,31 +359,12 @@ private fun CartItemRow(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.Top
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = item.productName,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontSize = 15.sp
-                )
-                Spacer(Modifier.height(3.dp))
-                val buySummary = when {
-                    item.packagesToBuy <= 0 -> "Покрито домашніми запасами"
-                    item.isWeighted -> {
-                        val boughtGrams = item.packagesToBuy * item.packageSizeG
-                        "$boughtGrams\u00A0г · на вагу"
-                    }
-                    else -> {
-                        val packAmount = formatProductAmount(item.packageSizeG, item.displayUnit, item.unitWeightG)
-                        "$packAmount × ${item.packagesToBuy}\u00A0уп."
-                    }
-                }
-                Text(
-                    text = buySummary,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = DietColors.PrimaryGreen,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
+            Text(
+                text = item.productName,
+                style = MaterialTheme.typography.titleMedium,
+                fontSize = 15.sp,
+                modifier = Modifier.weight(1f)
+            )
             Spacer(Modifier.width(12.dp))
             Text(
                 text = formatPrice(item.totalCostUah),
@@ -387,50 +374,117 @@ private fun CartItemRow(
             )
         }
 
-        Spacer(Modifier.height(5.dp))
-        val subtitleText = if (item.packagesToBuy == 0 && item.pantryUsedG > 0) {
+        Spacer(Modifier.height(3.dp))
+        // «Потрібно X г · з запасів Y г · залишок Z г»; залишок рахується один раз на продукт
+        val summaryText = if (item.packagesToBuy == 0 && item.pantryUsedG > 0) {
             val usedPantryText = formatProductAmount(item.pantryUsedG, item.displayUnit, item.unitWeightG)
             val remainingAtHome = (pantryTotalG - item.pantryUsedG).coerceAtLeast(0)
             if (remainingAtHome > 0) {
                 val remainingText = formatProductAmount(remainingAtHome, item.displayUnit, item.unitWeightG)
-                "З домашніх запасів: $usedPantryText · залишиться вдома $remainingText"
+                "Покрито домашніми запасами: $usedPantryText · залишиться вдома $remainingText"
             } else {
-                "З домашніх запасів: $usedPantryText"
+                "Покрито домашніми запасами: $usedPantryText"
             }
         } else {
-            val usedText = formatProductAmount(item.totalNeededG, item.displayUnit, item.unitWeightG)
-            val pantryPart = if (item.pantryUsedG > 0) {
-                " (з запасів ${formatProductAmount(item.pantryUsedG, item.displayUnit, item.unitWeightG)})"
-            } else ""
-            if (item.leftoverG <= 0) {
-                "Використано $usedText$pantryPart"
-            } else {
-                val leftoverText = formatProductAmount(item.leftoverG, item.displayUnit, item.unitWeightG)
-                val leftoverPart = when (item.effectiveShelfLife()) {
-                    ShelfLifeCategory.SHORT -> "залишок $leftoverText"
-                    ShelfLifeCategory.MEDIUM -> "на наступний тиждень: $leftoverText"
-                    ShelfLifeCategory.LONG -> "у домашній запас: $leftoverText"
+            buildList {
+                add("Потрібно ${formatProductAmount(item.totalNeededG, item.displayUnit, item.unitWeightG)}")
+                if (item.pantryUsedG > 0) {
+                    add("з запасів ${formatProductAmount(item.pantryUsedG, item.displayUnit, item.unitWeightG)}")
                 }
-                "Використано $usedText$pantryPart · $leftoverPart"
-            }
+                if (item.leftoverG > 0) {
+                    add("залишок ${formatProductAmount(item.leftoverG, item.displayUnit, item.unitWeightG)}")
+                }
+            }.joinToString(" · ")
         }
-
         Text(
-            text = subtitleText,
+            text = summaryText,
             style = MaterialTheme.typography.bodyMedium,
             fontSize = 13.sp
         )
 
-        if (item.isPriceStale) {
+        // Конкретні товари магазину
+        val offers = item.offers.filter { it.packagesToBuy > 0 }
+        if (offers.isNotEmpty()) {
             Spacer(Modifier.height(6.dp))
-            SoftPillBadge(
-                text = "Ціна неактуальна",
-                bgColor = DietColors.WarningBg,
-                borderColor = DietColors.WarningBorder,
-                textColor = DietColors.WarningText
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                offers.forEach { offer -> CartOfferRow(item, offer) }
+            }
+        }
+
+        if (item.isPriceStale && offers.none { it.isPriceStale }) {
+            Spacer(Modifier.height(6.dp))
+            StalePriceBadge()
         }
     }
+}
+
+@Composable
+private fun CartOfferRow(item: ShoppingCartItemResponse, offer: CartOfferLineResponse) {
+    val weighted = offer.isWeighted || item.isWeighted
+    val amount = if (weighted) {
+        "${offer.packageSizeG * offer.packagesToBuy} г на вагу"
+    } else {
+        "${formatProductAmount(offer.packageSizeG, item.displayUnit, item.unitWeightG)} × ${offer.packagesToBuy}"
+    }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top
+        ) {
+            Text(
+                text = "${offer.title} · $amount",
+                style = MaterialTheme.typography.labelMedium,
+                color = DietColors.PrimaryGreen,
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = 17.sp,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = formatPrice(offer.totalCostUah),
+                style = MaterialTheme.typography.labelMedium,
+                color = DietColors.TextSecondary
+            )
+        }
+        if (offer.isPromo || offer.isPriceStale) {
+            Spacer(Modifier.height(4.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (offer.isPromo) {
+                    SoftPillBadge(
+                        text = "Акція",
+                        bgColor = DietColors.SoftGreenBg,
+                        borderColor = DietColors.SoftGreenBorder,
+                        textColor = DietColors.PrimaryGreen
+                    )
+                    offer.oldPriceUah?.let { old ->
+                        Text(
+                            text = formatPrice(old * offer.packagesToBuy),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = DietColors.TextSecondary,
+                            textDecoration = TextDecoration.LineThrough
+                        )
+                    }
+                }
+                if (offer.isPriceStale) {
+                    StalePriceBadge()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StalePriceBadge() {
+    SoftPillBadge(
+        text = "Ціна неактуальна",
+        bgColor = DietColors.WarningBg,
+        borderColor = DietColors.WarningBorder,
+        textColor = DietColors.WarningText
+    )
 }
 
 private fun productWordForm(count: Int): String = when {

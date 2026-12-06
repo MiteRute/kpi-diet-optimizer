@@ -66,7 +66,7 @@ class MealPlanServiceTest {
 
     @BeforeEach
     void setUp() {
-        catalogService = new CatalogService(productRepository, recipeRepository, priceProvider);
+        catalogService = new CatalogService(productRepository, recipeRepository, priceProvider, productOfferRepository);
         mealPlanService = new MealPlanService(
                 mealPlanRepository,
                 mealPlanItemRepository,

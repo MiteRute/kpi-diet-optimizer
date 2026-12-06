@@ -4,6 +4,7 @@ import com.dietoptimizer.dto.catalog.ProductResponse;
 import com.dietoptimizer.dto.catalog.RecipeIngredientResponse;
 import com.dietoptimizer.dto.catalog.RecipeResponse;
 import com.dietoptimizer.model.Product;
+import com.dietoptimizer.model.ProductOffer;
 import com.dietoptimizer.model.Recipe;
 import com.dietoptimizer.model.RecipeIngredient;
 import com.dietoptimizer.model.enums.MealType;
@@ -11,6 +12,7 @@ import com.dietoptimizer.model.enums.PrepType;
 import com.dietoptimizer.model.enums.ShelfLifeCategory;
 import com.dietoptimizer.optimization.NutritionCalculator;
 import com.dietoptimizer.price.PriceProvider;
+import com.dietoptimizer.repository.ProductOfferRepository;
 import com.dietoptimizer.repository.ProductRepository;
 import com.dietoptimizer.repository.RecipeRepository;
 import lombok.RequiredArgsConstructor;
@@ -19,9 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
+import java.util.*;
 
 @Service
 @RequiredArgsConstructor
@@ -30,6 +30,7 @@ public class CatalogService {
     private final ProductRepository productRepository;
     private final RecipeRepository recipeRepository;
     private final PriceProvider priceProvider;
+    private final ProductOfferRepository productOfferRepository;
 
     @Transactional(readOnly = true)
     public List<ProductResponse> getProducts(String query) {
@@ -37,20 +38,57 @@ public class CatalogService {
                 ? productRepository.findAllByOrderByIdAsc()
                 : productRepository.findByNameContainingIgnoreCaseOrderByNameAsc(query.trim());
 
+        Map<Long, BigDecimal> referencePrices = referencePricesPerKg(products);
         return products.stream()
-                .map(this::toProductResponse)
+                .map(p -> toProductResponse(p, referencePrices.get(p.getId())))
                 .toList();
     }
 
     @Transactional(readOnly = true)
     public List<RecipeResponse> getRecipes(MealType mealType, PrepType prepType, String tag) {
         String normalizedTag = tag == null ? null : tag.trim().toUpperCase(Locale.ROOT);
-        return recipeRepository.findAllWithIngredients().stream()
+        List<Recipe> recipes = recipeRepository.findAllWithIngredients().stream()
                 .filter(r -> mealType == null || r.getMealType() == mealType)
                 .filter(r -> prepType == null || r.getPrepType() == prepType)
                 .filter(r -> normalizedTag == null || normalizedTag.isEmpty() || r.getTags().contains(normalizedTag))
-                .map(this::toRecipeResponse)
                 .toList();
+        Map<Long, Product> products = new LinkedHashMap<>();
+        recipes.forEach(r -> r.getIngredients().forEach(ing -> products.put(ing.getProduct().getId(), ing.getProduct())));
+        Map<Long, BigDecimal> referencePrices = referencePricesPerKg(products.values());
+        return recipes.stream()
+                .map(r -> toRecipeResponse(r, referencePrices))
+                .toList();
+    }
+
+    /**
+     * Опорна ціна за кг для кожного продукту: найдешевша за кг свіжа (не застаріла) доступна пропозиція
+     * магазину, інакше ціна каталогу. {@code products.price_uah} лишається якорем захисту ×4 у синхронізації.
+     */
+    public Map<Long, BigDecimal> referencePricesPerKg(Collection<Product> products) {
+        Map<Long, BigDecimal> result = new HashMap<>();
+        if (products == null || products.isEmpty()) {
+            return result;
+        }
+        List<Long> ids = products.stream().map(Product::getId).toList();
+        List<ProductOffer> offers = productOfferRepository.findByProductIdInAndIsAvailableTrue(ids);
+        for (ProductOffer o : offers == null ? List.<ProductOffer>of() : offers) {
+            if (o.getPackageSizeG() == null || o.getPackageSizeG() <= 0 || o.getPriceUah() == null
+                    || o.getPriceUah().signum() <= 0 || priceProvider.isStale(o.getPriceUpdatedAt())) {
+                continue;
+            }
+            result.merge(o.getProduct().getId(), perKg(o.getPriceUah(), o.getPackageSizeG()), BigDecimal::min);
+        }
+        for (Product p : products) {
+            if (!result.containsKey(p.getId()) && p.getPackageSizeG() != null && p.getPackageSizeG() > 0
+                    && p.getPriceUah() != null) {
+                result.put(p.getId(), perKg(p.getPriceUah(), p.getPackageSizeG()));
+            }
+        }
+        return result;
+    }
+
+    private static BigDecimal perKg(BigDecimal price, int sizeG) {
+        return price.multiply(BigDecimal.valueOf(1000)).divide(BigDecimal.valueOf(sizeG), 2, RoundingMode.HALF_UP);
     }
 
     public MacroTotals computeRecipeMacros(Recipe recipe) {
@@ -87,7 +125,7 @@ public class CatalogService {
         );
     }
 
-    private ProductResponse toProductResponse(Product p) {
+    private ProductResponse toProductResponse(Product p, BigDecimal referencePricePerKg) {
         ShelfLifeCategory shelfLife = p.getShelfLifeCategory() != null
                 ? p.getShelfLifeCategory()
                 : (Boolean.TRUE.equals(p.getIsPerishable()) ? ShelfLifeCategory.SHORT : ShelfLifeCategory.LONG);
@@ -113,12 +151,20 @@ public class CatalogService {
                 shelfLife,
                 p.getDisplayUnit() != null ? p.getDisplayUnit() : "г",
                 p.getUnitWeightG() != null && p.getUnitWeightG() > 0 ? p.getUnitWeightG() : 1,
-                p.getAllergenTags()
+                p.getAllergenTags(),
+                referencePricePerKg
         );
     }
 
-    private RecipeResponse toRecipeResponse(Recipe r) {
+    private RecipeResponse toRecipeResponse(Recipe r, Map<Long, BigDecimal> referencePrices) {
         MacroTotals macros = computeRecipeMacros(r);
+        BigDecimal cost = BigDecimal.ZERO;
+        for (RecipeIngredient ing : r.getIngredients()) {
+            BigDecimal perKg = referencePrices.get(ing.getProduct().getId());
+            if (perKg != null) {
+                cost = cost.add(perKg.multiply(BigDecimal.valueOf(ing.getAmountG())).divide(BigDecimal.valueOf(1000), 4, RoundingMode.HALF_UP));
+            }
+        }
         List<RecipeIngredientResponse> ingredients = r.getIngredients().stream()
                 .map(ing -> new RecipeIngredientResponse(
                         ing.getProduct().getId(),
@@ -140,7 +186,8 @@ public class CatalogService {
                 macros.fat(),
                 macros.carbs(),
                 macros.fiber(),
-                ingredients
+                ingredients,
+                cost.setScale(2, RoundingMode.HALF_UP)
         );
     }
 

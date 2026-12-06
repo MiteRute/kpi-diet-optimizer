@@ -6,6 +6,7 @@ import com.dietoptimizer.model.enums.PrepType;
 import java.math.BigDecimal;
 import java.util.List;
 
+/** Рецепт; {@code estimatedCostUah} — вартість порції за опорними цінами продуктів (за кг). */
 public record RecipeResponse(
         Long id,
         String name,
@@ -19,5 +20,6 @@ public record RecipeResponse(
         BigDecimal fat,
         BigDecimal carbs,
         BigDecimal fiberG,
-        List<RecipeIngredientResponse> ingredients
+        List<RecipeIngredientResponse> ingredients,
+        BigDecimal estimatedCostUah
 ) {}
