@@ -88,6 +88,12 @@ class PriorityExperimentIT {
             data = loadCatalog(conn);
             if (!userId.isBlank()) {
                 settings = loadUserSettings(conn, Long.parseLong(userId));
+                if (System.getProperty("experiment.budget") != null) {
+                    Settings u = settings;
+                    settings = new Settings(u.kcal(), u.minP(), u.maxP(), u.minF(), u.maxF(), u.minC(), u.maxC(), BUDGET,
+                            u.cookLimit(), u.mealsPerDay(), u.prepTypes(), u.excluded(), u.pantry(),
+                            u.source() + ", бюджет " + BUDGET.toPlainString());
+                }
                 userProfile = loadUserPriorities(conn, Long.parseLong(userId));
             }
         }
@@ -256,10 +262,15 @@ class PriorityExperimentIT {
 
     private static final String[] HEADER = {
             "Профіль", "В/К/Ч/Р", "Статус CP-SAT", "Час решателя, с", "Повний час, с", "Кошик, ₴",
-            "Залишки SHORT, г", "Залишки SHORT, ₴", "Сер. ккал/день", "Повтори страв", "Сер. готування, хв/день"
+            "Залишки SHORT, г", "Залишки SHORT, ₴", "Сер. ккал/день", "Повтори страв", "Сер. готування, хв/день", "Б/Ж/В, г/день"
     };
 
     private String[] metrics(Profile p, DietOptimizationResult r, double wallSec, CatalogData d) {
+        if (r.status().name().equals("INFEASIBLE")) {
+            return new String[]{p.code(), p.cost() + "/" + p.macros() + "/" + p.time() + "/" + p.variety(),
+                    r.solverStatus() + " (план INFEASIBLE)", String.format(Locale.ROOT, "%.2f", r.solveTimeSec()),
+                    String.format(Locale.ROOT, "%.2f", wallSec), "—", "—", "—", "—", "—", "—", "—"};
+        }
         Map<Long, ProductData> byId = new HashMap<>();
         d.products().forEach(pd -> byId.put(pd.id(), pd));
         int shortLeftG = 0;
@@ -293,7 +304,9 @@ class PriorityExperimentIT {
                 shortLeftUah.setScale(2, RoundingMode.HALF_UP).toPlainString(),
                 r.avgCalories().setScale(0, RoundingMode.HALF_UP).toPlainString(),
                 String.valueOf(repeats),
-                String.format(Locale.ROOT, "%.1f", r.totalCookTimeMin() / 7.0)
+                String.format(Locale.ROOT, "%.1f", r.totalCookTimeMin() / 7.0),
+                r.avgProtein().setScale(0, RoundingMode.HALF_UP) + "/" + r.avgFat().setScale(0, RoundingMode.HALF_UP)
+                        + "/" + r.avgCarbs().setScale(0, RoundingMode.HALF_UP)
         };
     }
 

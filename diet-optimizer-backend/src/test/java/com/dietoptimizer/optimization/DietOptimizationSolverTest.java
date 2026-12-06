@@ -362,6 +362,9 @@ class DietOptimizationSolverTest {
         assertThat(report.secondaryFactors()).isNotEmpty();
         assertThat(report.suggestions()).isNotEmpty();
         assertThat(report.suggestions().getFirst()).containsIgnoringCase("Збільште тижневий бюджет");
+        // Доведена нерозв'язність, а не таймаут; оцінка названа нижньою межею
+        assertThat(report.timedOut()).isFalse();
+        assertThat(report.primaryReason()).contains("нижня межа");
     }
 
     @Test

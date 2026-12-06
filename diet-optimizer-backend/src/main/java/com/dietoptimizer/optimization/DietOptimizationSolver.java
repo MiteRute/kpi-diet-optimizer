@@ -44,6 +44,8 @@ public class DietOptimizationSolver {
      * область, де виконується бюджет), фаза 2 — основна ціль із розв'язком фази 1 як підказкою.
      */
     private static final double PHASE1_TIME_LIMIT_SEC = 10.0;
+    /** Крайній випадок: пошук найдешевшого тижня без бюджету й ліміту повторів, с. */
+    private static final double LAST_RESORT_COST_SEC = 6.0;
     /** Ліміт часу фази 1 на кожному кроці поступового послаблення ліміту повторів. */
     private static final double RELAX_STEP_TIME_LIMIT_SEC = 4.0;
     private static final double MIN_PHASE2_TIME_LIMIT_SEC = 10.0;
@@ -244,18 +246,7 @@ public class DietOptimizationSolver {
         SolveContext primary = buildModel(input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts,
                 nutritionByRecipeId, true, true, true, usedLimit);
         // Підказка: вибір страв і упаковок із фази 1 (моделі однакові, змінні збігаються за індексами)
-        for (int d = 0; d < primary.x.length; d++) {
-            for (int sIdx = 0; sIdx < primary.x[d].length; sIdx++) {
-                for (int k = 0; k < primary.x[d][sIdx].length; k++) {
-                    primary.model.addHint(primary.x[d][sIdx][k], phase1.booleanValue(costOnly.x[d][sIdx][k]) ? 1 : 0);
-                }
-            }
-        }
-        for (int i = 0; i < primary.q.length; i++) {
-            for (int o = 0; o < primary.q[i].length; o++) {
-                primary.model.addHint(primary.q[i][o], phase1.value(costOnly.q[i][o]));
-            }
-        }
+        hint(primary, costOnly, phase1);
 
         double phase2Limit = Math.min(TOTAL_TIME_LIMIT_SEC - spentSec,
                 Math.max(MIN_PHASE2_TIME_LIMIT_SEC, primaryTimeLimitSec - spentSec));
@@ -289,7 +280,19 @@ public class DietOptimizationSolver {
         );
     }
 
-    /** Запасний режим: без жорсткого ліміту повторів, на залишок загального ліміту часу; далі — діагностика. */
+    /**
+     * Крайній випадок — без жорсткого ліміту повторів (м'які штрафи за повтори лишаються).
+     * <ol>
+     *   <li>Модель діагностики (без бюджету, без ліміту повторів, ціль — лише вартість; коридор калорій і час
+     *       готування — жорсткі), до {@link #LAST_RESORT_COST_SEC} с: найдешевший тиждень знаходиться за 1–3 с,
+     *       а обмеження бюджету — найважча частина пошуку.</li>
+     *   <li>Найдешевший тиждень у межах бюджету — допустимий план: він стає підказкою для повної цілі з бюджетом
+     *       на залишок {@link #TOTAL_TIME_LIMIT_SEC}; якщо повна ціль не встигла — повертається він сам.</li>
+     *   <li>Вартість OPTIMAL &gt; бюджету — нерозв'язність доведена (навіть без ліміту повторів і без КБЖВ):
+     *       чесна діагностика бюджету.</li>
+     *   <li>Інакше (UNKNOWN / FEASIBLE дорожче за бюджет) — «не встигли знайти план», а не «плану немає».</li>
+     * </ol>
+     */
     private DietOptimizationResult solveWithoutRepeatLimit(
             DietOptimizationInput input,
             List<MealType> slotTypes,
@@ -300,34 +303,101 @@ public class DietOptimizationSolver {
             double spentSec,
             int baseRepeatLimit
     ) {
-        // Variety must never be the only reason for INFEASIBLE: if the hard repeat limit cannot be combined
-        // with budget, calorie corridor and cook time, solve again without it (soft penalties stay)
-        // and tell the user why some dishes repeat more often.
-        SolveContext relaxed = buildModel(
+        long budgetKop = input.maxWeeklyBudgetUah().movePointRight(2).setScale(0, RoundingMode.FLOOR).longValueExact();
+        SolveContext cheapest = buildModel(
                 input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts, nutritionByRecipeId,
-                true, true, true, null
+                false, true, true, null
         );
-        CpSolver relaxedSolver = new CpSolver();
-        double relaxedLimit = Math.max(MIN_RELAXED_TIME_LIMIT_SEC,
-                Math.min(primaryTimeLimitSec, TOTAL_TIME_LIMIT_SEC - spentSec));
-        configure(relaxedSolver, relaxedLimit);
-        CpSolverStatus relaxedStatus = relaxedSolver.solve(relaxed.model);
-        log.info("CP-SAT solve without hard repeat limit (last resort) finished with status={} in {}s (limit {}s)",
-                relaxedStatus, relaxedSolver.wallTime(), relaxedLimit);
-        if (relaxedStatus == CpSolverStatus.OPTIMAL || relaxedStatus == CpSolverStatus.FEASIBLE) {
+        CpSolver cheapestSolver = new CpSolver();
+        double cheapestLimit = Math.max(MIN_RELAXED_TIME_LIMIT_SEC,
+                Math.min(LAST_RESORT_COST_SEC, TOTAL_TIME_LIMIT_SEC - spentSec - MIN_RELAXED_TIME_LIMIT_SEC));
+        configure(cheapestSolver, cheapestLimit);
+        CpSolverStatus cheapestStatus = cheapestSolver.solve(cheapest.model);
+        double spent = spentSec + cheapestSolver.wallTime();
+        Long cheapestKop = null;
+        if (cheapestStatus == CpSolverStatus.OPTIMAL || cheapestStatus == CpSolverStatus.FEASIBLE) {
+            cheapestKop = cartCostKop(cheapest, cheapestSolver);
+        }
+        log.info("Last resort, cheapest week without repeat limit and budget: status={}, cost={} kop, budget={} kop, in {}s",
+                cheapestStatus, cheapestKop, budgetKop, cheapestSolver.wallTime());
+
+        if (cheapestKop != null && cheapestKop <= budgetKop) {
             PlanWarningDto varietyWarning = varietyRelaxedWarning(baseRepeatLimit, null);
-            return extractFeasibleResult(input, slotTypes, relaxed, relaxedSolver, nutritionByRecipeId,
+            SolveContext relaxed = buildModel(
+                    input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts, nutritionByRecipeId,
+                    true, true, true, null
+            );
+            hint(relaxed, cheapest, cheapestSolver);
+            CpSolver relaxedSolver = new CpSolver();
+            double relaxedLimit = Math.max(MIN_RELAXED_TIME_LIMIT_SEC, TOTAL_TIME_LIMIT_SEC - spent);
+            configure(relaxedSolver, relaxedLimit);
+            CpSolverStatus relaxedStatus = relaxedSolver.solve(relaxed.model);
+            double total = spent + relaxedSolver.wallTime();
+            log.info("Last resort, full objective without repeat limit (hinted) finished with status={} in {}s (limit {}s), total {}s",
+                    relaxedStatus, relaxedSolver.wallTime(), relaxedLimit, total);
+            if (relaxedStatus == CpSolverStatus.OPTIMAL || relaxedStatus == CpSolverStatus.FEASIBLE) {
+                return extractFeasibleResult(input, slotTypes, relaxed, relaxedSolver, nutritionByRecipeId,
+                        List.of(varietyWarning))
+                        .withSolverDiagnostics(relaxedStatus.name() + " (без ліміту повторів)", total);
+            }
+            return extractFeasibleResult(input, slotTypes, cheapest, cheapestSolver, nutritionByRecipeId,
                     List.of(varietyWarning))
-                    .withSolverDiagnostics(relaxedStatus.name() + " (без ліміту повторів)",
-                            spentSec + relaxedSolver.wallTime());
+                    .withSolverDiagnostics(cheapestStatus.name() + " (найдешевший тиждень, без ліміту повторів)", total);
         }
 
-        // Honest INFEASIBLE diagnosis (never silently under-eat by 300-600 kcal)
-        InfeasibilityReportDto report = diagnoseInfeasibility(
-                input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts, nutritionByRecipeId
-        );
-        return DietOptimizationResult.infeasible(report)
-                .withSolverDiagnostics(CpSolverStatus.INFEASIBLE.name(), spentSec + relaxedSolver.wallTime());
+        if (cheapestStatus == CpSolverStatus.OPTIMAL || cheapestStatus == CpSolverStatus.INFEASIBLE) {
+            // Доведено: навіть найдешевший тиждень дорожчий за бюджет, або коридор калорій / час нездійсненні
+            InfeasibilityReportDto report = diagnoseInfeasibility(
+                    input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts, nutritionByRecipeId,
+                    cheapestStatus == CpSolverStatus.OPTIMAL ? cheapestKop : null
+            );
+            return DietOptimizationResult.infeasible(report)
+                    .withSolverDiagnostics(CpSolverStatus.INFEASIBLE.name(), spent);
+        }
+
+        // Не встигли: нерозв'язність не доведена
+        BigDecimal userBudget = input.maxWeeklyBudgetUah().setScale(2, RoundingMode.HALF_UP);
+        String found = cheapestKop == null ? "" : String.format(
+                " Найдешевший знайдений тиждень (без ліміту повторів і без урахування КБЖВ) коштує %s ₴, але це ще не найменша можлива вартість.",
+                kopToUah(cheapestKop));
+        InfeasibilityReportDto timeout = new InfeasibilityReportDto(
+                "Не встигли знайти план за відведений час. Спробуйте ще раз." + found,
+                null, userBudget, List.of(),
+                List.of("Спробуйте згенерувати план ще раз.",
+                        "Якщо повториться — трохи збільште бюджет або зменште пріоритет «Різноманітність»."),
+                true);
+        return DietOptimizationResult.infeasible(timeout)
+                .withSolverDiagnostics(CpSolverStatus.UNKNOWN.name() + " (не встигли)", spent);
+    }
+
+    private static long cartCostKop(SolveContext ctx, CpSolver solver) {
+        long kop = 0L;
+        for (int i = 0; i < ctx.activeProducts.size(); i++) {
+            for (int o = 0; o < ctx.q[i].length; o++) {
+                kop += solver.value(ctx.q[i][o]) * ctx.offers.get(i).get(o).priceKop();
+            }
+        }
+        return kop;
+    }
+
+    private static BigDecimal kopToUah(long kop) {
+        return BigDecimal.valueOf(kop).movePointLeft(2).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    /** Підказка: вибір страв і упаковок з іншої моделі (змінні збігаються за індексами). */
+    private static void hint(SolveContext target, SolveContext source, CpSolver sourceSolver) {
+        for (int d = 0; d < target.x.length; d++) {
+            for (int sIdx = 0; sIdx < target.x[d].length; sIdx++) {
+                for (int k = 0; k < target.x[d][sIdx].length; k++) {
+                    target.model.addHint(target.x[d][sIdx][k], sourceSolver.booleanValue(source.x[d][sIdx][k]) ? 1 : 0);
+                }
+            }
+        }
+        for (int i = 0; i < target.q.length; i++) {
+            for (int o = 0; o < target.q[i].length; o++) {
+                target.model.addHint(target.q[i][o], sourceSolver.value(source.q[i][o]));
+            }
+        }
     }
 
     /**
@@ -1185,32 +1255,28 @@ public class DietOptimizationSolver {
             Map<MealType, List<RecipeData>> recipesByMealType,
             List<RecipeData> eligibleRecipes,
             List<ProductData> activeProducts,
-            Map<Long, RecipeNutrition> nutritionByRecipeId
+            Map<Long, RecipeNutrition> nutritionByRecipeId,
+            Long provenMinCostKop
     ) {
         BigDecimal userBudget = input.maxWeeklyBudgetUah().setScale(2, RoundingMode.HALF_UP);
         List<String> secondaryFactors = collectSecondaryFactors(input);
         List<String> suggestions = new ArrayList<>();
 
-        // 1. Check if removing ONLY weekly budget makes the full target (kcal corridor + daily cook time) feasible
-        Optional<BigDecimal> minBudgetStrict = solveMinCostWithoutBudget(
-                input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts, nutritionByRecipeId, true, true
-        );
-        if (minBudgetStrict.isPresent()) {
-            BigDecimal estimatedMinBudget = minBudgetStrict.get();
-            BigDecimal suggestedBudget = estimatedMinBudget
-                    .multiply(BigDecimal.valueOf(1.10))
-                    .setScale(0, RoundingMode.CEILING);
-
+        // 1. Доведено (CP-SAT OPTIMAL): найдешевший тиждень із коридором калорій і лімітом часу, але без ліміту
+        // повторів і без урахування КБЖВ, дорожчий за бюджет. Це нижня межа: реальний мінімум ще вищий.
+        if (provenMinCostKop != null) {
+            BigDecimal minCost = kopToUah(provenMinCostKop);
+            BigDecimal suggestedBudget = minCost.multiply(BigDecimal.valueOf(1.10)).setScale(0, RoundingMode.CEILING);
             String primaryReason = String.format(
-                    "Тижневого бюджету %s ₴ недостатньо для досягнення цільової калорійності (%d ккал/день) у межах ліміту готування (%d хв/день). Мінімальний орієнтовний бюджет — %s ₴.",
-                    userBudget, input.targetCalories(), input.maxCookTimeMin(), estimatedMinBudget
+                    "Тижневого бюджету %s ₴ недостатньо: навіть найдешевший тиждень на %d ккал/день у межах ліміту готування (%d хв/день) коштує %s ₴. Це нижня межа — без урахування КБЖВ і ліміту повторів; реальний план дорожчий.",
+                    userBudget, input.targetCalories(), input.maxCookTimeMin(), minCost
             );
             suggestions.add(String.format(
-                    "Збільште тижневий бюджет щонайменше до %s ₴ (рекомендовано ~%s ₴ для кращого балансу КБЖВ та різноманітності).",
-                    estimatedMinBudget, suggestedBudget
+                    "Збільште тижневий бюджет: щонайменше понад %s ₴, рекомендовано ~%s ₴ для балансу КБЖВ і різноманітності.",
+                    minCost, suggestedBudget
             ));
             addContextualSuggestions(input, suggestions);
-            return new InfeasibilityReportDto(primaryReason, estimatedMinBudget, userBudget, secondaryFactors, suggestions);
+            return new InfeasibilityReportDto(primaryReason, minCost, userBudget, secondaryFactors, suggestions);
         }
 
         // 2. Check if relaxing daily cook time limit makes the calorie corridor feasible

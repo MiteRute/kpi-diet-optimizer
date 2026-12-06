@@ -65,7 +65,10 @@ public class SilpoPriceMatcher {
             "тальятел",
             "бургундськ",
             "гуляш",
-            "котлет"
+            "котлет",
+            // інший виріб замість хліба: «Лаваш Цар-Хліб з цільнозерновим борошном», «Хлібці …»
+            "лаваш",
+            "хлібц"
     );
 
     /**
@@ -98,6 +101,13 @@ public class SilpoPriceMatcher {
     private static final List<String> DESCRIPTOR_ROOTS = List.of(
             "охолодж", "заморож", "свіж", "мит", "відбірн", "нежирн", "сирий", "сира", "сире"
     );
+
+    /**
+     * Пропозиція, дорожча за найдешевшу (за кг) пропозицію того ж продукту більш ніж у стільки разів,
+     * відкидається: зазвичай це мультипак, у якого Сільпо вказує вагу однієї банки («Тунець Rio Mare 160 г»
+     * за 414 ₴ — 2590 ₴/кг проти 1350 ₴/кг у сусідньої банки), або нішевий товар, який решатель однаково не обере.
+     */
+    static final BigDecimal MAX_RELATIVE_PRICE_PER_KG = new BigDecimal("1.8");
 
     /** Частка від найкращої релевантності, нижче якої пропозиція відкидається. */
     static final double RELATIVE_RELEVANCE = 0.75;
@@ -270,7 +280,15 @@ public class SilpoPriceMatcher {
 
         List<OfferMatch> result = new ArrayList<>();
         Set<String> seen = new HashSet<>();
+        BigDecimal cheapestPerKg = sorted.get(0).pricePerKg();
+        BigDecimal relativeCap = cheapestPerKg.multiply(MAX_RELATIVE_PRICE_PER_KG);
         for (ScoredCandidate sc : sorted) {
+            if (sc.pricePerKg().compareTo(relativeCap) > 0) {
+                log.info("Skipping Silpo item for product [id={}, name='{}']: {} UAH/kg is more than {}x the cheapest offer ({} UAH/kg): '{}', {} g, {} UAH",
+                        product.getId(), product.getName(), sc.pricePerKg(), MAX_RELATIVE_PRICE_PER_KG, cheapestPerKg,
+                        sc.candidate().title(), sc.packageSizeG(), sc.priceUah());
+                continue;
+            }
             if (!seen.add(sc.packageSizeG() + "|" + sc.priceUah().toPlainString())) {
                 continue;
             }

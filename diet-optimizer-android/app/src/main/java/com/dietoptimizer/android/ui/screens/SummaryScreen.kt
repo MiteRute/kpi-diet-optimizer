@@ -34,7 +34,8 @@ import kotlin.math.roundToInt
 fun SummaryScreen(
     uiState: DietUiState,
     onEditParameters: () -> Unit,
-    onOpenWarningDish: (MealPlanItemResponse) -> Unit
+    onOpenWarningDish: (MealPlanItemResponse) -> Unit,
+    onRetryGenerate: () -> Unit = {}
 ) {
     val plan = uiState.activePlan
     val profile = uiState.profile
@@ -53,7 +54,9 @@ fun SummaryScreen(
     if (plan.status == PlanStatus.INFEASIBLE) {
         InfeasibleSummaryContent(
             plan = plan,
-            onEditParameters = onEditParameters
+            isGenerating = uiState.isGeneratingPlan,
+            onEditParameters = onEditParameters,
+            onRetryGenerate = onRetryGenerate
         )
     } else {
         FeasibleSummaryContent(
@@ -351,9 +354,12 @@ private fun WarningItemCard(
 @Composable
 private fun InfeasibleSummaryContent(
     plan: MealPlanResponse,
-    onEditParameters: () -> Unit
+    isGenerating: Boolean,
+    onEditParameters: () -> Unit,
+    onRetryGenerate: () -> Unit
 ) {
     val report = plan.infeasibilityReport
+    val timedOut = report?.timedOut == true
 
     Column(
         modifier = Modifier
@@ -372,16 +378,36 @@ private fun InfeasibleSummaryContent(
             contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Soft-red banner with circle ! («Допустимого плану не знайдено»)
+            // Не встигли (таймаут) — жовтий банер і повтор; доведена нерозв'язність — червоний
             item {
-                StatusBannerCard(
-                    title = "Допустимого плану не знайдено",
-                    subtitle = "Оптимізатор не зміг задовольнити всі жорсткі обмеження одночасно",
-                    icon = Icons.Rounded.ErrorOutline,
-                    backgroundColor = DietColors.ErrorBg,
-                    borderColor = DietColors.ErrorBorder,
-                    contentColor = DietColors.ErrorText
-                )
+                if (timedOut) {
+                    StatusBannerCard(
+                        title = "Не встигли знайти план",
+                        subtitle = "Пошук обмежено в часі, план може існувати. Спробуйте ще раз.",
+                        icon = Icons.Rounded.WarningAmber,
+                        backgroundColor = DietColors.WarningBg,
+                        borderColor = DietColors.WarningBorder,
+                        contentColor = DietColors.WarningText
+                    )
+                } else {
+                    StatusBannerCard(
+                        title = "Допустимого плану не знайдено",
+                        subtitle = "Оптимізатор не зміг задовольнити всі жорсткі обмеження одночасно",
+                        icon = Icons.Rounded.ErrorOutline,
+                        backgroundColor = DietColors.ErrorBg,
+                        borderColor = DietColors.ErrorBorder,
+                        contentColor = DietColors.ErrorText
+                    )
+                }
+            }
+            if (timedOut) {
+                item {
+                    PrimaryGreenButton(
+                        text = if (isGenerating) "Складаємо план…" else "Спробувати ще раз",
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { if (!isGenerating) onRetryGenerate() }
+                    )
+                }
             }
 
             // Primary cause card with estimated minimum budget

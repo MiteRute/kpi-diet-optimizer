@@ -225,7 +225,9 @@ data class InfeasibilityReportDto(
     val estimatedMinBudgetUah: Double? = null,
     val userMaxBudgetUah: Double? = null,
     val secondaryFactors: List<String> = emptyList(),
-    val suggestions: List<String> = emptyList()
+    val suggestions: List<String> = emptyList(),
+    /** true — решатель не встиг знайти план (нерозв'язність не доведена): «Не встигли знайти план». */
+    val timedOut: Boolean = false
 )
 
 data class MealPlanItemResponse(

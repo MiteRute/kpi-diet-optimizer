@@ -172,13 +172,14 @@ fun CartScreen(
             // Refresh prices budget warning if triggered
             if (!refreshWarning.isNullOrBlank()) {
                 item {
+                    // Червоний лише коли підсумок справді понад бюджет; інакше (меню перераховано в бюджет) — жовтий
                     StatusBannerCard(
-                        title = "Увага після оновлення цін",
+                        title = if (overBudget) "Увага після оновлення цін" else "Ціни оновлено",
                         subtitle = refreshWarning,
                         icon = Icons.Rounded.WarningAmber,
-                        backgroundColor = DietColors.ErrorBg,
-                        borderColor = DietColors.ErrorBorder,
-                        contentColor = DietColors.ErrorText
+                        backgroundColor = if (overBudget) DietColors.ErrorBg else DietColors.WarningBg,
+                        borderColor = if (overBudget) DietColors.ErrorBorder else DietColors.WarningBorder,
+                        contentColor = if (overBudget) DietColors.ErrorText else DietColors.WarningText
                     )
                 }
             }
@@ -441,25 +442,28 @@ private fun CartOfferRow(item: ShoppingCartItemResponse, offer: CartOfferLineRes
                 modifier = Modifier.weight(1f)
             )
             Spacer(Modifier.width(10.dp))
-            Text(
-                text = formatPrice(offer.totalCostUah),
-                style = MaterialTheme.typography.labelMedium,
-                color = DietColors.TextSecondary
-            )
-        }
-        if (offer.isPromo || offer.isPriceStale) {
-            Spacer(Modifier.height(4.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (offer.isPromo) {
-                    SoftPillBadge(
-                        text = "Акція",
-                        bgColor = DietColors.SoftGreenBg,
-                        borderColor = DietColors.SoftGreenBorder,
-                        textColor = DietColors.PrimaryGreen
+            // Ціна цієї пропозиції; акція — тут же, праворуч від ціни, стара ціна під нею
+            Column(horizontalAlignment = Alignment.End) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = formatPrice(offer.totalCostUah),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (offer.isPromo) DietColors.PrimaryGreen else DietColors.TextSecondary,
+                        fontWeight = if (offer.isPromo) FontWeight.SemiBold else FontWeight.Normal
                     )
+                    if (offer.isPromo) {
+                        SoftPillBadge(
+                            text = "Акція",
+                            bgColor = DietColors.SoftGreenBg,
+                            borderColor = DietColors.SoftGreenBorder,
+                            textColor = DietColors.PrimaryGreen
+                        )
+                    }
+                }
+                if (offer.isPromo) {
                     offer.oldPriceUah?.let { old ->
                         Text(
                             text = formatPrice(old * offer.packagesToBuy),
@@ -469,10 +473,11 @@ private fun CartOfferRow(item: ShoppingCartItemResponse, offer: CartOfferLineRes
                         )
                     }
                 }
-                if (offer.isPriceStale) {
-                    StalePriceBadge()
-                }
             }
+        }
+        if (offer.isPriceStale) {
+            Spacer(Modifier.height(4.dp))
+            StalePriceBadge()
         }
     }
 }

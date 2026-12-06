@@ -313,7 +313,8 @@ fun AppNavHost(viewModel: DietViewModel) {
                     onEditParameters = { navController.navigate(Routes.PROFILE_SETUP) },
                     onOpenWarningDish = { item ->
                         navController.navigate(Routes.dishDetail(item.id))
-                    }
+                    },
+                    onRetryGenerate = { viewModel.generatePlanForCurrentWeek() }
                 )
             }
 

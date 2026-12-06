@@ -605,7 +605,13 @@ class MealPlanServiceTest {
         RefreshPricesResponse r = mealPlanService.refreshCartPrices(1L, 20L);
 
         assertThat(r.replanned()).isTrue();
-        assertThat(r.replanMessage()).isEqualTo(MealPlanService.REPLAN_MESSAGE).contains("Ручні заміни страв скинуто");
+        // Повідомлення з цифрами: було / стало після синку на тому ж меню / ліміт / нова вартість
+        assertThat(r.replanMessage())
+                .contains("стало 1900.00 ₴")
+                .contains("ліміт 1800.00 ₴")
+                .contains("нова вартість 1500.00 ₴")
+                .contains("Вівсяні пластівці +")
+                .contains("Ручні заміни страв скинуто");
         assertThat(r.planId()).isEqualTo(21L);
         assertThat(r.plan()).isNotNull();
         assertThat(r.plan().id()).isEqualTo(21L);
@@ -640,7 +646,7 @@ class MealPlanServiceTest {
         assertThat(r.planId()).isEqualTo(20L);
         assertThat(r.exceedsBudget()).isTrue();
         assertThat(r.newTotalCostUah()).isEqualByComparingTo("1900.00");
-        assertThat(r.warning()).contains("перевищує").contains("не вдалося");
+        assertThat(r.warning()).contains("було 39.90 ₴, стало 1900.00 ₴").contains("понад бюджет 1800.00 ₴").contains("не вдалося");
         assertThat(plan.getWarningsJson()).contains("BUDGET_EXCEEDED");
         verify(mealPlanRepository, never()).deleteAll(any());
     }

@@ -53,9 +53,18 @@ public class MealPlanService {
 
     private static final int DAYS = 7;
 
-    /** Повідомлення про автоматичний перерахунок меню після оновлення цін. */
-    static final String REPLAN_MESSAGE =
-            "Ціни змінилися, меню перераховано, щоб вкластися в бюджет. Ручні заміни страв скинуто.";
+    /**
+     * «Ціни змінилися: було 2321.00 ₴, стало 2867.33 ₴ (ліміт 2500.00 ₴; найбільше: …). Меню перераховано,
+     * нова вартість 2411.59 ₴. Ручні заміни страв скинуто.»
+     */
+    static String replanMessage(BigDecimal before, BigDecimal afterSync, BigDecimal budget, BigDecimal replanned,
+                                String topDeltas) {
+        return String.format("Ціни змінилися: було %s ₴, стало %s ₴ — понад ліміт %s ₴%s. "
+                        + "Меню перераховано, нова вартість %s ₴. Ручні заміни страв скинуто.",
+                before, afterSync, budget,
+                topDeltas == null || topDeltas.isEmpty() ? "" : " (найбільше подорожчали: " + topDeltas + ")",
+                replanned);
+    }
 
     /** Віртуальні потоки для синхронізації Сільпо з обмеженням часу під час генерації плану. */
     private static final ExecutorService SYNC_EXECUTOR = Executors.newVirtualThreadPerTaskExecutor();
@@ -438,6 +447,7 @@ public class MealPlanService {
         Map<ShoppingCartItem, CalculatedCartLine> newLines = new LinkedHashMap<>();
         BigDecimal newTotal = BigDecimal.ZERO;
         List<String> packageChanges = new ArrayList<>();
+        Map<String, BigDecimal> deltaByProduct = new LinkedHashMap<>();
         for (ShoppingCartItem cartItem : plan.getCartItems()) {
             Product product = cartItem.getProduct();
             int needed = cartItem.getTotalNeededG() != null ? cartItem.getTotalNeededG() : 0;
@@ -445,6 +455,8 @@ public class MealPlanService {
             CalculatedCartLine line = calculateLine(product, needed, pantryUsed, offerCatalog);
             newLines.put(cartItem, line);
             newTotal = newTotal.add(line.totalCostUah());
+            BigDecimal costBefore = cartItem.getTotalCostUah() != null ? cartItem.getTotalCostUah() : BigDecimal.ZERO;
+            deltaByProduct.merge(product.getName(), line.totalCostUah().subtract(costBefore), BigDecimal::add);
 
             String before = describePackages(storedOfferLines(cartItem));
             String after = describePackages(line.picks().stream()
@@ -458,6 +470,16 @@ public class MealPlanService {
 
         BigDecimal maxBudget = profile != null ? profile.getMaxWeeklyBudgetUah() : null;
         boolean exceedsBudget = maxBudget != null && newTotal.compareTo(maxBudget) > 0;
+        String topDeltas = deltaByProduct.entrySet().stream()
+                .filter(e -> e.getValue().signum() != 0)
+                .sorted(Map.Entry.<String, BigDecimal>comparingByValue().reversed())
+                .limit(5)
+                .map(e -> e.getKey() + " " + (e.getValue().signum() > 0 ? "+" : "") + e.getValue().setScale(2, RoundingMode.HALF_UP) + " ₴")
+                .collect(Collectors.joining(", "));
+        log.info("Refresh prices [plan={}]: before sync {} UAH, after sync on the same menu {} UAH (budget {} UAH, {}); "
+                        + "package changes: {}; biggest changes: {}",
+                plan.getId(), previousTotal, newTotal, maxBudget, refreshResult.note(), packageChanges.size(),
+                topDeltas.isEmpty() ? "none" : topDeltas);
 
         boolean replanFailed = false;
         if (exceedsBudget) {
@@ -465,9 +487,10 @@ public class MealPlanService {
             // синхронізації (пропозиції кошика щойно оновлено, решта — збережені або резерв каталогу)
             MealPlanResponse replannedPlan = generatePlan(userId, plan.getStartDate(), false);
             if (replannedPlan.status() != PlanStatus.INFEASIBLE && replannedPlan.id() != null) {
-                log.info("Refresh prices: cart {} UAH exceeds budget {} UAH -> plan {} regenerated ({} UAH)",
-                        newTotal, maxBudget, replannedPlan.id(), replannedPlan.totalCostUah());
                 BigDecimal replannedTotal = replannedPlan.totalCostUah();
+                log.info("Refresh prices [plan={}]: before sync {} UAH -> after sync {} UAH > budget {} UAH -> plan {} regenerated: {} UAH",
+                        plan.getId(), previousTotal, newTotal, maxBudget, replannedPlan.id(), replannedTotal);
+                String replanMessage = replanMessage(previousTotal, newTotal, maxBudget, replannedTotal, topDeltas);
                 return new RefreshPricesResponse(
                         replannedPlan.id(),
                         previousTotal,
@@ -476,11 +499,11 @@ public class MealPlanService {
                         maxBudget,
                         replannedTotal.compareTo(maxBudget) > 0,
                         refreshResult.usedFallback(),
-                        REPLAN_MESSAGE,
+                        replanMessage,
                         replannedPlan.shoppingCart(),
                         List.of(),
                         true,
-                        REPLAN_MESSAGE,
+                        replanMessage,
                         replannedPlan
                 );
             }
@@ -513,9 +536,12 @@ public class MealPlanService {
         String warningMessage = null;
         if (exceedsBudget) {
             warningMessage = String.format(
-                    "Оновлена вартість кошика (%s ₴) перевищує ваш тижневий бюджет (%s ₴) на %s ₴.",
-                    newTotal, maxBudget, newTotal.subtract(maxBudget).setScale(2, RoundingMode.HALF_UP)
+                    "Ціни змінилися: було %s ₴, стало %s ₴ — понад бюджет %s ₴ на %s ₴.",
+                    previousTotal, newTotal, maxBudget, newTotal.subtract(maxBudget).setScale(2, RoundingMode.HALF_UP)
             );
+            if (!topDeltas.isEmpty()) {
+                warningMessage += " Найбільше подорожчали: " + topDeltas + ".";
+            }
             if (replanFailed) {
                 warningMessage += " Перерахувати меню в межах бюджету не вдалося.";
             }

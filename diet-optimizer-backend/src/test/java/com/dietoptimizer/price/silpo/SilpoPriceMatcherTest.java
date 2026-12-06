@@ -46,14 +46,15 @@ class SilpoPriceMatcherTest {
 
         List<OfferMatch> offers = matcher.matchOffers(buckwheat, List.of(
                 item(2001L, "Крупа гречана ядриця", "45.00", false, "900г"),
-                item(2002L, "Крупа гречана ядриця Х", "98.99", false, "1кг"),
+                item(2002L, "Крупа гречана ядриця Х", "89.00", false, "1кг"),
                 item(2003L, "Крупа гречана ядриця у пакетиках", "36.00", false, "5*80г")
         ), 5);
 
-        assertThat(offers).extracting(OfferMatch::packageSizeG).containsExactly(900, 400, 1000);
+        // сортування за ціною за кг: 50, 89, 90 ₴/кг (усі в межах 1.8× від найдешевшої)
+        assertThat(offers).extracting(OfferMatch::packageSizeG).containsExactly(900, 1000, 400);
         assertThat(offers).extracting(OfferMatch::priceUah)
                 .usingElementComparator(BigDecimal::compareTo)
-                .containsExactly(new BigDecimal("45.00"), new BigDecimal("36.00"), new BigDecimal("98.99"));
+                .containsExactly(new BigDecimal("45.00"), new BigDecimal("89.00"), new BigDecimal("36.00"));
 
         assertThat(matcher.parseDisplayRatioGrams("0.9л", 1)).hasValue(900.0);
         assertThat(matcher.parseDisplayRatioGrams("1,0 л", 1)).hasValue(1000.0);
@@ -324,6 +325,31 @@ class SilpoPriceMatcherTest {
                 .priceUah(new BigDecimal("70.00")).unitWeightG(1).build();
         assertThat(matcher.matchOffers(broccoli, List.of(
                 item(3301L, "Капуста броколі Bauer заморожена", "89.00", false, "400г")), 5)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("Tuna multipack priced twice the cheapest per kg is dropped; lavash is not whole-grain bread")
+    void rejectsPriceOutliersAndLavashForBread() {
+        Product tuna = Product.builder().id(37L).name("Тунець у власному соку").packageSizeG(185)
+                .priceUah(new BigDecimal("249.75")).unitWeightG(1).build();
+        assertThat(matcher.matchOffers(tuna, List.of(
+                item(3501L, "Тунець Сільпо смугастий у власному соку", "324.00", false, "240г"),
+                item(3502L, "Тунець Rio Mare у власному соку", "414.00", false, "160г"),
+                item(3503L, "Тунець Rio Mare у власному соку", "649.00", false, "240г")), 5))
+                .extracting(m -> m.candidate().externalId()).containsExactly(3501L);
+
+        Product bread = Product.builder().id(18L).name("Хліб цільнозерновий").packageSizeG(400)
+                .priceUah(new BigDecimal("33.06")).unitWeightG(1).build();
+        assertThat(matcher.matchOffers(bread, List.of(
+                item(3601L, "Лаваш Цар-Хліб з цільнозерновим борошном", "40.99", false, "230г"),
+                item(3602L, "Хлібці Leksands цільнозернові житні", "119.00", false, "200г"),
+                item(3603L, "Хліб Цар-Хліб Цей тост Цільнозерновий нарізаний", "38.84", false, "330г")), 5))
+                .extracting(m -> m.candidate().externalId()).containsExactly(3603L);
+
+        Product lavash = Product.builder().id(19L).name("Лаваш тонкий вірменський").packageSizeG(250)
+                .priceUah(new BigDecimal("40.00")).unitWeightG(1).build();
+        assertThat(matcher.matchOffers(lavash, List.of(
+                item(3701L, "Лаваш «Цар Хліб» «Вірменський»", "33.99", false, "210г")), 5)).hasSize(1);
     }
 
     @Test
