@@ -28,8 +28,62 @@ public record DietOptimizationInput(
         int priorityVariety,
         List<ProductData> products,
         List<RecipeData> recipes,
-        Map<Long, Integer> pantryGramsByProductId
+        Map<Long, Integer> pantryGramsByProductId,
+        List<OfferData> offers
 ) {
+    /** Вхід без реальних пропозицій: кожен продукт купується резервною упаковкою каталогу. */
+    public DietOptimizationInput(
+            int targetCalories,
+            int minProtein,
+            int maxProtein,
+            int minFat,
+            int maxFat,
+            int minCarbs,
+            int maxCarbs,
+            BigDecimal maxWeeklyBudgetUah,
+            int maxCookTimeMin,
+            int mealsPerDay,
+            Set<PrepType> allowedPrepTypes,
+            Set<Long> excludedProductIds,
+            int priorityCost,
+            int priorityMacros,
+            int priorityTime,
+            int priorityVariety,
+            List<ProductData> products,
+            List<RecipeData> recipes,
+            Map<Long, Integer> pantryGramsByProductId
+    ) {
+        this(targetCalories, minProtein, maxProtein, minFat, maxFat, minCarbs, maxCarbs, maxWeeklyBudgetUah,
+                maxCookTimeMin, mealsPerDay, allowedPrepTypes, excludedProductIds, priorityCost, priorityMacros,
+                priorityTime, priorityVariety, products, recipes, pantryGramsByProductId, List.of());
+    }
+
+    /**
+     * Реальна пропозиція магазину для продукту (або синтетична резервна пропозиція каталогу,
+     * {@code isCatalogFallback = true}, {@code offerId = null}).
+     */
+    public record OfferData(
+            Long offerId,
+            Long productId,
+            String title,
+            int packageSizeG,
+            BigDecimal priceUah,
+            BigDecimal oldPriceUah,
+            boolean isWeighted,
+            boolean isPriceStale,
+            boolean isCatalogFallback
+    ) {
+        public long priceKop() {
+            return priceUah.movePointRight(2).setScale(0, java.math.RoundingMode.HALF_UP).longValueExact();
+        }
+
+        /** Резервна пропозиція з полів продукту каталогу. */
+        public static OfferData catalogFallback(ProductData p) {
+            return new OfferData(null, p.id(), p.name(), p.packageSizeG(), p.priceUah(), null,
+                    p.isWeighted(), p.isPriceStale(), true);
+        }
+    }
+
     public record ProductData(
             Long id,
             String name,

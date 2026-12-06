@@ -5,6 +5,7 @@ import com.dietoptimizer.model.enums.PrepType;
 import com.dietoptimizer.model.enums.ShelfLifeCategory;
 import com.dietoptimizer.optimization.DietOptimizationInput;
 import com.dietoptimizer.optimization.DietOptimizationInput.IngredientData;
+import com.dietoptimizer.optimization.DietOptimizationInput.OfferData;
 import com.dietoptimizer.optimization.DietOptimizationInput.ProductData;
 import com.dietoptimizer.optimization.DietOptimizationInput.RecipeData;
 import com.dietoptimizer.optimization.DietOptimizationResult;
@@ -87,7 +88,7 @@ class PriorityExperimentIT {
     // ---------------------------------------------------------------- data
 
     record CatalogData(List<ProductData> products, List<RecipeData> recipes, Map<Long, String> productNames,
-                       String source) {}
+                       List<OfferData> offers, String source) {}
 
     private CatalogData loadCatalog(Connection conn) throws SQLException {
         List<ProductData> products = new ArrayList<>();
@@ -131,8 +132,31 @@ class PriorityExperimentIT {
                         rs.getInt("portion_weight_g"), ingredients.getOrDefault(id, List.of())));
             }
         }
-        String source = String.format("%d продуктів, %d рецептів", products.size(), recipes.size());
-        return new CatalogData(products, recipes, names, source);
+        // Реальні пропозиції (після V15); на старій схемі таблиці немає — тоді лише резерв каталогу
+        List<OfferData> offers = new ArrayList<>();
+        int limit = Integer.getInteger("experiment.offersPerProduct", Integer.MAX_VALUE);
+        Map<Long, Integer> perProduct = new HashMap<>();
+        try (Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT * FROM product_offers WHERE is_available "
+                     + "ORDER BY product_id, price_uah / package_size_g, id")) {
+            while (rs.next()) {
+                long productId = rs.getLong("product_id");
+                if (perProduct.merge(productId, 1, Integer::sum) > limit) {
+                    continue;
+                }
+                Timestamp updated = rs.getTimestamp("price_updated_at");
+                boolean stale = Duration.between(updated.toLocalDateTime(), LocalDateTime.now()).toDays() > STALE_DAYS;
+                offers.add(new OfferData(rs.getLong("id"), productId, rs.getString("title"),
+                        rs.getInt("package_size_g"), rs.getBigDecimal("price_uah"), rs.getBigDecimal("old_price_uah"),
+                        rs.getBoolean("is_weighted"), stale, false));
+            }
+        } catch (SQLException noOffersTable) {
+            // схема до V15
+        }
+        String source = String.format("%d продуктів, %d рецептів, %d пропозицій Сільпо (%d продуктів з пропозиціями, ліміт на продукт: %s)",
+                products.size(), recipes.size(), offers.size(), perProduct.size(),
+                limit == Integer.MAX_VALUE ? "усі збережені" : limit);
+        return new CatalogData(products, recipes, names, offers, source);
     }
 
     private DietOptimizationInput buildInput(Profile p, CatalogData d) {
@@ -140,7 +164,7 @@ class PriorityExperimentIT {
                 TARGET_KCAL, MIN_P, MAX_P, MIN_F, MAX_F, MIN_C, MAX_C, BUDGET, COOK_LIMIT, MEALS_PER_DAY,
                 EnumSet.allOf(PrepType.class), Set.of(),
                 p.cost(), p.macros(), p.time(), p.variety(),
-                d.products(), d.recipes(), Map.of());
+                d.products(), d.recipes(), Map.of(), d.offers());
     }
 
     // ------------------------------------------------------------- metrics

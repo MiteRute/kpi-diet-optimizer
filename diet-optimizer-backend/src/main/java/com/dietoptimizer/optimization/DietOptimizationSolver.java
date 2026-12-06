@@ -7,9 +7,11 @@ import com.dietoptimizer.model.enums.PlanStatus;
 import com.dietoptimizer.model.enums.PrepType;
 import com.dietoptimizer.model.enums.ShelfLifeCategory;
 import com.dietoptimizer.optimization.DietOptimizationInput.IngredientData;
+import com.dietoptimizer.optimization.DietOptimizationInput.OfferData;
 import com.dietoptimizer.optimization.DietOptimizationInput.ProductData;
 import com.dietoptimizer.optimization.DietOptimizationInput.RecipeData;
 import com.dietoptimizer.optimization.DietOptimizationResult.CartLine;
+import com.dietoptimizer.optimization.DietOptimizationResult.CartOfferLine;
 import com.dietoptimizer.optimization.DietOptimizationResult.SelectedMeal;
 import com.google.ortools.Loader;
 import com.google.ortools.sat.*;
@@ -28,9 +30,14 @@ import java.util.stream.Collectors;
 public class DietOptimizationSolver {
 
     private static final int DAYS = 7;
-    private static final int MAX_PACKAGES_PER_PRODUCT = 50;
     private static final double PRIMARY_TIME_LIMIT_SEC = 15.0;
     private static final double DIAGNOSTIC_TIME_LIMIT_SEC = 5.0;
+    /**
+     * Загальний ліміт основного і запасного (без ліміту повторів) розв'язків: генерація плану має
+     * вкладатися в 30 с (без очікування зовнішніх сервісів), тому запасний розв'язок отримує лише залишок.
+     */
+    private static final double TOTAL_TIME_LIMIT_SEC = 28.0;
+    private static final double MIN_RELAXED_TIME_LIMIT_SEC = 3.0;
     private static final double DAILY_CALORIE_MIN_RATIO = 0.92;
     private static final double DAILY_CALORIE_MAX_RATIO = 1.08;
     private static final double WEEKLY_CALORIE_MIN_RATIO = 0.97;
@@ -168,9 +175,12 @@ public class DietOptimizationSolver {
                 true, true, true, false
         );
         CpSolver relaxedSolver = new CpSolver();
-        configure(relaxedSolver, primaryTimeLimitSec);
+        double relaxedLimit = Math.max(MIN_RELAXED_TIME_LIMIT_SEC,
+                Math.min(primaryTimeLimitSec, TOTAL_TIME_LIMIT_SEC - solver.wallTime()));
+        configure(relaxedSolver, relaxedLimit);
         CpSolverStatus relaxedStatus = relaxedSolver.solve(relaxed.model);
-        log.info("CP-SAT solve without hard repeat limit finished with status={}", relaxedStatus);
+        log.info("CP-SAT solve without hard repeat limit finished with status={} in {}s (limit {}s)",
+                relaxedStatus, relaxedSolver.wallTime(), relaxedLimit);
         if (relaxedStatus == CpSolverStatus.OPTIMAL || relaxedStatus == CpSolverStatus.FEASIBLE) {
             PlanWarningDto varietyWarning = new PlanWarningDto(
                     "VARIETY_RELAXED",
@@ -193,6 +203,32 @@ public class DietOptimizationSolver {
                 .withSolverDiagnostics(status.name(), solver.wallTime() + relaxedSolver.wallTime());
     }
 
+    /**
+     * Математична модель CP-SAT (тиждень D = 7 днів, S прийомів їжі на день).
+     *
+     * <pre>
+     * Змінні
+     *   x[d][s][r] ∈ {0,1}  — рецепт r у слоті s дня d;
+     *   q[o] ∈ ℤ, 0 ≤ q[o] ≤ max(1, ⌈maxNeed_i / size_o⌉ + 1) — кількість упаковок пропозиції o продукту i
+     *                         (пропозиції — реальні товари Сільпо; без них — одна резервна упаковка каталогу);
+     *   supply_i = Σ_o q[o]·size_o  — куплені грами продукту i.
+     *
+     * Жорсткі обмеження
+     *   Σ_r x[d][s][r] = 1;  у межах дня рецепт одного типу не повторюється;
+     *   need_i = Σ x[d][s][r]·amount_{r,i};   supply_i ≥ max(0, need_i − pantry_i);
+     *   Σ_i Σ_o q[o]·price_o ≤ Budget;
+     *   0.92·T ≤ kcal_d ≤ 1.08·T,  0.97·7T ≤ Σ_d kcal_d ≤ 1.03·7T;  Σ cook_d ≤ maxCook;
+     *   Σ_{d,s} x[d][s][r] ≤ repeatLimit (пріоритет «Різноманітність»).
+     *
+     * Ціль (гривневий еквівалент, ObjectiveRates; пріоритети множать ваги через PriorityWeights)
+     *   min  w_cost·Σ q[o]·price_o
+     *      + Σ_i Σ_o l[o]·price_o/size_o·k_shelf          (залишок за ціною купленої пропозиції,
+     *                                                     Σ_o l[o] = leftover_i, l[o] ≤ q[o]·size_o)
+     *      + 5 ₴·[supply_i > 0] для SHORT  + 4 ₴·max(0, Σ_o [q[o] > 0] − 1)  (додатковий бренд/розмір)
+     *      + w_kbzhv·(відхилення ккал за день і тиждень, Б/Ж/В поза коридором)
+     *      + w_time·Σ cook  + w_variety·(повтори понад 2, та сама страва два дні поспіль).
+     * </pre>
+     */
     private SolveContext buildModel(
             DietOptimizationInput input,
             List<MealType> slotTypes,
@@ -286,40 +322,50 @@ public class DietOptimizationSolver {
             }
         }
 
-        // Decision variables p[i] for packages to buy (at least [0..50], expanded safely for small loose steps)
-        IntVar[] p = new IntVar[numProducts];
-        long[] maxPkgsPerProduct = new long[numProducts];
+        // Offers of each product: real store offers from the input, or one synthetic catalog offer
+        List<List<OfferData>> offers = effectiveOffers(input, activeProducts);
+
+        // Decision variables q[i][o] = packages of offer o of product i,
+        // q in [0, max(1, ceil(maxPossibleNeed / packageSize) + 1)];
+        // supply[i] = sum_o q[i][o] * packageSize[o] (grams bought)
+        IntVar[][] q = new IntVar[numProducts][];
+        long[] maxSupply = new long[numProducts];
+        long[] maxPackagesTotal = new long[numProducts];
+        LinearExpr[] supplyExprs = new LinearExpr[numProducts];
         for (int i = 0; i < numProducts; i++) {
             ProductData prod = activeProducts.get(i);
-            long minNeededUpper = (maxPossibleNeed[i] + prod.packageSizeG() - 1) / prod.packageSizeG();
-            long maxPkgs = Math.max(MAX_PACKAGES_PER_PRODUCT, minNeededUpper);
-            maxPkgsPerProduct[i] = maxPkgs;
-            p[i] = model.newIntVar(0, maxPkgs, "p_" + prod.id());
+            List<OfferData> productOffers = offers.get(i);
+            q[i] = new IntVar[productOffers.size()];
+            LinearExprBuilder supply = LinearExpr.newBuilder();
+            for (int o = 0; o < productOffers.size(); o++) {
+                int size = productOffers.get(o).packageSizeG();
+                long maxPkgs = Math.max(1L, (maxPossibleNeed[i] + size - 1) / size + 1);
+                q[i][o] = model.newIntVar(0, maxPkgs, "q_" + prod.id() + "_" + o);
+                supply.addTerm(q[i][o], size);
+                maxSupply[i] += maxPkgs * size;
+                maxPackagesTotal[i] += maxPkgs;
+            }
+            supplyExprs[i] = supply.build();
         }
 
         LinearExpr[] neededExprs = new LinearExpr[numProducts];
         IntVar[] deficitVars = new IntVar[numProducts];
 
         // Hard constraint 2: Packaging & Pantry
-        // deficit[i] = max(0, needed[i] - pantry[i]); p[i] * package_size_g[i] >= deficit[i]
+        // deficit[i] = max(0, needed[i] - pantry[i]); supply[i] >= deficit[i]
         for (int i = 0; i < numProducts; i++) {
             ProductData prod = activeProducts.get(i);
             long pantryG = Math.max(0, pantryMap.getOrDefault(prod.id(), 0));
             neededExprs[i] = neededBuilders[i].build();
 
             if (!enforceBudgetAndFullObjective) {
-                LinearExpr supply = LinearExpr.newBuilder()
-                        .addTerm(p[i], prod.packageSizeG())
-                        .add(pantryG)
-                        .build();
-                model.addGreaterOrEqual(supply, neededExprs[i]);
+                model.addGreaterOrEqual(
+                        LinearExpr.newBuilder().add(supplyExprs[i]).add(pantryG).build(),
+                        neededExprs[i]);
             } else {
                 long upperDeficit = Math.max(0L, maxPossibleNeed[i] - pantryG);
                 if (pantryG == 0L) {
-                    LinearExpr supply = LinearExpr.newBuilder()
-                            .addTerm(p[i], prod.packageSizeG())
-                            .build();
-                    model.addGreaterOrEqual(supply, neededExprs[i]);
+                    model.addGreaterOrEqual(supplyExprs[i], neededExprs[i]);
                 } else {
                     deficitVars[i] = model.newIntVar(0, upperDeficit, "def_" + prod.id());
                     LinearExpr neededMinusPantry = LinearExpr.newBuilder()
@@ -330,10 +376,7 @@ public class DietOptimizationSolver {
                             deficitVars[i],
                             new LinearArgument[]{LinearExpr.constant(0), neededMinusPantry}
                     );
-                    model.addGreaterOrEqual(
-                            LinearExpr.newBuilder().addTerm(p[i], prod.packageSizeG()).build(),
-                            deficitVars[i]
-                    );
+                    model.addGreaterOrEqual(supplyExprs[i], deficitVars[i]);
                 }
             }
         }
@@ -378,17 +421,19 @@ public class DietOptimizationSolver {
             model.addLessOrEqual(weeklyCalExpr, maxWeeklyCal);
         }
 
-        // Total cart cost expression in kopiyky
+        // Total cart cost expression in kopiyky: sum over offers q[o] * price[o]
         LinearExprBuilder totalCostBuilder = LinearExpr.newBuilder();
         for (int i = 0; i < numProducts; i++) {
-            totalCostBuilder.addTerm(p[i], activeProducts.get(i).priceKop());
+            for (int o = 0; o < q[i].length; o++) {
+                totalCostBuilder.addTerm(q[i][o], offers.get(i).get(o).priceKop());
+            }
         }
         LinearExpr totalCostKopExpr = totalCostBuilder.build();
 
         if (!enforceBudgetAndFullObjective) {
             // Diagnostic mode: NO budget constraint, minimize ONLY total cart cost
             model.minimize(totalCostKopExpr);
-            return new SolveContext(model, x, slotCandidates, p, activeProducts);
+            return new SolveContext(model, x, slotCandidates, q, offers, activeProducts);
         }
 
         // Hard constraint 3: Weekly Budget
@@ -410,17 +455,41 @@ public class DietOptimizationSolver {
         objective.addTerm(totalCostKopExpr, costWeightPerKop);
 
         // 2) Leftovers = price of the purchased grams that will be thrown away x spoil share
-        // (SHORT 1.0, MEDIUM 0.3, LONG 0.05). Micro-leftovers of SHORT products (<= 50 g and <= 15 %
-        // of the purchase) are absorbed into dishes after solving and therefore are not penalized.
+        // (SHORT 1.0, MEDIUM 0.3, LONG 0.05). The price per gram is the one of the BOUGHT offer: the leftover
+        // is split into parts l[o] <= q[o] * size[o] and every part is priced by its offer. With one bought
+        // offer (typical) this is exactly its price per gram; with several the solver assigns the leftover to
+        // the cheaper-per-gram bought offer (a lower bound of the average price per gram, which is nonlinear).
+        // Micro-leftovers of SHORT products (<= 50 g and <= 15 % of the purchase) are absorbed into dishes
+        // after solving and therefore are not penalized.
         for (int i = 0; i < numProducts; i++) {
             ProductData prod = activeProducts.get(i);
+            List<OfferData> productOffers = offers.get(i);
             ShelfLifeCategory shelfLife = effectiveShelfLife(prod);
-            long wastePerGram = ObjectiveRates.wastePointsPerGram(prod.priceKop(), prod.packageSizeG(), shelfLife);
-            if (wastePerGram == 0L) {
+            long[] wastePerGram = new long[productOffers.size()];
+            boolean anyWaste = false;
+            for (int o = 0; o < productOffers.size(); o++) {
+                OfferData offer = productOffers.get(o);
+                wastePerGram[o] = ObjectiveRates.wastePointsPerGram(offer.priceKop(), offer.packageSizeG(), shelfLife);
+                anyWaste |= wastePerGram[o] > 0L;
+            }
+
+            // 2a) Extra brand / size of the same product: u[o] = offer used, extra >= sum(u) - 1
+            if (productOffers.size() > 1) {
+                LinearExprBuilder usedOffers = LinearExpr.newBuilder();
+                for (int o = 0; o < productOffers.size(); o++) {
+                    BoolVar used = model.newBoolVar("useOffer_" + prod.id() + "_" + o);
+                    model.addLessOrEqual(q[i][o], LinearExpr.term(used, q[i][o].getDomain().max()));
+                    usedOffers.add(used);
+                }
+                IntVar extraOffers = model.newIntVar(0, productOffers.size() - 1, "extraOffers_" + prod.id());
+                model.addGreaterOrEqual(extraOffers, usedOffers.add(-1).build());
+                objective.addTerm(extraOffers, ObjectiveRates.EXTRA_OFFER);
+            }
+
+            if (!anyWaste) {
                 continue;
             }
-            LinearExprBuilder leftoverBuilder = LinearExpr.newBuilder()
-                    .addTerm(p[i], prod.packageSizeG());
+            LinearExprBuilder leftoverBuilder = LinearExpr.newBuilder().add(supplyExprs[i]);
             if (deficitVars[i] != null) {
                 leftoverBuilder.addTerm(deficitVars[i], -1);
             } else {
@@ -429,7 +498,7 @@ public class DietOptimizationSolver {
             LinearExpr leftoverExpr = leftoverBuilder.build();
 
             if (shelfLife == ShelfLifeCategory.SHORT) {
-                long maxLeftover = maxPkgsPerProduct[i] * (long) prod.packageSizeG();
+                long maxLeftover = maxSupply[i];
                 IntVar leftoverVar = model.newIntVar(0, maxLeftover, "left_" + prod.id());
                 model.addEquality(leftoverVar, leftoverExpr);
 
@@ -443,22 +512,24 @@ public class DietOptimizationSolver {
                             excessAboveMicro,
                             LinearExpr.newBuilder().add(leftoverVar).add(-50).build()
                     );
-                    model.addGreaterOrEqual(
-                            LinearExpr.term(excessAboveMicro, 100),
-                            LinearExpr.newBuilder()
-                                    .addTerm(leftoverVar, 100)
-                                    .addTerm(p[i], -15L * prod.packageSizeG())
-                                    .build()
-                    );
+                    LinearExprBuilder fifteenPct = LinearExpr.newBuilder().addTerm(leftoverVar, 100);
+                    for (int o = 0; o < productOffers.size(); o++) {
+                        fifteenPct.addTerm(q[i][o], -15L * productOffers.get(o).packageSizeG());
+                    }
+                    model.addGreaterOrEqual(LinearExpr.term(excessAboveMicro, 100), fifteenPct.build());
                 }
-                objective.addTerm(excessAboveMicro, wastePerGram);
+                addWasteByOffer(model, objective, excessAboveMicro, q[i], productOffers, wastePerGram, prod.id());
 
                 // Small consolidation penalty per opened perishable product (ties -> reuse opened packs)
                 BoolVar usedPerishable = model.newBoolVar("usedPerish_" + prod.id());
-                model.addLessOrEqual(p[i], LinearExpr.term(usedPerishable, maxPkgsPerProduct[i]));
+                model.addLessOrEqual(LinearExpr.sum(q[i]), LinearExpr.term(usedPerishable, maxPackagesTotal[i]));
                 objective.addTerm(usedPerishable, ObjectiveRates.SHORT_SKU);
+            } else if (productOffers.size() == 1) {
+                objective.addTerm(leftoverExpr, wastePerGram[0]);
             } else {
-                objective.addTerm(leftoverExpr, wastePerGram);
+                IntVar leftoverVar = model.newIntVar(0, maxSupply[i], "left_" + prod.id());
+                model.addEquality(leftoverVar, leftoverExpr);
+                addWasteByOffer(model, objective, leftoverVar, q[i], productOffers, wastePerGram, prod.id());
             }
         }
 
@@ -599,7 +670,51 @@ public class DietOptimizationSolver {
         }
 
         model.minimize(objective.build());
-        return new SolveContext(model, x, slotCandidates, p, activeProducts);
+        return new SolveContext(model, x, slotCandidates, q, offers, activeProducts);
+    }
+
+    /**
+     * Effective offers of each active product: available store offers from the input with a positive size
+     * and price; a product without them is bought by one synthetic catalog offer (products.package_size_g /
+     * price_uah).
+     */
+    static List<List<OfferData>> effectiveOffers(DietOptimizationInput input, List<ProductData> activeProducts) {
+        Map<Long, List<OfferData>> byProduct = new HashMap<>();
+        if (input.offers() != null) {
+            for (OfferData offer : input.offers()) {
+                if (offer.productId() != null && offer.packageSizeG() > 0
+                        && offer.priceUah() != null && offer.priceUah().signum() > 0) {
+                    byProduct.computeIfAbsent(offer.productId(), k -> new ArrayList<>()).add(offer);
+                }
+            }
+        }
+        List<List<OfferData>> result = new ArrayList<>(activeProducts.size());
+        for (ProductData prod : activeProducts) {
+            List<OfferData> real = byProduct.get(prod.id());
+            result.add(real == null || real.isEmpty() ? List.of(OfferData.catalogFallback(prod)) : List.copyOf(real));
+        }
+        return result;
+    }
+
+    /**
+     * Penalizes {@code wasteGrams} at the price per gram of the bought offers: wasteGrams = sum l[o],
+     * l[o] <= q[o] * size[o], penalty sum l[o] * waste[o]. With one offer it is wasteGrams * waste[0].
+     */
+    private static void addWasteByOffer(CpModel model, LinearExprBuilder objective, IntVar wasteGrams,
+                                        IntVar[] q, List<OfferData> productOffers, long[] wastePerGram, Long productId) {
+        if (productOffers.size() == 1) {
+            objective.addTerm(wasteGrams, wastePerGram[0]);
+            return;
+        }
+        LinearExprBuilder parts = LinearExpr.newBuilder();
+        for (int o = 0; o < productOffers.size(); o++) {
+            int size = productOffers.get(o).packageSizeG();
+            IntVar part = model.newIntVar(0, q[o].getDomain().max() * size, "waste_" + productId + "_" + o);
+            model.addLessOrEqual(part, LinearExpr.term(q[o], size));
+            parts.add(part);
+            objective.addTerm(part, wastePerGram[o]);
+        }
+        model.addEquality(wasteGrams, parts.build());
     }
 
     /** Effective hard repeat limit per meal type (auto-relaxed when too few eligible recipes). */
@@ -690,11 +805,25 @@ public class DietOptimizationSolver {
             int pantryUsed = Math.min(totalNeeded, pantryAvailable);
             int deficit = totalNeeded - pantryUsed;
 
-            int minRequiredPackages = deficit == 0 ? 0 : (deficit + prod.packageSizeG() - 1) / prod.packageSizeG();
-            int solverPackages = (int) solver.value(ctx.p[i]);
-            int packagesToBuy = Math.max(minRequiredPackages, prod.priceKop() == 0 ? minRequiredPackages : solverPackages);
-
-            int totalPurchasedGrams = packagesToBuy * prod.packageSizeG();
+            // Chosen offers and packages; purchased grams = supply
+            List<OfferData> productOffers = ctx.offers.get(i);
+            int[] packagesByOffer = new int[productOffers.size()];
+            int totalPurchasedGrams = 0;
+            for (int o = 0; o < productOffers.size(); o++) {
+                packagesByOffer[o] = (int) solver.value(ctx.q[i][o]);
+                totalPurchasedGrams += packagesByOffer[o] * productOffers.get(o).packageSizeG();
+            }
+            if (totalPurchasedGrams < deficit) {
+                // Safety net (should not happen: supply >= deficit is a hard constraint)
+                OfferData smallest = productOffers.stream()
+                        .min(Comparator.comparingInt(OfferData::packageSizeG)).orElseThrow();
+                int idx = productOffers.indexOf(smallest);
+                packagesByOffer[idx] += (deficit - totalPurchasedGrams + smallest.packageSizeG() - 1) / smallest.packageSizeG();
+                totalPurchasedGrams = 0;
+                for (int o = 0; o < productOffers.size(); o++) {
+                    totalPurchasedGrams += packagesByOffer[o] * productOffers.get(o).packageSizeG();
+                }
+            }
             int totalProvided = totalPurchasedGrams + pantryUsed;
             int leftover = totalProvided - totalNeeded;
             ShelfLifeCategory shelfLife = effectiveShelfLife(prod);
@@ -750,9 +879,25 @@ public class DietOptimizationSolver {
                 }
             }
 
-            BigDecimal lineCost = prod.priceUah()
-                    .multiply(BigDecimal.valueOf(packagesToBuy))
-                    .setScale(2, RoundingMode.HALF_UP);
+            List<CartOfferLine> offerLines = new ArrayList<>();
+            BigDecimal lineCost = BigDecimal.ZERO;
+            int packagesToBuy = 0;
+            boolean lineStale = false;
+            for (int o = 0; o < productOffers.size(); o++) {
+                if (packagesByOffer[o] <= 0) {
+                    continue;
+                }
+                OfferData offer = productOffers.get(o);
+                BigDecimal offerCost = offer.priceUah()
+                        .multiply(BigDecimal.valueOf(packagesByOffer[o]))
+                        .setScale(2, RoundingMode.HALF_UP);
+                offerLines.add(new CartOfferLine(offer.offerId(), offer.title(), offer.packageSizeG(),
+                        offer.priceUah(), offer.oldPriceUah(), offer.isWeighted(), packagesByOffer[o], offerCost,
+                        offer.isPriceStale(), offer.isCatalogFallback()));
+                lineCost = lineCost.add(offerCost);
+                packagesToBuy += packagesByOffer[o];
+                lineStale |= offer.isPriceStale();
+            }
             totalCartCost = totalCartCost.add(lineCost);
 
             cartLines.add(new CartLine(
@@ -761,13 +906,15 @@ public class DietOptimizationSolver {
                     totalNeeded,
                     pantryUsed,
                     leftover,
-                    lineCost,
-                    prod.isPriceStale(),
+                    lineCost.setScale(2, RoundingMode.HALF_UP),
+                    lineStale,
                     shelfLife == ShelfLifeCategory.SHORT,
-                    shelfLife
+                    shelfLife,
+                    totalPurchasedGrams,
+                    List.copyOf(offerLines)
             ));
 
-            if (prod.isPriceStale() && packagesToBuy > 0) {
+            if (lineStale && packagesToBuy > 0) {
                 staleProductNames.add(prod.name());
             }
         }
@@ -851,7 +998,9 @@ public class DietOptimizationSolver {
 
         long minCostKop = 0L;
         for (int i = 0; i < diag.activeProducts.size(); i++) {
-            minCostKop += diagSolver.value(diag.p[i]) * diag.activeProducts.get(i).priceKop();
+            for (int o = 0; o < diag.q[i].length; o++) {
+                minCostKop += diagSolver.value(diag.q[i][o]) * diag.offers.get(i).get(o).priceKop();
+            }
         }
         return Optional.of(BigDecimal.valueOf(minCostKop).movePointLeft(2).setScale(2, RoundingMode.HALF_UP));
     }
@@ -1088,7 +1237,8 @@ public class DietOptimizationSolver {
             CpModel model,
             BoolVar[][][] x,
             RecipeData[][] slotCandidates,
-            IntVar[] p,
+            IntVar[][] q,
+            List<List<OfferData>> offers,
             List<ProductData> activeProducts
     ) {}
 }

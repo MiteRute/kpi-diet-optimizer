@@ -66,6 +66,9 @@ tasks.register('experimentTest', Test) {
         includeTags 'experiment'
     }
     systemProperty 'experiment.label', System.getProperty('experiment.label', 'run')
+    if (System.getProperty('experiment.offersPerProduct') != null) {
+        systemProperty 'experiment.offersPerProduct', System.getProperty('experiment.offersPerProduct')
+    }
     workingDir = projectDir
     testLogging { showStandardStreams = true }
     outputs.upToDateWhen { false }

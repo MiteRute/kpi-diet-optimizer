@@ -69,6 +69,10 @@ public record DietOptimizationResult(
         }
     }
 
+    /**
+     * Рядок кошика на продукт. {@code packagesToBuy} — сума упаковок усіх куплених пропозицій,
+     * {@code purchasedG} — сумарно куплені грами, {@code offers} — вибрані пропозиції.
+     */
     public record CartLine(
             Long productId,
             int packagesToBuy,
@@ -78,7 +82,31 @@ public record DietOptimizationResult(
             BigDecimal totalCostUah,
             boolean isPriceStale,
             boolean isPerishable,
-            ShelfLifeCategory shelfLifeCategory
+            ShelfLifeCategory shelfLifeCategory,
+            int purchasedG,
+            List<CartOfferLine> offers
+    ) {
+        /** Рядок без даних про пропозиції (купівля резервної упаковки каталогу). */
+        public CartLine(Long productId, int packagesToBuy, int totalNeededG, int pantryUsedG, int leftoverG,
+                        BigDecimal totalCostUah, boolean isPriceStale, boolean isPerishable,
+                        ShelfLifeCategory shelfLifeCategory) {
+            this(productId, packagesToBuy, totalNeededG, pantryUsedG, leftoverG, totalCostUah, isPriceStale,
+                    isPerishable, shelfLifeCategory, Math.max(0, totalNeededG - pantryUsedG + leftoverG), List.of());
+        }
+    }
+
+    /** Куплена пропозиція: знімок полів пропозиції, кількість упаковок і вартість. */
+    public record CartOfferLine(
+            Long offerId,
+            String title,
+            int packageSizeG,
+            BigDecimal unitPriceUah,
+            BigDecimal oldPriceUah,
+            boolean isWeighted,
+            int packagesToBuy,
+            BigDecimal totalCostUah,
+            boolean isPriceStale,
+            boolean isCatalogFallback
     ) {}
 
     public static DietOptimizationResult infeasible(InfeasibilityReportDto report) {
