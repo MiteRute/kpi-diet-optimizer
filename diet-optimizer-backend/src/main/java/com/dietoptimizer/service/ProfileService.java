@@ -56,10 +56,10 @@ public class ProfileService {
         profile.setMealsPerDay(request.mealsPerDay());
         profile.setAllowedPrepTypes(request.allowedPrepTypes());
         profile.setExcludedProductIds(request.excludedProductIds());
-        profile.setPriorityCost(request.priorityCost());
-        profile.setPriorityMacros(request.priorityMacros());
-        profile.setPriorityTime(request.priorityTime());
-        profile.setPriorityVariety(request.priorityVariety());
+        profile.setPriorityCost(request.priorityCost() != null ? request.priorityCost() : 3);
+        profile.setPriorityMacros(request.priorityMacros() != null ? request.priorityMacros() : 3);
+        profile.setPriorityTime(request.priorityTime() != null ? request.priorityTime() : 3);
+        profile.setPriorityVariety(request.priorityVariety() != null ? request.priorityVariety() : 3);
 
         NutritionProfile saved = profileRepository.save(profile);
         return toResponse(saved);

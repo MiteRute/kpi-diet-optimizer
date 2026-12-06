@@ -277,7 +277,9 @@ data class ShoppingCartItemResponse(
     val isPerishable: Boolean = false,
     val shelfLifeCategory: ShelfLifeCategory? = null,
     val displayUnit: String = "г",
-    val unitWeightG: Int = 1
+    val unitWeightG: Int = 1,
+    @SerializedName("isWeighted")
+    val isWeighted: Boolean = false
 ) {
     fun effectiveShelfLife(): ShelfLifeCategory =
         shelfLifeCategory ?: if (isPerishable) ShelfLifeCategory.SHORT else ShelfLifeCategory.LONG

@@ -22,8 +22,8 @@ public record ProfileRequest(
         @NotNull @Min(3) @Max(5) Integer mealsPerDay,
         @NotEmpty Set<PrepType> allowedPrepTypes,
         Set<Long> excludedProductIds,
-        @NotNull @Min(1) @Max(5) Integer priorityCost,
-        @NotNull @Min(1) @Max(5) Integer priorityMacros,
-        @NotNull @Min(1) @Max(5) Integer priorityTime,
-        @NotNull @Min(1) @Max(5) Integer priorityVariety
+        @Min(1) @Max(5) Integer priorityCost,
+        @Min(1) @Max(5) Integer priorityMacros,
+        @Min(1) @Max(5) Integer priorityTime,
+        @Min(1) @Max(5) Integer priorityVariety
 ) {}

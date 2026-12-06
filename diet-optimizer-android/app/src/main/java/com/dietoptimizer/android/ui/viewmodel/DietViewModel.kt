@@ -28,7 +28,7 @@ data class ProfileDraft(
     val minCarbs: Int = 170,
     val maxCarbs: Int = 270,
     val maxWeeklyBudgetUah: Int = 1800,
-    val maxCookTimeMin: Int = 30,
+    val maxCookTimeMin: Int = 45,
     val mealsPerDay: Int = 3,
     val allowedPrepTypes: Set<PrepType> = PrepType.entries.toSet(),
     val excludedProductIds: Set<Long> = emptySet(),
@@ -71,6 +71,7 @@ data class ProfileDraft(
             mealsPerDay = p.mealsPerDay.coerceIn(3, 5),
             allowedPrepTypes = p.allowedPrepTypes.ifEmpty { PrepType.entries.toSet() },
             excludedProductIds = p.excludedProductIds,
+            // Пріоритети оптимізації (1–5) беремо з сервера, щоб вони не скидалися до 3 після перезапуску
             priorityCost = p.priorityCost.coerceIn(1, 5),
             priorityMacros = p.priorityMacros.coerceIn(1, 5),
             priorityTime = p.priorityTime.coerceIn(1, 5),

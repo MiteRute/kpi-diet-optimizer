@@ -929,6 +929,7 @@ private fun MacroRangeControl(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Step2BudgetAndPrepContent(
     draft: ProfileDraft,
@@ -950,9 +951,9 @@ private fun Step2BudgetAndPrepContent(
         else -> null
     }
 
-    // Budget box
+    // 1. Weekly budget (₴)
     DietCard(modifier = Modifier.fillMaxWidth()) {
-        Text(text = "Максимальний бюджет", style = MaterialTheme.typography.titleMedium)
+        Text(text = "Тижневий бюджет (₴)", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(10.dp))
         OutlinedTextField(
             value = budgetText,
@@ -1009,53 +1010,149 @@ private fun Step2BudgetAndPrepContent(
         }
     }
 
-    // 4 Priority Sliders (1-5)
+    // 2. Optimization priorities (1..5): scale the solver's objective weights on the backend
     DietCard(modifier = Modifier.fillMaxWidth()) {
         Text(text = "Пріоритети оптимізації", style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(4.dp))
         Text(
-            text = "Вкажіть важливість кожного критерію від 1 до 5",
+            text = "Чим вище значення, тим важливіший критерій під час складання меню",
             style = MaterialTheme.typography.labelMedium,
             color = DietColors.TextSecondary
         )
-        Spacer(Modifier.height(14.dp))
-
-        PrioritySliderItem(
-            title = "Вартість кошика",
-            subtitle = "Економія бюджету та зменшення зайвих покупок",
-            value = draft.priorityCost,
-            enabled = enabled,
-            onValueChange = { v -> onUpdateDraft { it.copy(priorityCost = v) } }
-        )
-        HorizontalDivider(color = DietColors.CardBorder, modifier = Modifier.padding(vertical = 8.dp))
-        PrioritySliderItem(
-            title = "Калорії та КБЖВ",
-            subtitle = "Точність дотримання щоденних норм",
-            value = draft.priorityMacros,
-            enabled = enabled,
-            onValueChange = { v -> onUpdateDraft { it.copy(priorityMacros = v) } }
-        )
-        HorizontalDivider(color = DietColors.CardBorder, modifier = Modifier.padding(vertical = 8.dp))
-        PrioritySliderItem(
-            title = "Час приготування",
-            subtitle = "Пріоритет швидких страв у межах ліміту",
-            value = draft.priorityTime,
-            enabled = enabled,
-            onValueChange = { v -> onUpdateDraft { it.copy(priorityTime = v) } }
-        )
-        HorizontalDivider(color = DietColors.CardBorder, modifier = Modifier.padding(vertical = 8.dp))
-        PrioritySliderItem(
-            title = "Різноманітність",
-            subtitle = "Менше повторів однакових страв за тиждень",
-            value = draft.priorityVariety,
-            enabled = enabled,
-            onValueChange = { v -> onUpdateDraft { it.copy(priorityVariety = v) } }
-        )
+        Spacer(Modifier.height(12.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            PrioritySliderItem(
+                title = "Вартість",
+                value = draft.priorityCost,
+                enabled = enabled,
+                onValueChange = { v -> onUpdateDraft { it.copy(priorityCost = v) } }
+            )
+            PrioritySliderItem(
+                title = "Калорії та КБЖВ",
+                value = draft.priorityMacros,
+                enabled = enabled,
+                onValueChange = { v -> onUpdateDraft { it.copy(priorityMacros = v) } }
+            )
+            PrioritySliderItem(
+                title = "Час приготування",
+                value = draft.priorityTime,
+                enabled = enabled,
+                onValueChange = { v -> onUpdateDraft { it.copy(priorityTime = v) } }
+            )
+            PrioritySliderItem(
+                title = "Різноманітність",
+                value = draft.priorityVariety,
+                enabled = enabled,
+                onValueChange = { v -> onUpdateDraft { it.copy(priorityVariety = v) } }
+            )
+        }
     }
 
-    // Allowed Prep Types
+    // 3. Meals per day segmented pill toggle (3 | 4 | 5)
     DietCard(modifier = Modifier.fillMaxWidth()) {
-        Text(text = "Дозволені типи приготування", style = MaterialTheme.typography.titleMedium)
+        Text(text = "Кількість прийомів їжі на день", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(DietColors.PillGray)
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            listOf(3, 4, 5).forEach { count ->
+                val selected = draft.mealsPerDay == count
+                val label = if (count == 5) "$count прийомів" else "$count прийоми"
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(42.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (selected) DietColors.PrimaryGreen else Color.Transparent,
+                    enabled = enabled,
+                    onClick = { onUpdateDraft { it.copy(mealsPerDay = count) } }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = label,
+                            color = if (selected) Color.White else DietColors.TextSecondary,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // 4. Daily cook time limit
+    DietCard(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Час готування",
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "Ліміт на весь день",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = DietColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CircularStepperButton(
+                    isIncrement = false,
+                    enabled = enabled && draft.maxCookTimeMin > 15,
+                    onClick = { onUpdateDraft { it.copy(maxCookTimeMin = (it.maxCookTimeMin - 5).coerceAtLeast(15)) } }
+                )
+                Text(
+                    text = "${draft.maxCookTimeMin} хв",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    color = DietColors.TextPrimary
+                )
+                CircularStepperButton(
+                    isIncrement = true,
+                    enabled = enabled && draft.maxCookTimeMin < 180,
+                    onClick = { onUpdateDraft { it.copy(maxCookTimeMin = (it.maxCookTimeMin + 5).coerceAtMost(180)) } }
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf(30, 45, 60, 90).forEach { presetMin ->
+                SelectableDietChip(
+                    text = "$presetMin хв",
+                    selected = draft.maxCookTimeMin == presetMin,
+                    enabled = enabled,
+                    modifier = Modifier.weight(1f),
+                    unselectedBgColor = DietColors.PillGray,
+                    selectedBorderColor = DietColors.SoftGreenBorder,
+                    unselectedBorderColor = Color.Transparent,
+                    unselectedTextColor = DietColors.TextSecondary,
+                    fontSize = 12.sp,
+                    horizontalPadding = 8.dp,
+                    verticalPadding = 7.dp,
+                    onClick = { onUpdateDraft { it.copy(maxCookTimeMin = presetMin) } }
+                )
+            }
+        }
+    }
+
+    // 5. Allowed Prep Types
+    DietCard(modifier = Modifier.fillMaxWidth()) {
+        Text(text = "Дозволені способи приготування", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(12.dp))
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             PrepType.entries.forEach { prepType ->
@@ -1100,78 +1197,6 @@ private fun Step2BudgetAndPrepContent(
                             text = prepType.ukLabel(),
                             fontWeight = FontWeight.Medium,
                             color = if (checked) DietColors.PrimaryGreen else DietColors.TextPrimary
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    // Max cook time stepper
-    DietCard(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(text = "Макс. час на страву", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    text = "Рекомендований ліміт готування",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = DietColors.TextSecondary
-                )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                CircularStepperButton(
-                    isIncrement = false,
-                    enabled = enabled && draft.maxCookTimeMin > 5,
-                    onClick = { onUpdateDraft { it.copy(maxCookTimeMin = (it.maxCookTimeMin - 5).coerceAtLeast(5)) } }
-                )
-                Text(
-                    text = "${draft.maxCookTimeMin} хв",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 17.sp,
-                    color = DietColors.TextPrimary
-                )
-                CircularStepperButton(
-                    isIncrement = true,
-                    enabled = enabled && draft.maxCookTimeMin < 120,
-                    onClick = { onUpdateDraft { it.copy(maxCookTimeMin = (it.maxCookTimeMin + 5).coerceAtMost(120)) } }
-                )
-            }
-        }
-    }
-
-    // Meals per day segmented pill toggle (3 | 4 | 5)
-    DietCard(modifier = Modifier.fillMaxWidth()) {
-        Text(text = "Прийомів їжі на день", style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(12.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(DietColors.PillGray)
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            listOf(3, 4, 5).forEach { count ->
-                val selected = draft.mealsPerDay == count
-                Surface(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(42.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (selected) DietColors.PrimaryGreen else Color.Transparent,
-                    enabled = enabled,
-                    onClick = { onUpdateDraft { it.copy(mealsPerDay = count) } }
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "$count прийоми",
-                            color = if (selected) Color.White else DietColors.TextSecondary,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 13.sp
                         )
                     }
                 }

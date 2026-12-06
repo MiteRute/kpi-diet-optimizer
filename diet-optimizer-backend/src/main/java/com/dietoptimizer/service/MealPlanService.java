@@ -114,7 +114,8 @@ public class MealPlanService {
                             shelfLife == ShelfLifeCategory.SHORT,
                             shelfLife,
                             p.getDisplayUnit() != null ? p.getDisplayUnit() : "г",
-                            p.getUnitWeightG() != null && p.getUnitWeightG() > 0 ? p.getUnitWeightG() : 1
+                            p.getUnitWeightG() != null && p.getUnitWeightG() > 0 ? p.getUnitWeightG() : 1,
+                            p.isWeighted()
                     );
                 })
                 .toList();
@@ -327,7 +328,8 @@ public class MealPlanService {
                             shelfLife == ShelfLifeCategory.SHORT,
                             shelfLife,
                             p.getDisplayUnit() != null ? p.getDisplayUnit() : "г",
-                            p.getUnitWeightG() != null && p.getUnitWeightG() > 0 ? p.getUnitWeightG() : 1
+                            p.getUnitWeightG() != null && p.getUnitWeightG() > 0 ? p.getUnitWeightG() : 1,
+                            p.isWeighted()
                     );
                 })
                 .sorted(CART_ITEM_RESPONSE_COMPARATOR)
@@ -376,6 +378,7 @@ public class MealPlanService {
         BigDecimal totalFat = BigDecimal.ZERO;
         BigDecimal totalCarbs = BigDecimal.ZERO;
         int totalCookTime = 0;
+        Map<Integer, Integer> cookTimeByDay = new TreeMap<>();
         List<PlanWarningDto> warnings = new ArrayList<>();
 
         for (MealPlanItem item : plan.getItems()) {
@@ -387,17 +390,21 @@ public class MealPlanService {
             totalFat = totalFat.add(macros.fat());
             totalCarbs = totalCarbs.add(macros.carbs());
             totalCookTime += r.getCookTimeMin();
+            cookTimeByDay.merge(item.getDayOfWeek(), r.getCookTimeMin(), Integer::sum);
+        }
 
-            if (profile != null && r.getCookTimeMin() > profile.getMaxCookTimeMin()) {
-                warnings.add(new PlanWarningDto(
-                        "COOK_TIME_EXCEEDED",
-                        String.format("День %d (%s): страва «%s» готується %d хв (ліміт %d хв).",
-                                item.getDayOfWeek(), DietOptimizationSolver.mealTypeUk(item.getMealType()), r.getName(),
-                                r.getCookTimeMin(), profile.getMaxCookTimeMin()),
-                        item.getDayOfWeek(),
-                        r.getId(),
-                        null
-                ));
+        if (profile != null) {
+            for (Map.Entry<Integer, Integer> dayEntry : cookTimeByDay.entrySet()) {
+                if (dayEntry.getValue() > profile.getMaxCookTimeMin()) {
+                    warnings.add(new PlanWarningDto(
+                            "COOK_TIME_EXCEEDED",
+                            String.format("День %d: сумарний час готування %d хв перевищує денний ліміт (%d хв/день).",
+                                    dayEntry.getKey(), dayEntry.getValue(), profile.getMaxCookTimeMin()),
+                            dayEntry.getKey(),
+                            null,
+                            null
+                    ));
+                }
             }
         }
 
@@ -870,7 +877,8 @@ public class MealPlanService {
                 shelfLife == ShelfLifeCategory.SHORT,
                 shelfLife,
                 p.getDisplayUnit() != null ? p.getDisplayUnit() : "г",
-                p.getUnitWeightG() != null && p.getUnitWeightG() > 0 ? p.getUnitWeightG() : 1
+                p.getUnitWeightG() != null && p.getUnitWeightG() > 0 ? p.getUnitWeightG() : 1,
+                p.isWeighted()
         );
     }
 

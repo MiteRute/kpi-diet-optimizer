@@ -76,6 +76,16 @@ public class LocalSnapshotPriceProvider implements PriceProvider {
         }
     }
 
+    /**
+     * Returns an immediate local-DB snapshot fallback result without mutating prices.
+     */
+    public PriceRefreshResult fallbackSnapshot(List<Product> products, String note) {
+        String effectiveNote = (note != null && !note.isBlank())
+                ? note
+                : "Джерело актуальних цін недоступне; використано локальний знімок бази даних.";
+        return new PriceRefreshResult(products, true, effectiveNote);
+    }
+
     @Override
     public boolean isPriceStale(Product product) {
         if (product == null || product.getPriceUpdatedAt() == null) {

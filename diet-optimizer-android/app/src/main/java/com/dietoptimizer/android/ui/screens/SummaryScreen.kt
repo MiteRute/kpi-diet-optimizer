@@ -206,15 +206,10 @@ private fun FeasibleSummaryContent(
                         color = DietColors.TextSecondary
                     )
                     val tefKcal = plan.avgDailyTefKcal.roundToInt()
-                    val effectiveKcal = if (plan.avgDailyEffectiveKcal > 0.0) {
-                        plan.avgDailyEffectiveKcal.roundToInt()
-                    } else {
-                        (plan.avgCalories - tefKcal).coerceAtLeast(0.0).roundToInt()
-                    }
                     if (tefKcal > 0) {
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "З урахуванням TEF (~${formatInt(tefKcal)} ккал): засвоєння ~${formatInt(effectiveKcal)} ккал/день",
+                            text = "Витрати на травлення (TEF): ~${formatInt(tefKcal)} ккал/день (вже враховано у цілі)",
                             style = MaterialTheme.typography.labelMedium,
                             color = DietColors.TextSecondary,
                             lineHeight = 17.sp

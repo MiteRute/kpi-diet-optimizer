@@ -44,8 +44,32 @@ public record DietOptimizationInput(
             boolean isPerishable,
             ShelfLifeCategory shelfLifeCategory,
             String displayUnit,
-            int unitWeightG
+            int unitWeightG,
+            boolean isWeighted
     ) {
+        public ProductData(
+                Long id,
+                String name,
+                int packageSizeG,
+                BigDecimal priceUah,
+                BigDecimal caloriesPer100g,
+                BigDecimal proteinPer100g,
+                BigDecimal fatPer100g,
+                BigDecimal carbsPer100g,
+                BigDecimal fiberPer100g,
+                boolean isPriceStale,
+                boolean isPerishable,
+                ShelfLifeCategory shelfLifeCategory,
+                String displayUnit,
+                int unitWeightG
+        ) {
+            this(
+                    id, name, packageSizeG, priceUah,
+                    caloriesPer100g, proteinPer100g, fatPer100g, carbsPer100g, fiberPer100g,
+                    isPriceStale, isPerishable, shelfLifeCategory, displayUnit, unitWeightG, false
+            );
+        }
+
         public ProductData(
                 Long id,
                 String name,
@@ -64,7 +88,7 @@ public record DietOptimizationInput(
             this(
                     id, name, packageSizeG, priceUah,
                     caloriesPer100g, proteinPer100g, fatPer100g, carbsPer100g, BigDecimal.ZERO,
-                    isPriceStale, isPerishable, shelfLifeCategory, displayUnit, unitWeightG
+                    isPriceStale, isPerishable, shelfLifeCategory, displayUnit, unitWeightG, false
             );
         }
 

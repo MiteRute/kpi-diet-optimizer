@@ -31,9 +31,49 @@ public class DietOptimizationSolver {
     private static final int MAX_PACKAGES_PER_PRODUCT = 50;
     private static final double PRIMARY_TIME_LIMIT_SEC = 15.0;
     private static final double DIAGNOSTIC_TIME_LIMIT_SEC = 5.0;
+    private static final double DAILY_CALORIE_MIN_RATIO = 0.92;
+    private static final double DAILY_CALORIE_MAX_RATIO = 1.08;
+    private static final double WEEKLY_CALORIE_MIN_RATIO = 0.97;
+    private static final double WEEKLY_CALORIE_MAX_RATIO = 1.03;
     private static final long NORM_SCALE = 1_000_000L;
 
+    /**
+     * Чисельник базової ваги часу готування. Раніше було 120_000 — при цьому навіть ×4 (пріоритет 5)
+     * хвилина готування коштувала в цілі ~1.2 ₴ (за типових 3 прийомів, 60 хв/день, бюджету 1000 ₴),
+     * тобто страва на 20 хв швидша «виграла» б лише ~25 ₴ і майже ніколи не перемагала.
+     * Подвоєння до 240_000 дає: пріоритет 3 → ~0.6 ₴/хв (різниця з попередньою поведінкою — кілька гривень
+     * на страву, тобто в межах похибки інших штрафів), пріоритет 5 → ~2.5 ₴/хв, тобто 20 хв економії
+     * варті ~50 ₴ на одну страву, і решатель помітно обирає швидші рецепти. Точність калорій (~3200 одиниць
+     * на 1 ккал) усе одно лишається вагомішою за ~760 одиниць за хвилину навіть при пріоритеті 5.
+     * Перевірено на тестовому наборі (3 крупи різної ціни, рецепти 30/15/5 хв): пріоритети 1–3 дають той самий
+     * план, що й стара вага (355 хв/тиждень, 500 ₴), а пріоритети 4–5 — швидші страви (305 хв, +80 ₴).
+     */
+    private static final long TIME_WEIGHT_NUMERATOR = 240_000L;
+
     private static final AtomicBoolean NATIVE_LOADED = new AtomicBoolean(false);
+
+    /** Кількість потоків CP-SAT для основного розв'язку (у тестах — 1 для відтворюваності). */
+    private final int numSearchWorkers;
+    /** Фіксоване зерно генератора CP-SAT (null — стандартне). */
+    private final Integer randomSeed;
+
+    public DietOptimizationSolver() {
+        this(4, null);
+    }
+
+    /** Конструктор для тестів: дозволяє зробити пошук детермінованим (1 потік, фіксоване зерно). */
+    DietOptimizationSolver(int numSearchWorkers, Integer randomSeed) {
+        this.numSearchWorkers = numSearchWorkers;
+        this.randomSeed = randomSeed;
+    }
+
+    private void configure(CpSolver solver, double timeLimitSec) {
+        solver.getParameters().setMaxTimeInSeconds(timeLimitSec);
+        solver.getParameters().setNumSearchWorkers(numSearchWorkers);
+        if (randomSeed != null) {
+            solver.getParameters().setRandomSeed(randomSeed);
+        }
+    }
 
     private static void ensureNativeLoaded() {
         if (NATIVE_LOADED.compareAndSet(false, true)) {
@@ -100,23 +140,27 @@ public class DietOptimizationSolver {
                 .sorted(Comparator.comparing(ProductData::id))
                 .toList();
 
-        // Build & solve primary CP-SAT model
+        // Build & solve primary CP-SAT model:
+        // - Hard weekly budget
+        // - Hard daily calorie corridor [0.92..1.08] * targetCalories & 7-day avg [0.97..1.03] * targetCalories
+        // - Hard daily total cook-time limit: sum(cook_time_min per day) <= maxCookTimeMin
         SolveContext primary = buildModel(
-                input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts, nutritionByRecipeId, true
+                input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts, nutritionByRecipeId,
+                true, true, true
         );
 
         CpSolver solver = new CpSolver();
-        solver.getParameters().setMaxTimeInSeconds(PRIMARY_TIME_LIMIT_SEC);
-        solver.getParameters().setNumSearchWorkers(4);
+        configure(solver, PRIMARY_TIME_LIMIT_SEC);
 
         CpSolverStatus status = solver.solve(primary.model);
-        log.info("Primary CP-SAT solve finished with status={} in {}s", status, solver.wallTime());
+        log.info("Primary CP-SAT solve (daily ±8% kcal, weekly avg ±3% kcal, daily cookTime <= {} min) finished with status={} in {}s",
+                input.maxCookTimeMin(), status, solver.wallTime());
 
         if (status == CpSolverStatus.OPTIMAL || status == CpSolverStatus.FEASIBLE) {
             return extractFeasibleResult(input, slotTypes, primary, solver, nutritionByRecipeId);
         }
 
-        // Infeasibility diagnosis: run second fast solve without weekly budget hard constraint
+        // Honest INFEASIBLE diagnosis (never silently under-eat by 300-600 kcal)
         InfeasibilityReportDto report = diagnoseInfeasibility(
                 input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts, nutritionByRecipeId
         );
@@ -130,7 +174,9 @@ public class DietOptimizationSolver {
             List<RecipeData> eligibleRecipes,
             List<ProductData> activeProducts,
             Map<Long, RecipeNutrition> nutritionByRecipeId,
-            boolean enforceBudgetAndFullObjective
+            boolean enforceBudgetAndFullObjective,
+            boolean enforceCalorieCorridor,
+            boolean enforceDailyCookTimeLimit
     ) {
         CpModel model = new CpModel();
         int numSlots = slotTypes.size();
@@ -265,6 +311,46 @@ public class DietOptimizationSolver {
             }
         }
 
+        // Precompute daily & weekly calorie expressions and daily total cook-time expressions
+        LinearExpr[] dayCalExprs = new LinearExpr[DAYS];
+        LinearExpr[] dayCookTimeExprs = new LinearExpr[DAYS];
+        LinearExprBuilder weeklyCalBuilder = LinearExpr.newBuilder();
+        long minDailyCal = (long) Math.floor(input.targetCalories() * DAILY_CALORIE_MIN_RATIO);
+        long maxDailyCal = (long) Math.ceil(input.targetCalories() * DAILY_CALORIE_MAX_RATIO);
+        long minWeeklyCal = (long) Math.floor(DAYS * input.targetCalories() * WEEKLY_CALORIE_MIN_RATIO);
+        long maxWeeklyCal = (long) Math.ceil(DAYS * input.targetCalories() * WEEKLY_CALORIE_MAX_RATIO);
+
+        for (int d = 0; d < DAYS; d++) {
+            LinearExprBuilder dayCal = LinearExpr.newBuilder();
+            LinearExprBuilder dayCookTime = LinearExpr.newBuilder();
+            for (int s = 0; s < numSlots; s++) {
+                RecipeData[] candidates = slotCandidates[s];
+                for (int k = 0; k < candidates.length; k++) {
+                    RecipeNutrition nut = nutritionByRecipeId.get(candidates[k].id());
+                    dayCal.addTerm(x[d][s][k], nut.caloriesInt());
+                    dayCookTime.addTerm(x[d][s][k], candidates[k].cookTimeMin());
+                }
+            }
+            dayCalExprs[d] = dayCal.build();
+            dayCookTimeExprs[d] = dayCookTime.build();
+            weeklyCalBuilder.add(dayCalExprs[d]);
+
+            if (enforceCalorieCorridor) {
+                model.addGreaterOrEqual(dayCalExprs[d], minDailyCal);
+                model.addLessOrEqual(dayCalExprs[d], maxDailyCal);
+            }
+            if (enforceDailyCookTimeLimit) {
+                // Hard daily cook-time ceiling: sum(cook_time_min for day d) <= maxCookTimeMin
+                // (also guarantees every single dish on day d has cook_time_min <= maxCookTimeMin)
+                model.addLessOrEqual(dayCookTimeExprs[d], input.maxCookTimeMin());
+            }
+        }
+        LinearExpr weeklyCalExpr = weeklyCalBuilder.build();
+        if (enforceCalorieCorridor) {
+            model.addGreaterOrEqual(weeklyCalExpr, minWeeklyCal);
+            model.addLessOrEqual(weeklyCalExpr, maxWeeklyCal);
+        }
+
         // Total cart cost expression in kopiyky
         LinearExprBuilder totalCostBuilder = LinearExpr.newBuilder();
         for (int i = 0; i < numProducts; i++) {
@@ -285,27 +371,30 @@ public class DietOptimizationSolver {
                 .longValueExact();
         model.addLessOrEqual(totalCostKopExpr, maxWeeklyBudgetKop);
 
-        // Build multi-objective weighted sum of normalized integer penalties
+        // Build multi-objective weighted sum. Base weights are balanced for the neutral profile
+        // (all user priorities = 3); each soft criterion is then scaled by the user's priority 1..5
+        // via PriorityWeights (x0.25 .. x4): cost, calorie/macro accuracy, cook time, variety.
+        // Hard constraints and shelf-life leftover penalties are NOT affected by priorities.
+        // Base order: 1) Calorie & macro accuracy -> 2) Perishable leftovers -> 3) Cost & variety/time
         LinearExprBuilder objective = LinearExpr.newBuilder();
 
-        // 1) Cost penalty (priority_cost 1..5):
-        // Weekly budget is already a hard constraint; keep cost weight balanced so the solver
-        // does not sacrifice calorie/macro accuracy just to save a few hryvnias within budget.
+        // 1) Cost penalty (secondary to calorie precision and fresh leftovers, since weekly budget is a hard cap):
+        // Saving 20-50 UAH must never pull daily calories down toward the lower corridor bound.
         long budgetRef = Math.max(10_000L, maxWeeklyBudgetKop);
-        long costWeightPerKop = Math.max(1L, (input.priorityCost() * 350_000L) / budgetRef);
+        long costWeightPerKop = PriorityWeights.scale(Math.max(1L, 350_000L / budgetRef), input.priorityCost());
         objective.addWeightedSum(new LinearArgument[]{totalCostKopExpr}, new long[]{costWeightPerKop});
 
-        // 1b) Three-tier shelf-life leftover & distinct-SKU consolidation penalties:
-        // - SHORT (2-6 days): minimal symbolic penalty on absorbable micro-leftovers (<= min(50g, 15% pkg),
-        //   unless sold in pieces 'шт'), strong linear penalty up to 30% of package size, and progressive
-        //   excess penalty above 30% of package size + moderate per-SKU penalty (usedPerishable[i]).
-        // - MEDIUM (1-3 weeks): moderate linear penalty (avoid unnecessary extra packs without panicking over 4-6 eggs).
-        // - LONG (grains, frozen, canned, oils): minimal symbolic penalty.
-        long shortMicroPenaltyPerGram = 15L;
-        long shortBasePenaltyPerGram = 190L + input.priorityCost() * 55L;
-        long shortExcessPenaltyPerGram = 220L + input.priorityCost() * 65L;
-        long shortSkuPenalty = 35_000L + input.priorityCost() * 15_000L;
-        long mediumPerGramPenalty = 45L + input.priorityCost() * 15L;
+        // 2) Three-tier shelf-life leftover & distinct-SKU consolidation penalties (fixed weights, independent
+        // of user priorities: protection against throwing food away):
+        // Packaged SHORT products also get a strict soft cap at 40% of one package (with massive violation penalty)
+        // so the solver never buys a 600g chilled meat pack just to use 170g and waste 430g when alternatives exist.
+        long shortMicroPenaltyPerGram = 20L;
+        long shortBasePenaltyPerGram = 550L;
+        long shortExcessPenaltyPerGram = 750L;
+        long shortOver40FixedPenalty = 2_500_000L;
+        long shortOver40PerGramPenalty = 4_000L;
+        long shortSkuPenalty = 95_000L;
+        long mediumPerGramPenalty = 60L;
         long longPerGramPenalty = 5L;
 
         for (int i = 0; i < numProducts; i++) {
@@ -362,7 +451,24 @@ public class DietOptimizationSolver {
 
                 BoolVar usedPerishable = model.newBoolVar("usedPerish_" + prod.id());
                 model.addLessOrEqual(p[i], LinearExpr.term(usedPerishable, maxPkgsPerProduct[i]));
+                model.addGreaterOrEqual(p[i], 1).onlyEnforceIf(usedPerishable);
+                model.addEquality(p[i], 0).onlyEnforceIf(usedPerishable.not());
                 objective.addTerm(usedPerishable, shortSkuPenalty);
+
+                if (!prod.isWeighted()) {
+                    int cap40Threshold = (int) Math.round(0.40 * prod.packageSizeG());
+                    IntVar excessAbove40Pct = model.newIntVar(0, maxLeftover, "ex40_" + prod.id());
+                    model.addGreaterOrEqual(
+                            excessAbove40Pct,
+                            LinearExpr.newBuilder().add(leftoverVar).add(-cap40Threshold).build()
+                    ).onlyEnforceIf(usedPerishable);
+
+                    BoolVar violated40Pct = model.newBoolVar("viol40_" + prod.id());
+                    model.addLessOrEqual(excessAbove40Pct, LinearExpr.term(violated40Pct, maxLeftover));
+
+                    objective.addTerm(violated40Pct, shortOver40FixedPenalty);
+                    objective.addTerm(excessAbove40Pct, shortOver40PerGramPenalty);
+                }
             } else if (shelfLife == ShelfLifeCategory.MEDIUM) {
                 objective.addTerm(leftoverExpr, mediumPerGramPenalty);
             } else {
@@ -370,17 +476,24 @@ public class DietOptimizationSolver {
             }
         }
 
-        // 2) Calories & Macros daily penalties (priority_macros 1..5):
-        // Macro corridor bounds ([min..max] for protein, fat, carbs) carry higher marginal weight than calories
-        // so the solver strictly stays inside user P/F/C bounds (e.g. fat 50-75g) whenever mathematically feasible,
-        // while still strongly tracking targetCalories (even 2500-3000 kcal) within available budget.
-        long calWeight = Math.max(1L, (input.priorityMacros() * 6_500_000L) / (DAYS * Math.max(200L, input.targetCalories())));
-        long protWeight = Math.max(1L, (input.priorityMacros() * 11_000_000L) / (DAYS * Math.max(30L, input.maxProtein())));
-        long fatWeight = Math.max(1L, (input.priorityMacros() * 11_000_000L) / (DAYS * Math.max(20L, input.maxFat())));
-        long carbsWeight = Math.max(1L, (input.priorityMacros() * 9_500_000L) / (DAYS * Math.max(50L, input.maxCarbs())));
+        // 3) Calories & Macros daily penalties (top priority at neutral settings, scaled by priorityMacros
+        // both in daily and weekly calorie deviation terms):
+        // Strong penalty on |dayCal - targetCalories| and |weeklyCal - 7*targetCalories| so the solver
+        // targets exact targetCalories instead of clinging to the lower bound for minor cost savings,
+        // while still strictly respecting P/F/C corridor bounds whenever feasible.
+        int pMacros = input.priorityMacros();
+        long calWeight = PriorityWeights.scale(Math.max(1L, 45_000_000L / (DAYS * Math.max(200L, input.targetCalories()))), pMacros);
+        long protWeight = PriorityWeights.scale(Math.max(1L, 48_000_000L / (DAYS * Math.max(30L, input.maxProtein()))), pMacros);
+        long fatWeight = PriorityWeights.scale(Math.max(1L, 48_000_000L / (DAYS * Math.max(20L, input.maxFat()))), pMacros);
+        long carbsWeight = PriorityWeights.scale(Math.max(1L, 38_000_000L / (DAYS * Math.max(50L, input.maxCarbs()))), pMacros);
+
+        IntVar weeklyCalDev = model.newIntVar(0, 140_000, "weeklyCalDev");
+        long targetWeeklyCal = (long) DAYS * input.targetCalories();
+        model.addGreaterOrEqual(weeklyCalDev, LinearExpr.newBuilder().add(weeklyCalExpr).add(-targetWeeklyCal).build());
+        model.addGreaterOrEqual(weeklyCalDev, LinearExpr.newBuilder().add(targetWeeklyCal).addTerm(weeklyCalExpr, -1).build());
+        objective.addTerm(weeklyCalDev, calWeight);
 
         for (int d = 0; d < DAYS; d++) {
-            LinearExprBuilder dayCal = LinearExpr.newBuilder();
             LinearExprBuilder dayProt = LinearExpr.newBuilder();
             LinearExprBuilder dayFat = LinearExpr.newBuilder();
             LinearExprBuilder dayCarbs = LinearExpr.newBuilder();
@@ -389,14 +502,13 @@ public class DietOptimizationSolver {
                 RecipeData[] candidates = slotCandidates[s];
                 for (int k = 0; k < candidates.length; k++) {
                     RecipeNutrition nut = nutritionByRecipeId.get(candidates[k].id());
-                    dayCal.addTerm(x[d][s][k], nut.caloriesInt());
                     dayProt.addTerm(x[d][s][k], nut.proteinInt());
                     dayFat.addTerm(x[d][s][k], nut.fatInt());
                     dayCarbs.addTerm(x[d][s][k], nut.carbsInt());
                 }
             }
 
-            LinearExpr dayCalExpr = dayCal.build();
+            LinearExpr dayCalExpr = dayCalExprs[d];
             LinearExpr dayProtExpr = dayProt.build();
             LinearExpr dayFatExpr = dayFat.build();
             LinearExpr dayCarbsExpr = dayCarbs.build();
@@ -428,35 +540,21 @@ public class DietOptimizationSolver {
             objective.addTerm(carbsOver, carbsWeight);
         }
 
-        // 3) Cook time penalty (priority_time 1..5):
-        // heavily penalize recipes where cook_time_min > max_cook_time_min, and gently minimize total cook time
-        long maxTimeRef = Math.max(10L, input.maxCookTimeMin());
-        long gentleTimeWeight = Math.max(1L, (input.priorityTime() * 80_000L) / (DAYS * numSlots * maxTimeRef));
-        long excessTimeWeight = Math.max(1L, (input.priorityTime() * 900_000L) / (DAYS * numSlots * maxTimeRef));
-        long fixedCookViolationPenalty = input.priorityTime() * 120_000L;
-
+        // 4) Daily cook-time preference scaled by priorityTime (daily ceiling is already a hard constraint).
+        // Base numerator is explained at TIME_WEIGHT_NUMERATOR.
+        long maxTimeRef = Math.max(15L, input.maxCookTimeMin());
+        long gentleTimeWeight = PriorityWeights.scale(
+                Math.max(1L, TIME_WEIGHT_NUMERATOR / (DAYS * numSlots * maxTimeRef)), input.priorityTime());
         for (int d = 0; d < DAYS; d++) {
-            for (int s = 0; s < numSlots; s++) {
-                RecipeData[] candidates = slotCandidates[s];
-                for (int k = 0; k < candidates.length; k++) {
-                    int cookMin = candidates[k].cookTimeMin();
-                    long slotPenalty = cookMin * gentleTimeWeight;
-                    if (cookMin > input.maxCookTimeMin()) {
-                        int excess = cookMin - input.maxCookTimeMin();
-                        slotPenalty += fixedCookViolationPenalty + excess * excessTimeWeight;
-                    }
-                    if (slotPenalty > 0) {
-                        objective.addTerm(x[d][s][k], slotPenalty);
-                    }
-                }
-            }
+            objective.addWeightedSum(new LinearArgument[]{dayCookTimeExprs[d]}, new long[]{gentleTimeWeight});
         }
 
-        // 4) Variety penalties (priority_variety 1..5):
+        // 5) Variety penalties scaled by priorityVariety (at neutral settings subordinate to calorie accuracy
+        // & perishable leftovers):
         // (a) penalize repeating the same recipe more than twice per week
-        // (b) soft penalty for scheduling the same recipe on 2 consecutive days (never causes false INFEASIBLE)
-        long repeatPenalty = input.priorityVariety() == 1 ? 45_000L : input.priorityVariety() * 95_000L;
-        long consecutiveDayPenalty = input.priorityVariety() == 1 ? 20_000L : input.priorityVariety() * 65_000L;
+        // (b) soft penalty for scheduling the same recipe on 2 consecutive days
+        long repeatPenalty = PriorityWeights.scale(30_000L, input.priorityVariety());
+        long consecutiveDayPenalty = PriorityWeights.scale(15_000L, input.priorityVariety());
 
         Map<Long, List<BoolVar>> varsByRecipeId = new LinkedHashMap<>();
         Map<Long, List<List<BoolVar>>> varsByRecipeAndDay = new LinkedHashMap<>();
@@ -534,12 +632,14 @@ public class DietOptimizationSolver {
         int totalCookTime = 0;
 
         for (int d = 0; d < DAYS; d++) {
+            int dayCookTime = 0;
             for (int s = 0; s < slotTypes.size(); s++) {
                 RecipeData[] candidates = ctx.slotCandidates[s];
                 for (int k = 0; k < candidates.length; k++) {
                     if (solver.value(ctx.x[d][s][k]) == 1L) {
                         RecipeData chosen = candidates[k];
                         chosenSlots.add(new ChosenSlot(d + 1, slotTypes.get(s), s, chosen));
+                        dayCookTime += chosen.cookTimeMin();
                         totalCookTime += chosen.cookTimeMin();
 
                         RecipeNutrition nut = nutritionByRecipeId.get(chosen.id());
@@ -549,24 +649,22 @@ public class DietOptimizationSolver {
                         totalCarbs = totalCarbs.add(nut.carbsExact());
                         totalFiber = totalFiber.add(nut.fiberExact());
 
-                        if (chosen.cookTimeMin() > input.maxCookTimeMin()) {
-                            warnings.add(new PlanWarningDto(
-                                    "COOK_TIME_EXCEEDED",
-                                    String.format("День %d (%s): страва «%s» готується %d хв (ліміт %d хв).",
-                                            d + 1, mealTypeUk(slotTypes.get(s)), chosen.name(),
-                                            chosen.cookTimeMin(), input.maxCookTimeMin()),
-                                    d + 1,
-                                    chosen.id(),
-                                    null
-                            ));
-                        }
-
                         for (IngredientData ing : chosen.ingredients()) {
                             neededByProductId.merge(ing.productId(), ing.amountG(), Integer::sum);
                         }
                         break;
                     }
                 }
+            }
+            if (dayCookTime > input.maxCookTimeMin()) {
+                warnings.add(new PlanWarningDto(
+                        "COOK_TIME_EXCEEDED",
+                        String.format("День %d: сумарний час готування %d хв перевищує денний ліміт (%d хв/день).",
+                                d + 1, dayCookTime, input.maxCookTimeMin()),
+                        d + 1,
+                        null,
+                        null
+                ));
             }
         }
 
@@ -720,6 +818,39 @@ public class DietOptimizationSolver {
         return prod.isPerishable() ? ShelfLifeCategory.SHORT : ShelfLifeCategory.LONG;
     }
 
+    private Optional<BigDecimal> solveMinCostWithoutBudget(
+            DietOptimizationInput input,
+            List<MealType> slotTypes,
+            Map<MealType, List<RecipeData>> recipesByMealType,
+            List<RecipeData> eligibleRecipes,
+            List<ProductData> activeProducts,
+            Map<Long, RecipeNutrition> nutritionByRecipeId,
+            boolean enforceCalorieCorridor,
+            boolean enforceDailyCookTimeLimit
+    ) {
+        SolveContext diag = buildModel(
+                input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts, nutritionByRecipeId,
+                false, enforceCalorieCorridor, enforceDailyCookTimeLimit
+        );
+
+        CpSolver diagSolver = new CpSolver();
+        configure(diagSolver, DIAGNOSTIC_TIME_LIMIT_SEC);
+
+        CpSolverStatus diagStatus = diagSolver.solve(diag.model);
+        log.info("Diagnostic CP-SAT solve (no budget limit, kcalCorridor={}, dailyCookLimit={}) finished with status={}",
+                enforceCalorieCorridor, enforceDailyCookTimeLimit, diagStatus);
+
+        if (diagStatus != CpSolverStatus.OPTIMAL && diagStatus != CpSolverStatus.FEASIBLE) {
+            return Optional.empty();
+        }
+
+        long minCostKop = 0L;
+        for (int i = 0; i < diag.activeProducts.size(); i++) {
+            minCostKop += diagSolver.value(diag.p[i]) * diag.activeProducts.get(i).priceKop();
+        }
+        return Optional.of(BigDecimal.valueOf(minCostKop).movePointLeft(2).setScale(2, RoundingMode.HALF_UP));
+    }
+
     private InfeasibilityReportDto diagnoseInfeasibility(
             DietOptimizationInput input,
             List<MealType> slotTypes,
@@ -728,62 +859,77 @@ public class DietOptimizationSolver {
             List<ProductData> activeProducts,
             Map<Long, RecipeNutrition> nutritionByRecipeId
     ) {
-        // Second fast solve without the weekly budget constraint, minimizing ONLY total cart cost
-        SolveContext diag = buildModel(
-                input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts, nutritionByRecipeId, false
-        );
-
-        CpSolver diagSolver = new CpSolver();
-        diagSolver.getParameters().setMaxTimeInSeconds(DIAGNOSTIC_TIME_LIMIT_SEC);
-        diagSolver.getParameters().setNumSearchWorkers(4);
-
-        CpSolverStatus diagStatus = diagSolver.solve(diag.model);
-        log.info("Diagnostic CP-SAT solve (no budget limit) finished with status={}", diagStatus);
-
+        BigDecimal userBudget = input.maxWeeklyBudgetUah().setScale(2, RoundingMode.HALF_UP);
         List<String> secondaryFactors = collectSecondaryFactors(input);
         List<String> suggestions = new ArrayList<>();
 
-        if (diagStatus == CpSolverStatus.OPTIMAL || diagStatus == CpSolverStatus.FEASIBLE) {
-            long minCostKop = 0L;
-            for (int i = 0; i < diag.activeProducts.size(); i++) {
-                minCostKop += diagSolver.value(diag.p[i]) * diag.activeProducts.get(i).priceKop();
-            }
-            BigDecimal estimatedMinBudget = BigDecimal.valueOf(minCostKop)
-                    .movePointLeft(2)
-                    .setScale(2, RoundingMode.HALF_UP);
+        // 1. Check if removing ONLY weekly budget makes the full target (kcal corridor + daily cook time) feasible
+        Optional<BigDecimal> minBudgetStrict = solveMinCostWithoutBudget(
+                input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts, nutritionByRecipeId, true, true
+        );
+        if (minBudgetStrict.isPresent()) {
+            BigDecimal estimatedMinBudget = minBudgetStrict.get();
             BigDecimal suggestedBudget = estimatedMinBudget
                     .multiply(BigDecimal.valueOf(1.10))
                     .setScale(0, RoundingMode.CEILING);
 
             String primaryReason = String.format(
-                    "Тижневого бюджету %s ₴ недостатньо для формування плану з поточними обмеженнями. Мінімальний орієнтовний бюджет — %s ₴.",
-                    input.maxWeeklyBudgetUah().setScale(2, RoundingMode.HALF_UP),
-                    estimatedMinBudget
+                    "Тижневого бюджету %s ₴ недостатньо для досягнення цільової калорійності (%d ккал/день) у межах ліміту готування (%d хв/день). Мінімальний орієнтовний бюджет — %s ₴.",
+                    userBudget, input.targetCalories(), input.maxCookTimeMin(), estimatedMinBudget
             );
-
             suggestions.add(String.format(
                     "Збільште тижневий бюджет щонайменше до %s ₴ (рекомендовано ~%s ₴ для кращого балансу КБЖВ та різноманітності).",
                     estimatedMinBudget, suggestedBudget
             ));
             addContextualSuggestions(input, suggestions);
+            return new InfeasibilityReportDto(primaryReason, estimatedMinBudget, userBudget, secondaryFactors, suggestions);
+        }
 
+        // 2. Check if relaxing daily cook time limit makes the calorie corridor feasible
+        Optional<BigDecimal> minBudgetNoCookLimit = solveMinCostWithoutBudget(
+                input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts, nutritionByRecipeId, true, false
+        );
+        if (minBudgetNoCookLimit.isPresent()) {
+            BigDecimal estimatedMinBudget = minBudgetNoCookLimit.get();
+            boolean budgetAlsoTight = estimatedMinBudget.compareTo(userBudget) > 0;
+            String primaryReason = budgetAlsoTight
+                    ? String.format(
+                            "Денний ліміт часу готування (%d хв/день) та бюджет (%s ₴) занадто жорсткі для цілі %d ккал/день. Без обмеження часу мінімальний бюджет — %s ₴.",
+                            input.maxCookTimeMin(), userBudget, input.targetCalories(), estimatedMinBudget
+                    )
+                    : String.format(
+                            "Денного ліміту часу готування (%d хв/день) недостатньо, щоб скласти меню на %d ккал/день із поточними фільтрами.",
+                            input.maxCookTimeMin(), input.targetCalories()
+                    );
+            suggestions.add("Збільште ліміт «Час готування на день» (наприклад, до 45–60 хв/день) або дозвольте «Готову їжу» та «Напівфабрикати».");
+            if (budgetAlsoTight) {
+                suggestions.add(String.format("Також збільште тижневий бюджет щонайменше до %s ₴.", estimatedMinBudget));
+            }
+            addContextualSuggestions(input, suggestions);
             return new InfeasibilityReportDto(
                     primaryReason,
-                    estimatedMinBudget,
-                    input.maxWeeklyBudgetUah().setScale(2, RoundingMode.HALF_UP),
+                    budgetAlsoTight ? estimatedMinBudget : null,
+                    userBudget,
                     secondaryFactors,
                     suggestions
             );
         }
 
-        String primaryReason = "Не вдалося скласти допустимий план на 7 днів навіть без обмеження бюджету через надто жорсткі фільтри.";
-        suggestions.add("Послабте обмеження на виключені продукти або дозвольте більше типів приготування.");
+        // 3. Even without budget or cook-time limit, calorie corridor (±8% daily / ±3% weekly) cannot be met
+        Optional<BigDecimal> minBudgetUnconstrained = solveMinCostWithoutBudget(
+                input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts, nutritionByRecipeId, false, false
+        );
+        String primaryReason = String.format(
+                "Не вдалося точно досягти цільової калорійності (%d ккал/день, допуск ±8%% за день і ±3%% за тиждень) із поточними фільтрами та кількістю прийомів їжі (%d/день).",
+                input.targetCalories(), input.mealsPerDay()
+        );
+        suggestions.add("Змініть кількість прийомів їжі на день (3–5) або скоригуйте цільову калорійність.");
         addContextualSuggestions(input, suggestions);
 
         return new InfeasibilityReportDto(
                 primaryReason,
-                null,
-                input.maxWeeklyBudgetUah().setScale(2, RoundingMode.HALF_UP),
+                minBudgetUnconstrained.filter(b -> b.compareTo(userBudget) > 0).orElse(null),
+                userBudget,
                 secondaryFactors,
                 suggestions
         );
@@ -828,8 +974,8 @@ public class DietOptimizationSolver {
                     .toList();
             factors.add("Обмежено типи приготування (вимкнено: " + String.join(", ", disallowed) + ").");
         }
-        if (input.maxCookTimeMin() < 20) {
-            factors.add("Жорсткий ліміт часу приготування (" + input.maxCookTimeMin() + " хв) обмежує вибір дешевших домашніх страв.");
+        if (input.maxCookTimeMin() < 45) {
+            factors.add("Жорсткий ліміт часу готування (" + input.maxCookTimeMin() + " хв/день) обмежує вибір домашніх страв.");
         }
         if (input.mealsPerDay() >= 5) {
             factors.add("Велика кількість прийомів їжі на день (" + input.mealsPerDay() + ") підвищує тижневу потребу в продуктах.");

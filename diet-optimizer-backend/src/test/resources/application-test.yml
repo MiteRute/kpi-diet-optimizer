@@ -1,0 +1,4 @@
+app:
+  silpo:
+    enabled: false
+    scheduled-sync-enabled: false

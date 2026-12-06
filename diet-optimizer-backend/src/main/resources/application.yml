@@ -48,6 +48,14 @@ app:
     stale-days-threshold: 7
     simulate-live-fetch: true
     max-price-delta-percent: 4.0
+  silpo:
+    enabled: ${SILPO_MCP_ENABLED:true}
+    mcp-url: ${SILPO_MCP_URL:https://mcp.silpo.ua/mcp}
+    tokens-file: ${SILPO_TOKENS_FILE:.silpo-tokens.json}
+    connect-timeout-ms: ${SILPO_CONNECT_TIMEOUT_MS:5000}
+    read-timeout-ms: ${SILPO_READ_TIMEOUT_MS:15000}
+    scheduled-sync-enabled: ${SILPO_SCHEDULED_SYNC_ENABLED:false}
+    scheduled-sync-cron: ${SILPO_SCHEDULED_SYNC_CRON:0 0 6 * * *}
 
 springdoc:
   swagger-ui:

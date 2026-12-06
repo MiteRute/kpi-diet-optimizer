@@ -133,8 +133,15 @@ fun ProfileTabScreen(
                             carbsRange = "${profile.minCarbs}–${profile.maxCarbs}\u00A0г"
                         )
                         ProfileKeyValue("Тижневий бюджет", formatPrice(profile.maxWeeklyBudgetUah))
-                        ProfileKeyValue("Прийомів на день", "${profile.mealsPerDay} · до ${profile.maxCookTimeMin} хв")
+                        val mealsWord = if (profile.mealsPerDay == 5) "прийомів" else "прийоми"
+                        ProfileKeyValue("Прийомів на день", "${profile.mealsPerDay} $mealsWord · до ${profile.maxCookTimeMin} хв/день")
                         ProfileKeyValue("Виключено продуктів", "${profile.excludedProductIds.size}")
+                        // Пріоритети оптимізації (1–5), які сервер враховує у вагах цільової функції
+                        ProfileKeyValue(
+                            "Пріоритети",
+                            "вартість ${profile.priorityCost} · КБЖВ ${profile.priorityMacros} · " +
+                                "час ${profile.priorityTime} · різноманітність ${profile.priorityVariety}"
+                        )
                     } else {
                         Text("Профіль ще не налаштовано", style = MaterialTheme.typography.bodyMedium)
                     }

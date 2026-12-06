@@ -19,5 +19,6 @@ public record ShoppingCartItemResponse(
         boolean isPerishable,
         ShelfLifeCategory shelfLifeCategory,
         String displayUnit,
-        Integer unitWeightG
+        Integer unitWeightG,
+        boolean isWeighted
 ) {}

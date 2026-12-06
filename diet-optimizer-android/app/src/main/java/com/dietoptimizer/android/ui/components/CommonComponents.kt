@@ -340,34 +340,40 @@ fun MacroProgressBar(
     }
 }
 
+/**
+ * Повзунок пріоритету 1–5 (крок 1): зелений трек і бігунок, над бігунком — темна пігулка з білою цифрою.
+ */
 @Composable
 fun PrioritySliderItem(
     title: String,
-    subtitle: String,
     value: Int,
     onValueChange: (Int) -> Unit,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    subtitle: String? = null
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(text = title, style = MaterialTheme.typography.titleMedium, fontSize = 15.sp)
-                Text(text = subtitle, style = MaterialTheme.typography.labelMedium, color = DietColors.TextSecondary)
-            }
-            Spacer(Modifier.width(8.dp))
+        Text(text = title, style = MaterialTheme.typography.titleMedium, fontSize = 15.sp)
+        if (subtitle != null) {
+            Text(text = subtitle, style = MaterialTheme.typography.labelMedium, color = DietColors.TextSecondary)
+        }
+        Spacer(Modifier.height(6.dp))
+        // Пігулка зі значенням рухається разом із бігунком: трек Slider відступає на півширини бігунка (10.dp) з боків
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val badgeWidth = 28.dp
+            val thumbHalf = 10.dp
+            val fraction = (value.coerceIn(1, 5) - 1) / 4f
+            val centerX = thumbHalf + (maxWidth - thumbHalf * 2) * fraction
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
+                    .offset(x = centerX - badgeWidth / 2)
+                    .width(badgeWidth)
+                    .clip(RoundedCornerShape(8.dp))
                     .background(DietColors.CharcoalBadge)
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                    .padding(vertical = 3.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "$value / 5",
+                    text = value.toString(),
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.sp
@@ -638,15 +644,17 @@ fun SelectableDietChip(
         enabled = enabled,
         onClick = onClick
     ) {
-        Text(
-            text = text,
-            modifier = Modifier.padding(horizontal = horizontalPadding, vertical = verticalPadding),
-            color = if (selected) selectedTextColor else unselectedTextColor,
-            fontWeight = FontWeight.Medium,
-            fontSize = fontSize,
-            maxLines = 1,
-            softWrap = false
-        )
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = text,
+                modifier = Modifier.padding(horizontal = horizontalPadding, vertical = verticalPadding),
+                color = if (selected) selectedTextColor else unselectedTextColor,
+                fontWeight = FontWeight.Medium,
+                fontSize = fontSize,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
     }
 }
 

@@ -62,7 +62,13 @@ fun CartScreen(
     val staleCount = cartItems.count { it.isPriceStale }
     val budgetLimit = plan.budgetLimitUah ?: profile?.maxWeeklyBudgetUah ?: uiState.profileDraft.maxWeeklyBudgetUah.toDouble()
     val refreshWarning = uiState.lastRefreshPricesResponse?.takeIf { it.planId == plan.id }?.warning
-    val totalPackages = cartItems.sumOf { it.packagesToBuy }
+    val totalPackages = cartItems.sumOf {
+        when {
+            it.packagesToBuy <= 0 -> 0
+            it.isWeighted -> 1
+            else -> it.packagesToBuy
+        }
+    }
     val perishableLeftover = cartItems
         .filter { it.effectiveShelfLife() == ShelfLifeCategory.SHORT }
         .sumOf { it.leftoverG }
@@ -354,11 +360,16 @@ private fun CartItemRow(
                     fontSize = 15.sp
                 )
                 Spacer(Modifier.height(3.dp))
-                val packAmount = formatProductAmount(item.packageSizeG, item.displayUnit, item.unitWeightG)
-                val buySummary = if (item.packagesToBuy > 0) {
-                    "$packAmount × ${item.packagesToBuy}\u00A0уп."
-                } else {
-                    "Покрито домашніми запасами"
+                val buySummary = when {
+                    item.packagesToBuy <= 0 -> "Покрито домашніми запасами"
+                    item.isWeighted -> {
+                        val boughtGrams = item.packagesToBuy * item.packageSizeG
+                        "$boughtGrams\u00A0г · на вагу"
+                    }
+                    else -> {
+                        val packAmount = formatProductAmount(item.packageSizeG, item.displayUnit, item.unitWeightG)
+                        "$packAmount × ${item.packagesToBuy}\u00A0уп."
+                    }
                 }
                 Text(
                     text = buySummary,

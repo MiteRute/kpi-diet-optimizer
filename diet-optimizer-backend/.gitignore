@@ -4,4 +4,5 @@ build/
 .idea/
 *.iml
 .env
+.silpo-tokens.json
 out/

@@ -76,6 +76,20 @@ public class Product {
     @Builder.Default
     private Integer unitWeightG = 1;
 
+    @Column(name = "is_weighted", nullable = false)
+    @Builder.Default
+    private Boolean isWeighted = false;
+
+    @Column(name = "silpo_external_id")
+    private Long silpoExternalId;
+
+    @Column(name = "silpo_search_query", length = 255)
+    private String silpoSearchQuery;
+
+    public boolean isWeighted() {
+        return Boolean.TRUE.equals(isWeighted);
+    }
+
     public List<String> getAllergenTags() {
         if (allergenTagsRaw == null || allergenTagsRaw.isBlank()) {
             return Collections.emptyList();

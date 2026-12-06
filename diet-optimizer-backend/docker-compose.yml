@@ -37,6 +37,11 @@ services:
       MAIL_PASSWORD: ${MAIL_PASSWORD:-}
       MAIL_FROM: ${MAIL_FROM:-}
       GOOGLE_WEB_CLIENT_ID: ${GOOGLE_WEB_CLIENT_ID:-}
+      SILPO_MCP_ENABLED: ${SILPO_MCP_ENABLED:-true}
+      SILPO_TOKENS_FILE: ${SILPO_TOKENS_FILE:-/app/.silpo-tokens.json}
+      SILPO_SCHEDULED_SYNC_ENABLED: ${SILPO_SCHEDULED_SYNC_ENABLED:-true}
+    volumes:
+      - ./.silpo-tokens.json:/app/.silpo-tokens.json
     ports:
       - "${SERVER_PORT:-8080}:8080"
 
