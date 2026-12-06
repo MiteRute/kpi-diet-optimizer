@@ -1,0 +1,214 @@
+package com.dietoptimizer.experiment;
+
+import com.dietoptimizer.model.enums.MealType;
+import com.dietoptimizer.model.enums.PrepType;
+import com.dietoptimizer.model.enums.ShelfLifeCategory;
+import com.dietoptimizer.optimization.DietOptimizationInput;
+import com.dietoptimizer.optimization.DietOptimizationInput.IngredientData;
+import com.dietoptimizer.optimization.DietOptimizationInput.ProductData;
+import com.dietoptimizer.optimization.DietOptimizationInput.RecipeData;
+import com.dietoptimizer.optimization.DietOptimizationResult;
+import com.dietoptimizer.optimization.DietOptimizationResult.CartLine;
+import com.dietoptimizer.optimization.DietOptimizationResult.SelectedMeal;
+import com.dietoptimizer.optimization.DietOptimizationSolver;
+import com.dietoptimizer.optimization.NutritionCalculator;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.*;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.util.*;
+
+/**
+ * Експеримент «A–H»: 9 профілів, що відрізняються лише пріоритетами (Вартість / КБЖВ / Час / Різноманітність),
+ * на реальному каталозі з БД. Запуск (потрібна БД з даними застосунку):
+ * <pre>
+ *   gradlew.bat experimentTest -Dexperiment.label=before
+ *   (EXPERIMENT_DB_URL / EXPERIMENT_DB_USER / EXPERIMENT_DB_PASSWORD, за замовчуванням як у application.yml)
+ * </pre>
+ * Результат: {@code experiments/priority_<label>.md} і {@code .csv}. До звичайного {@code test} не входить.
+ */
+@Tag("experiment")
+class PriorityExperimentIT {
+
+    /** Спільні налаштування профілю: 2100 ккал, бюджет 2500 ₴, 3 прийоми, 45 хв/день, усі типи, без виключень. */
+    private static final int TARGET_KCAL = 2100;
+    private static final BigDecimal BUDGET = new BigDecimal("2500.00");
+    private static final int MEALS_PER_DAY = 3;
+    private static final int COOK_LIMIT = 45;
+    private static final int MIN_P = 90, MAX_P = 120, MIN_F = 60, MAX_F = 75, MIN_C = 230, MAX_C = 315;
+    private static final long STALE_DAYS = 7;
+
+    private record Profile(String code, int cost, int macros, int time, int variety) {}
+
+    private static final List<Profile> PROFILES = List.of(
+            new Profile("0", 3, 3, 3, 3),
+            new Profile("A", 5, 1, 1, 1),
+            new Profile("B", 1, 5, 5, 5),
+            new Profile("C", 1, 1, 1, 5),
+            new Profile("D", 5, 5, 5, 1),
+            new Profile("E", 1, 1, 5, 1),
+            new Profile("F", 5, 5, 1, 5),
+            new Profile("G", 1, 5, 1, 1),
+            new Profile("H", 5, 1, 5, 5)
+    );
+
+    @Test
+    void runPriorityExperiment() throws Exception {
+        String label = System.getProperty("experiment.label", "run");
+        CatalogData data;
+        try (Connection conn = DriverManager.getConnection(
+                env("EXPERIMENT_DB_URL", "jdbc:postgresql://localhost:5432/diet_optimizer"),
+                env("EXPERIMENT_DB_USER", "diet_user"),
+                env("EXPERIMENT_DB_PASSWORD", "diet_pass"))) {
+            data = loadCatalog(conn);
+        }
+
+        DietOptimizationSolver solver = new DietOptimizationSolver();
+        List<String[]> rows = new ArrayList<>();
+        for (Profile p : PROFILES) {
+            DietOptimizationInput input = buildInput(p, data);
+            long t0 = System.nanoTime();
+            DietOptimizationResult r = solver.solve(input);
+            double wallSec = (System.nanoTime() - t0) / 1e9;
+            rows.add(metrics(p, r, wallSec, data));
+            System.out.println("[experiment] " + String.join(" | ", rows.get(rows.size() - 1)));
+        }
+        writeReport(label, data, rows);
+    }
+
+    // ---------------------------------------------------------------- data
+
+    record CatalogData(List<ProductData> products, List<RecipeData> recipes, Map<Long, String> productNames,
+                       String source) {}
+
+    private CatalogData loadCatalog(Connection conn) throws SQLException {
+        List<ProductData> products = new ArrayList<>();
+        Map<Long, String> names = new HashMap<>();
+        try (Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT * FROM products ORDER BY id")) {
+            while (rs.next()) {
+                ShelfLifeCategory shelf = ShelfLifeCategory.valueOf(rs.getString("shelf_life_category"));
+                BigDecimal carbs = rs.getBigDecimal("carbs_per_100g");
+                BigDecimal fiber = NutritionCalculator.clampFiber(carbs, rs.getBigDecimal("fiber_per_100g"));
+                BigDecimal prot = rs.getBigDecimal("protein_per_100g");
+                BigDecimal fat = rs.getBigDecimal("fat_per_100g");
+                Timestamp updated = rs.getTimestamp("price_updated_at");
+                boolean stale = updated == null
+                        || Duration.between(updated.toLocalDateTime(), LocalDateTime.now()).toDays() > STALE_DAYS;
+                int unitWeight = rs.getInt("unit_weight_g");
+                long id = rs.getLong("id");
+                names.put(id, rs.getString("name"));
+                products.add(new ProductData(
+                        id, rs.getString("name"), rs.getInt("package_size_g"), rs.getBigDecimal("price_uah"),
+                        NutritionCalculator.calculateCalories(prot, fat, carbs, fiber), prot, fat, carbs, fiber,
+                        stale, shelf == ShelfLifeCategory.SHORT, shelf, rs.getString("display_unit"),
+                        unitWeight > 0 ? unitWeight : 1, rs.getBoolean("is_weighted")));
+            }
+        }
+        Map<Long, List<IngredientData>> ingredients = new HashMap<>();
+        try (Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT recipe_id, product_id, amount_g FROM recipe_ingredients ORDER BY id")) {
+            while (rs.next()) {
+                ingredients.computeIfAbsent(rs.getLong("recipe_id"), k -> new ArrayList<>())
+                        .add(new IngredientData(rs.getLong("product_id"), rs.getInt("amount_g")));
+            }
+        }
+        List<RecipeData> recipes = new ArrayList<>();
+        try (Statement st = conn.createStatement();
+             ResultSet rs = st.executeQuery("SELECT * FROM recipes ORDER BY id")) {
+            while (rs.next()) {
+                long id = rs.getLong("id");
+                recipes.add(new RecipeData(id, rs.getString("name"), MealType.valueOf(rs.getString("meal_type")),
+                        PrepType.valueOf(rs.getString("prep_type")), rs.getInt("cook_time_min"),
+                        rs.getInt("portion_weight_g"), ingredients.getOrDefault(id, List.of())));
+            }
+        }
+        String source = String.format("%d продуктів, %d рецептів", products.size(), recipes.size());
+        return new CatalogData(products, recipes, names, source);
+    }
+
+    private DietOptimizationInput buildInput(Profile p, CatalogData d) {
+        return new DietOptimizationInput(
+                TARGET_KCAL, MIN_P, MAX_P, MIN_F, MAX_F, MIN_C, MAX_C, BUDGET, COOK_LIMIT, MEALS_PER_DAY,
+                EnumSet.allOf(PrepType.class), Set.of(),
+                p.cost(), p.macros(), p.time(), p.variety(),
+                d.products(), d.recipes(), Map.of());
+    }
+
+    // ------------------------------------------------------------- metrics
+
+    private static final String[] HEADER = {
+            "Профіль", "В/К/Ч/Р", "Статус CP-SAT", "Час решателя, с", "Повний час, с", "Кошик, ₴",
+            "Залишки SHORT, г", "Залишки SHORT, ₴", "Сер. ккал/день", "Повтори страв", "Сер. готування, хв/день"
+    };
+
+    private String[] metrics(Profile p, DietOptimizationResult r, double wallSec, CatalogData d) {
+        Map<Long, ProductData> byId = new HashMap<>();
+        d.products().forEach(pd -> byId.put(pd.id(), pd));
+        int shortLeftG = 0;
+        BigDecimal shortLeftUah = BigDecimal.ZERO;
+        for (CartLine line : r.cartLines()) {
+            if (line.shelfLifeCategory() != ShelfLifeCategory.SHORT || line.leftoverG() <= 0) {
+                continue;
+            }
+            int purchasedG = line.totalNeededG() - line.pantryUsedG() + line.leftoverG();
+            shortLeftG += line.leftoverG();
+            if (purchasedG > 0) {
+                // ціна грама купленого товару (середня, якщо куплено кілька пропозицій)
+                shortLeftUah = shortLeftUah.add(line.totalCostUah()
+                        .multiply(BigDecimal.valueOf(line.leftoverG()))
+                        .divide(BigDecimal.valueOf(purchasedG), 2, RoundingMode.HALF_UP));
+            }
+        }
+        Map<Long, Integer> uses = new HashMap<>();
+        for (SelectedMeal m : r.selectedMeals()) {
+            uses.merge(m.recipeId(), 1, Integer::sum);
+        }
+        int repeats = uses.values().stream().mapToInt(u -> Math.max(0, u - 1)).sum();
+        return new String[]{
+                p.code(),
+                p.cost() + "/" + p.macros() + "/" + p.time() + "/" + p.variety(),
+                String.valueOf(r.solverStatus()) + (r.status().name().equals("INFEASIBLE") ? " (план INFEASIBLE)" : ""),
+                String.format(Locale.ROOT, "%.2f", r.solveTimeSec()),
+                String.format(Locale.ROOT, "%.2f", wallSec),
+                r.totalCostUah().setScale(2, RoundingMode.HALF_UP).toPlainString(),
+                String.valueOf(shortLeftG),
+                shortLeftUah.setScale(2, RoundingMode.HALF_UP).toPlainString(),
+                r.avgCalories().setScale(0, RoundingMode.HALF_UP).toPlainString(),
+                String.valueOf(repeats),
+                String.format(Locale.ROOT, "%.1f", r.totalCookTimeMin() / 7.0)
+        };
+    }
+
+    private void writeReport(String label, CatalogData d, List<String[]> rows) throws IOException {
+        Path dir = Path.of("experiments");
+        Files.createDirectories(dir);
+        StringBuilder md = new StringBuilder();
+        md.append("# Експеримент пріоритетів A–H — ").append(label).append("\n\n");
+        md.append("Дата: ").append(LocalDateTime.now().withNano(0)).append(". Дані: ").append(d.source())
+                .append(". Профіль: 2100 ккал, бюджет 2500 ₴, 3 прийоми, 45 хв/день, усі типи приготування, без виключень, без запасів. ")
+                .append("Решатель: 4 потоки, ліміт 15 с.\n\n");
+        md.append("| ").append(String.join(" | ", HEADER)).append(" |\n|");
+        md.append("---|".repeat(HEADER.length)).append("\n");
+        StringBuilder csv = new StringBuilder(String.join(";", HEADER)).append("\n");
+        for (String[] row : rows) {
+            md.append("| ").append(String.join(" | ", row)).append(" |\n");
+            csv.append(String.join(";", row)).append("\n");
+        }
+        Files.writeString(dir.resolve("priority_" + label + ".md"), md.toString(), StandardCharsets.UTF_8);
+        Files.writeString(dir.resolve("priority_" + label + ".csv"), csv.toString(), StandardCharsets.UTF_8);
+    }
+
+    private static String env(String key, String def) {
+        String v = System.getenv(key);
+        return v == null || v.isBlank() ? def : v;
+    }
+}

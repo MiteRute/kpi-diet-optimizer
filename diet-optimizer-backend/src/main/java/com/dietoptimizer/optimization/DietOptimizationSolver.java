@@ -155,7 +155,8 @@ public class DietOptimizationSolver {
                 input.maxCookTimeMin(), status, solver.wallTime());
 
         if (status == CpSolverStatus.OPTIMAL || status == CpSolverStatus.FEASIBLE) {
-            return extractFeasibleResult(input, slotTypes, primary, solver, nutritionByRecipeId, List.of());
+            return extractFeasibleResult(input, slotTypes, primary, solver, nutritionByRecipeId, List.of())
+                    .withSolverDiagnostics(status.name(), solver.wallTime());
         }
 
         // Variety must never be the only reason for INFEASIBLE: if the hard repeat limit cannot be combined
@@ -179,14 +180,17 @@ public class DietOptimizationSolver {
                     null, null, null
             );
             return extractFeasibleResult(input, slotTypes, relaxed, relaxedSolver, nutritionByRecipeId,
-                    List.of(varietyWarning));
+                    List.of(varietyWarning))
+                    .withSolverDiagnostics(relaxedStatus.name() + " (без ліміту повторів)",
+                            solver.wallTime() + relaxedSolver.wallTime());
         }
 
         // Honest INFEASIBLE diagnosis (never silently under-eat by 300-600 kcal)
         InfeasibilityReportDto report = diagnoseInfeasibility(
                 input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts, nutritionByRecipeId
         );
-        return DietOptimizationResult.infeasible(report);
+        return DietOptimizationResult.infeasible(report)
+                .withSolverDiagnostics(status.name(), solver.wallTime() + relaxedSolver.wallTime());
     }
 
     private SolveContext buildModel(

@@ -51,5 +51,22 @@ dependencies {
 }
 
 tasks.named('test') {
-    useJUnitPlatform()
+    useJUnitPlatform {
+        excludeTags 'experiment'
+    }
+}
+
+// Експеримент пріоритетів A–H на реальній БД: gradlew.bat experimentTest -Dexperiment.label=before
+tasks.register('experimentTest', Test) {
+    description = 'Runs the priority experiment (A–H) against the real database.'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform {
+        includeTags 'experiment'
+    }
+    systemProperty 'experiment.label', System.getProperty('experiment.label', 'run')
+    workingDir = projectDir
+    testLogging { showStandardStreams = true }
+    outputs.upToDateWhen { false }
 }

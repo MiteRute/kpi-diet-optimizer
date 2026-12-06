@@ -24,8 +24,39 @@ public record DietOptimizationResult(
         List<SelectedMeal> selectedMeals,
         List<CartLine> cartLines,
         List<PlanWarningDto> warnings,
-        InfeasibilityReportDto infeasibilityReport
+        InfeasibilityReportDto infeasibilityReport,
+        String solverStatus,
+        double solveTimeSec
 ) {
+    /** Конструктор без діагностики CP-SAT (статус і час розв'язку не відомі). */
+    public DietOptimizationResult(
+            PlanStatus status,
+            BigDecimal totalCostUah,
+            BigDecimal avgCalories,
+            BigDecimal avgProtein,
+            BigDecimal avgFat,
+            BigDecimal avgCarbs,
+            BigDecimal avgDailyFiberG,
+            BigDecimal avgDailyTefKcal,
+            BigDecimal avgDailyEffectiveKcal,
+            int totalCookTimeMin,
+            List<SelectedMeal> selectedMeals,
+            List<CartLine> cartLines,
+            List<PlanWarningDto> warnings,
+            InfeasibilityReportDto infeasibilityReport
+    ) {
+        this(status, totalCostUah, avgCalories, avgProtein, avgFat, avgCarbs, avgDailyFiberG, avgDailyTefKcal,
+                avgDailyEffectiveKcal, totalCookTimeMin, selectedMeals, cartLines, warnings, infeasibilityReport,
+                null, 0.0);
+    }
+
+    /** Копія результату з діагностикою CP-SAT (статус останнього розв'язку і сумарний час решателя). */
+    public DietOptimizationResult withSolverDiagnostics(String solverStatus, double solveTimeSec) {
+        return new DietOptimizationResult(status, totalCostUah, avgCalories, avgProtein, avgFat, avgCarbs,
+                avgDailyFiberG, avgDailyTefKcal, avgDailyEffectiveKcal, totalCookTimeMin, selectedMeals, cartLines,
+                warnings, infeasibilityReport, solverStatus, solveTimeSec);
+    }
+
     public record SelectedMeal(
             int dayOfWeek,
             MealType mealType,
