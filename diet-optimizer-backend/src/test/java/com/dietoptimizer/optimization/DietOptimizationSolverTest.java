@@ -1253,10 +1253,53 @@ class DietOptimizationSolverTest {
                 .singleElement()
                 .satisfies(w -> assertThat(w.message()).contains(DietOptimizationSolver.VARIETY_SUGGESTION));
 
+        // Бюджет вміщає лише тиждень з однієї дешевої страви: навіть 4 повтори не вкладаються,
+        // тому лише тут (останній крок) ліміт знято повністю
+        assertThat(result.solverStatus()).contains("без ліміту повторів");
+
         // A plan that fits the limit gets no such warning
         DietOptimizationResult roomy = new DietOptimizationSolver(1, 42)
                 .solve(repeatLimitInput("3000.00", 3, 5, fourRecipesPerMealType()));
         assertThat(roomy.warnings()).noneMatch(w -> "VARIETY_RELAXED".equals(w.code()));
+    }
+
+    @Test
+    @DisplayName("Two-phase search for every variety priority when the repeat limit binds (variety 1 and 3 too)")
+    void twoPhaseForAllVarietyPrioritiesWhenLimitBinds() {
+        for (int variety : new int[]{1, 3, 5}) {
+            DietOptimizationResult result = new DietOptimizationSolver(1, 42)
+                    .solve(repeatLimitInput("3000.00", 3, variety, fourRecipesPerMealType()));
+            assertThat(result.status()).isEqualTo(PlanStatus.FEASIBLE);
+            assertThat(result.solverStatus()).as("variety %d", variety).contains("2 фази");
+            assertThat(result.warnings()).noneMatch(w -> "VARIETY_RELAXED".equals(w.code()));
+        }
+    }
+
+    @Test
+    @DisplayName("Budget fits 4 repeats but not 2 or 3: the limit is relaxed step by step to 4, not removed")
+    void relaxesRepeatLimitGraduallyInsteadOfRemovingIt() {
+        // ~7 UAH cheap meal, ~41 UAH expensive: limit 2 ≈ 660, limit 3 ≈ 560, limit 4 ≈ 460 UAH
+        DietOptimizationResult result = new DietOptimizationSolver(1, 42)
+                .solve(repeatLimitInput("510.00", 3, 5, fourRecipesPerMealType()));
+
+        assertThat(result.status()).isEqualTo(PlanStatus.FEASIBLE);
+        assertThat(result.totalCostUah()).isLessThanOrEqualTo(new BigDecimal("510.00"));
+        assertThat(result.solverStatus()).contains("ліміт повторів 4");
+        Map<Long, Long> uses = result.selectedMeals().stream()
+                .collect(Collectors.groupingBy(SelectedMeal::recipeId, Collectors.counting()));
+        assertThat(uses.values().stream().mapToLong(Long::longValue).max().orElseThrow()).isEqualTo(4L);
+        assertThat(result.warnings())
+                .filteredOn(w -> "VARIETY_RELAXED".equals(w.code()))
+                .singleElement()
+                .satisfies(w -> assertThat(w.message()).contains("послаблено до 4 разів"));
+    }
+
+    @Test
+    @DisplayName("Relaxation ladder: limit, limit + 1, then up to 4 repeats")
+    void relaxationLadder() {
+        assertThat(DietOptimizationSolver.relaxationLadder(2)).containsExactly(2, 3, 4);
+        assertThat(DietOptimizationSolver.relaxationLadder(3)).containsExactly(3, 4);
+        assertThat(DietOptimizationSolver.relaxationLadder(4)).containsExactly(4, 5);
     }
 
     private static ProductData productWithFiber(

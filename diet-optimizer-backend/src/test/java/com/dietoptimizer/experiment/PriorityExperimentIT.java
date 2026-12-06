@@ -50,6 +50,18 @@ class PriorityExperimentIT {
 
     private record Profile(String code, int cost, int macros, int time, int variety) {}
 
+    /**
+     * Налаштування профілю, крім пріоритетів. За замовчуванням — спільні для A–H; з -Dexperiment.userId=N —
+     * реальний профіль харчування, запаси й виключення користувача з БД (як у MealPlanService.buildSolverInput).
+     */
+    private record Settings(int kcal, int minP, int maxP, int minF, int maxF, int minC, int maxC, BigDecimal budget,
+                            int cookLimit, int mealsPerDay, Set<PrepType> prepTypes, Set<Long> excluded,
+                            Map<Long, Integer> pantry, String source) {}
+
+    private static final Settings DEFAULT_SETTINGS = new Settings(TARGET_KCAL, MIN_P, MAX_P, MIN_F, MAX_F, MIN_C, MAX_C,
+            BUDGET, COOK_LIMIT, MEALS_PER_DAY, EnumSet.allOf(PrepType.class), Set.of(), Map.of(),
+            "спільний профіль A–H");
+
     private static final List<Profile> PROFILES = List.of(
             new Profile("0", 3, 3, 3, 3),
             new Profile("A", 5, 1, 1, 1),
@@ -66,26 +78,39 @@ class PriorityExperimentIT {
     void runPriorityExperiment() throws Exception {
         String label = System.getProperty("experiment.label", "run");
         CatalogData data;
+        Settings settings = DEFAULT_SETTINGS;
+        Profile userProfile = null;
+        String userId = System.getProperty("experiment.userId", "");
         try (Connection conn = DriverManager.getConnection(
                 env("EXPERIMENT_DB_URL", "jdbc:postgresql://localhost:5432/diet_optimizer"),
                 env("EXPERIMENT_DB_USER", "diet_user"),
                 env("EXPERIMENT_DB_PASSWORD", "diet_pass"))) {
             data = loadCatalog(conn);
+            if (!userId.isBlank()) {
+                settings = loadUserSettings(conn, Long.parseLong(userId));
+                userProfile = loadUserPriorities(conn, Long.parseLong(userId));
+            }
         }
+        System.out.println("[experiment] settings: " + settings);
 
         // Додаткові параметри: -Dexperiment.profiles=B,H  -Dexperiment.primarySec=60  -Dexperiment.runs=3
         Set<String> onlyProfiles = Arrays.stream(System.getProperty("experiment.profiles", "").split(","))
                 .map(String::trim).filter(x -> !x.isEmpty()).collect(java.util.stream.Collectors.toSet());
         double primarySec = Double.parseDouble(System.getProperty("experiment.primarySec", "15"));
         int runs = Integer.parseInt(System.getProperty("experiment.runs", "1"));
-        DietOptimizationSolver solver = new DietOptimizationSolver(4, null, primarySec);
+        int workers = Integer.parseInt(System.getProperty("experiment.workers", "4"));
+        DietOptimizationSolver solver = new DietOptimizationSolver(workers, null, primarySec);
         List<String[]> rows = new ArrayList<>();
-        for (Profile p : PROFILES) {
+        List<Profile> profiles = new ArrayList<>(PROFILES);
+        if (userProfile != null) {
+            profiles.add(0, userProfile);
+        }
+        for (Profile p : profiles) {
             if (!onlyProfiles.isEmpty() && !onlyProfiles.contains(p.code())) {
                 continue;
             }
             for (int run = 0; run < runs; run++) {
-                DietOptimizationInput input = buildInput(p, data);
+                DietOptimizationInput input = buildInput(p, data, settings);
                 long t0 = System.nanoTime();
                 DietOptimizationResult r = solver.solve(input);
                 double wallSec = (System.nanoTime() - t0) / 1e9;
@@ -170,12 +195,61 @@ class PriorityExperimentIT {
         return new CatalogData(products, recipes, names, offers, source);
     }
 
-    private DietOptimizationInput buildInput(Profile p, CatalogData d) {
+    private DietOptimizationInput buildInput(Profile p, CatalogData d, Settings s) {
         return new DietOptimizationInput(
-                TARGET_KCAL, MIN_P, MAX_P, MIN_F, MAX_F, MIN_C, MAX_C, BUDGET, COOK_LIMIT, MEALS_PER_DAY,
-                EnumSet.allOf(PrepType.class), Set.of(),
+                s.kcal(), s.minP(), s.maxP(), s.minF(), s.maxF(), s.minC(), s.maxC(), s.budget(), s.cookLimit(),
+                s.mealsPerDay(), s.prepTypes(), s.excluded(),
                 p.cost(), p.macros(), p.time(), p.variety(),
-                d.products(), d.recipes(), Map.of(), d.offers());
+                d.products(), d.recipes(), s.pantry(), d.offers());
+    }
+
+    private Settings loadUserSettings(Connection conn, long userId) throws SQLException {
+        Map<Long, Integer> pantry = new HashMap<>();
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT product_id, quantity_g FROM pantry_items WHERE user_id = ?")) {
+            ps.setLong(1, userId);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    pantry.merge(rs.getLong("product_id"), rs.getInt("quantity_g"), Integer::sum);
+                }
+            }
+        }
+        try (PreparedStatement ps = conn.prepareStatement("SELECT * FROM nutrition_profiles WHERE user_id = ?")) {
+            ps.setLong(1, userId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    throw new IllegalStateException("Немає профілю харчування для користувача " + userId);
+                }
+                Set<PrepType> prep = EnumSet.noneOf(PrepType.class);
+                for (String t : Objects.toString(rs.getString("allowed_prep_types"), "").split(",")) {
+                    if (!t.isBlank()) {
+                        prep.add(PrepType.valueOf(t.trim()));
+                    }
+                }
+                Set<Long> excluded = new HashSet<>();
+                for (String t : Objects.toString(rs.getString("excluded_product_ids"), "").split(",")) {
+                    if (!t.isBlank()) {
+                        excluded.add(Long.parseLong(t.trim()));
+                    }
+                }
+                return new Settings(rs.getInt("target_calories"), rs.getInt("min_protein"), rs.getInt("max_protein"),
+                        rs.getInt("min_fat"), rs.getInt("max_fat"), rs.getInt("min_carbs"), rs.getInt("max_carbs"),
+                        rs.getBigDecimal("max_weekly_budget_uah"), rs.getInt("max_cook_time_min"),
+                        rs.getInt("meals_per_day"), prep, excluded, pantry,
+                        "профіль користувача " + userId + " з БД");
+            }
+        }
+    }
+
+    private Profile loadUserPriorities(Connection conn, long userId) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT priority_cost, priority_macros, priority_time, priority_variety FROM nutrition_profiles WHERE user_id = ?")) {
+            ps.setLong(1, userId);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return new Profile("U" + userId, rs.getInt(1), rs.getInt(2), rs.getInt(3), rs.getInt(4));
+            }
+        }
     }
 
     // ------------------------------------------------------------- metrics

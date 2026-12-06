@@ -125,69 +125,8 @@ public class MealPlanService {
         Map<Long, Integer> pantryMap = pantryItems.stream()
                 .collect(Collectors.toMap(pi -> pi.getProduct().getId(), PantryItem::getQuantityG, Integer::sum));
 
-        List<ProductData> productDataList = products.stream()
-                .map(p -> {
-                    ShelfLifeCategory shelfLife = effectiveShelfLife(p);
-                    BigDecimal fiberPer100g = NutritionCalculator.clampFiber(p.getCarbsPer100g(), p.getFiberPer100g());
-                    BigDecimal caloriesPer100g = NutritionCalculator.calculateCalories(
-                            p.getProteinPer100g(), p.getFatPer100g(), p.getCarbsPer100g(), fiberPer100g
-                    );
-                    return new ProductData(
-                            p.getId(),
-                            p.getName(),
-                            p.getPackageSizeG(),
-                            p.getPriceUah(),
-                            caloriesPer100g,
-                            p.getProteinPer100g(),
-                            p.getFatPer100g(),
-                            p.getCarbsPer100g(),
-                            fiberPer100g,
-                            priceProvider.isPriceStale(p),
-                            shelfLife == ShelfLifeCategory.SHORT,
-                            shelfLife,
-                            p.getDisplayUnit() != null ? p.getDisplayUnit() : "г",
-                            p.getUnitWeightG() != null && p.getUnitWeightG() > 0 ? p.getUnitWeightG() : 1,
-                            p.isWeighted()
-                    );
-                })
-                .toList();
-
-        List<RecipeData> recipeDataList = recipes.stream()
-                .map(r -> new RecipeData(
-                        r.getId(),
-                        r.getName(),
-                        r.getMealType(),
-                        r.getPrepType(),
-                        r.getCookTimeMin(),
-                        r.getPortionWeightG(),
-                        r.getIngredients().stream()
-                                .map(ing -> new IngredientData(ing.getProduct().getId(), ing.getAmountG()))
-                                .toList()
-                ))
-                .toList();
-
-        DietOptimizationInput input = new DietOptimizationInput(
-                profile.getTargetCalories(),
-                profile.getMinProtein(),
-                profile.getMaxProtein(),
-                profile.getMinFat(),
-                profile.getMaxFat(),
-                profile.getMinCarbs(),
-                profile.getMaxCarbs(),
-                profile.getMaxWeeklyBudgetUah(),
-                profile.getMaxCookTimeMin(),
-                profile.getMealsPerDay(),
-                profile.getAllowedPrepTypes(),
-                profile.getExcludedProductIds(),
-                profile.getPriorityCost(),
-                profile.getPriorityMacros(),
-                profile.getPriorityTime(),
-                profile.getPriorityVariety(),
-                productDataList,
-                recipeDataList,
-                pantryMap,
-                offerCatalog.storeOffers()
-        );
+        DietOptimizationInput input = buildSolverInput(profile, products, offerCatalog, recipes, pantryMap);
+        logSolverInput(userId, input, pantryItems.size());
 
         DietOptimizationResult result = solver.solve(input);
         // Plan week is always Monday..Sunday (PlanWeek): requested date -> its Monday, no date -> default rule
@@ -847,6 +786,106 @@ public class MealPlanService {
      * старшими за {@code offers-max-age-hours}. Загальний ліміт — {@code plan-sync-budget-seconds}; після нього
      * генерація йде на збережених пропозиціях або резерві каталогу (синхронізація дописує результат у фоні).
      */
+    /** Вхід решателя з профілю, каталогу, пропозицій і запасів — однаковий для генерації та експериментів. */
+    private DietOptimizationInput buildSolverInput(NutritionProfile profile, List<Product> products,
+                                                   OfferCatalog offerCatalog, List<Recipe> recipes,
+                                                   Map<Long, Integer> pantryMap) {
+        List<ProductData> productDataList = products.stream()
+                .map(p -> {
+                    ShelfLifeCategory shelfLife = effectiveShelfLife(p);
+                    BigDecimal fiberPer100g = NutritionCalculator.clampFiber(p.getCarbsPer100g(), p.getFiberPer100g());
+                    BigDecimal caloriesPer100g = NutritionCalculator.calculateCalories(
+                            p.getProteinPer100g(), p.getFatPer100g(), p.getCarbsPer100g(), fiberPer100g
+                    );
+                    return new ProductData(
+                            p.getId(),
+                            p.getName(),
+                            p.getPackageSizeG(),
+                            p.getPriceUah(),
+                            caloriesPer100g,
+                            p.getProteinPer100g(),
+                            p.getFatPer100g(),
+                            p.getCarbsPer100g(),
+                            fiberPer100g,
+                            priceProvider.isPriceStale(p),
+                            shelfLife == ShelfLifeCategory.SHORT,
+                            shelfLife,
+                            p.getDisplayUnit() != null ? p.getDisplayUnit() : "г",
+                            p.getUnitWeightG() != null && p.getUnitWeightG() > 0 ? p.getUnitWeightG() : 1,
+                            p.isWeighted()
+                    );
+                })
+                .toList();
+
+        List<RecipeData> recipeDataList = recipes.stream()
+                .map(r -> new RecipeData(
+                        r.getId(),
+                        r.getName(),
+                        r.getMealType(),
+                        r.getPrepType(),
+                        r.getCookTimeMin(),
+                        r.getPortionWeightG(),
+                        r.getIngredients().stream()
+                                .map(ing -> new IngredientData(ing.getProduct().getId(), ing.getAmountG()))
+                                .toList()
+                ))
+                .toList();
+
+        return new DietOptimizationInput(
+                profile.getTargetCalories(),
+                profile.getMinProtein(),
+                profile.getMaxProtein(),
+                profile.getMinFat(),
+                profile.getMaxFat(),
+                profile.getMinCarbs(),
+                profile.getMaxCarbs(),
+                profile.getMaxWeeklyBudgetUah(),
+                profile.getMaxCookTimeMin(),
+                profile.getMealsPerDay(),
+                profile.getAllowedPrepTypes(),
+                profile.getExcludedProductIds(),
+                profile.getPriorityCost(),
+                profile.getPriorityMacros(),
+                profile.getPriorityTime(),
+                profile.getPriorityVariety(),
+                productDataList,
+                recipeDataList,
+                pantryMap,
+                offerCatalog.storeOffers()
+        );
+    }
+
+    /**
+     * Вхід решателя для користувача точно як у {@link #generatePlan} (без синхронізації Сільпо й без запису):
+     * для відтворення генерації застосунку в експериментах.
+     */
+    @Transactional(readOnly = true)
+    public DietOptimizationInput solverInputForUser(Long userId) {
+        NutritionProfile profile = profileRepository.findByUserId(userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Спочатку необхідно налаштувати профіль харчування"));
+        List<Product> products = productRepository.findAllByOrderByIdAsc();
+        OfferCatalog offerCatalog = loadOffers(products);
+        List<Recipe> recipes = recipeRepository.findAllWithIngredients();
+        Map<Long, Integer> pantryMap = pantryItemRepository.findByUserIdOrderByProductNameAsc(userId).stream()
+                .collect(Collectors.toMap(pi -> pi.getProduct().getId(), PantryItem::getQuantityG, Integer::sum));
+        return buildSolverInput(profile, products, offerCatalog, recipes, pantryMap);
+    }
+
+    private static void logSolverInput(Long userId, DietOptimizationInput input, int pantryItemCount) {
+        long offersCount = input.offers() == null ? 0 : input.offers().size();
+        log.info("Solver input [user={}]: budget={} UAH, kcal={}, P {}-{}, F {}-{}, C {}-{}, cook<={} min/day, meals={}, "
+                        + "prep={}, priorities C/M/T/V={}/{}/{}/{}, pantry items={}, excluded products={}, "
+                        + "products={}, recipes={}, store offers={}, cpus={}",
+                userId, input.maxWeeklyBudgetUah(), input.targetCalories(),
+                input.minProtein(), input.maxProtein(), input.minFat(), input.maxFat(),
+                input.minCarbs(), input.maxCarbs(), input.maxCookTimeMin(), input.mealsPerDay(),
+                input.allowedPrepTypes(), input.priorityCost(), input.priorityMacros(), input.priorityTime(),
+                input.priorityVariety(), pantryItemCount,
+                input.excludedProductIds() == null ? 0 : input.excludedProductIds().size(),
+                input.products().size(), input.recipes().size(), offersCount,
+                Runtime.getRuntime().availableProcessors());
+    }
+
     private void syncOffersWithinBudget(List<Product> products) {
         if (!offerSyncService.isEnabled()) {
             return;

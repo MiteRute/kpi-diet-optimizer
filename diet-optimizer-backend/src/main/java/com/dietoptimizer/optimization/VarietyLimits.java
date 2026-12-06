@@ -17,6 +17,12 @@ package com.dietoptimizer.optimization;
  */
 public final class VarietyLimits {
 
+    /**
+     * Найбільший ліміт, до якого запасний режим послаблює повтори (ліміт + 1, далі до 4 разів на тиждень),
+     * якщо базовий ліміт не вдається поєднати з бюджетом, калорійністю й часом.
+     */
+    public static final int MAX_RELAXED_LIMIT = 4;
+
     private VarietyLimits() {
     }
 
@@ -38,7 +44,11 @@ public final class VarietyLimits {
      * @return максимум використань одного рецепта за тиждень
      */
     public static int effectiveLimit(int priorityVariety, int slotsPerWeek, int eligibleRecipes) {
-        int base = baseLimit(priorityVariety);
+        return effectiveLimitForBase(baseLimit(priorityVariety), slotsPerWeek, eligibleRecipes);
+    }
+
+    /** Те саме для явно заданого базового ліміту (крок поступового послаблення). */
+    public static int effectiveLimitForBase(int base, int slotsPerWeek, int eligibleRecipes) {
         if (eligibleRecipes <= 0) {
             return base;
         }

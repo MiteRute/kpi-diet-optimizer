@@ -162,15 +162,11 @@ class DietOptimizationOfferTest {
     }
 
     @Test
-    @DisplayName("Variety 4-5 uses the two-phase search (cost-only phase 1 + hinted phase 2); variety 3 does not")
-    void twoPhaseOnlyForHighVariety() {
-        DietOptimizationResult twoPhase = new DietOptimizationSolver(1, 42).solve(input(BUCKWHEAT_OFFERS, Map.of(), 5));
-        assertThat(twoPhase.status()).isEqualTo(PlanStatus.FEASIBLE);
-        assertThat(twoPhase.solverStatus()).contains("2 фази");
-        // Той самий вибір упаковок, що й в однофазному режимі
-        assertThat(buckwheatLine(twoPhase).totalCostUah()).isEqualByComparingTo("120.00");
-
-        DietOptimizationResult single = new DietOptimizationSolver(1, 42).solve(input(BUCKWHEAT_OFFERS, Map.of(), 3));
+    @DisplayName("One recipe per meal type: the repeat limit cannot bind -> single-phase search even at variety 5")
+    void singlePhaseWhenRepeatLimitCannotBind() {
+        DietOptimizationResult single = new DietOptimizationSolver(1, 42).solve(input(BUCKWHEAT_OFFERS, Map.of(), 5));
+        assertThat(single.status()).isEqualTo(PlanStatus.FEASIBLE);
         assertThat(single.solverStatus()).doesNotContain("фаз");
+        assertThat(buckwheatLine(single).totalCostUah()).isEqualByComparingTo("120.00");
     }
 }
