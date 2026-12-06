@@ -325,4 +325,27 @@ class SilpoPriceMatcherTest {
         assertThat(matcher.matchOffers(broccoli, List.of(
                 item(3301L, "Капуста броколі Bauer заморожена", "89.00", false, "400г")), 5)).hasSize(1);
     }
+
+    @Test
+    @DisplayName("Non-food items are rejected: hair conditioner 'with avocado' is not an avocado")
+    void rejectsNonFoodItems() {
+        Product avocado = Product.builder().id(32L).name("Авокадо Хасс").packageSizeG(200)
+                .priceUah(new BigDecimal("45.00")).unitWeightG(200).build();
+        assertThat(matcher.matchOffers(avocado, List.of(
+                item(3401L, "Кондиціонер Byphasse для сухого волосся з авокадо", "199.00", false, "400мл"),
+                item(3402L, "Маска для обличчя з авокадо", "89.00", false, "50мл"),
+                item(3403L, "Крем для рук авокадо", "59.00", false, "75мл"),
+                item(3404L, "Авокадо Хасс", "45.00", false, "200г")), 5))
+                .extracting(m -> m.candidate().externalId()).containsExactly(3404L);
+
+        assertThat(matcher.isNonFood("Шампунь з екстрактом авокадо")).isTrue();
+        assertThat(matcher.isNonFood("Гель для душу кокос")).isTrue();
+        assertThat(matcher.isNonFood("Мило рідке мигдаль")).isTrue();
+        assertThat(matcher.isNonFood("Корм для котів з тунцем")).isTrue();
+        // Харчові товари зі схожими словами лишаються
+        assertThat(matcher.isNonFood("Сир маскарпоне Galbani 80%")).isFalse();
+        assertThat(matcher.isNonFood("Сир крем-сир Philadelphia")).isFalse();
+        assertThat(matcher.isNonFood("Хек Norven, філе без шкіри, свіжоморожений")).isFalse();
+        assertThat(matcher.isNonFood("Йогурт кремовий ваніль")).isFalse();
+    }
 }

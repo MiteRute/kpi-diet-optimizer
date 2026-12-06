@@ -69,6 +69,29 @@ public class SilpoPriceMatcher {
     );
 
     /**
+     * Нехарчові товари (косметика, побутова хімія, корм для тварин), які Сільпо повертає за назвою інгредієнта
+     * («Кондиціонер … з авокадо»). Категорії товару відповідь Сільпо не містить (лише name, slug, price,
+     * displayRatio…), тому відсіювання за словами. Порівняння — за початком слова назви, а не підрядком:
+     * «маскарпоне», «кремовий», «гелевий» тощо не відкидаються.
+     */
+    private static final List<String> NON_FOOD_PREFIXES = List.of(
+            "кондиціонер", "шампун", "волосс", "косметик", "косметич", "лосьйон", "дезодорант",
+            "антиперспірант", "обличч", "ополіскувач", "зубн", "пральн", "миюч", "засіб", "засоб",
+            "скраб", "підгузк", "серветк", "корм", "туалетн", "парфум", "свічк", "освіжувач", "гігієн",
+            "догляд", "депіляц", "бритв", "тампон", "прокладк", "пелюшк"
+            // «шкір» навмисно немає: «Хек філе без шкіри» — харчовий товар
+    );
+
+    /** Короткі нехарчові слова — лише точний збіг слова («крем-сир» → «крем» лишається дозволеним, див. нижче). */
+    private static final Set<String> NON_FOOD_WORDS = Set.of(
+            "маска", "маски", "гель", "гелі", "гелю", "мило", "мила", "тіла", "котів", "кішок", "собак", "тварин",
+            "крем", "креми", "кремом"
+    );
+
+    /** Харчові сполучення зі словом «крем», які не є косметикою. */
+    private static final List<String> FOOD_CREAM_PHRASES = List.of("крем-сир", "крем сир", "крем-суп", "крем-брюле");
+
+    /**
      * Описові слова запиту («охолоджене», «свіжий», «мита»…) не визначають товар,
      * тому не враховуються в релевантності.
      */
@@ -160,6 +183,7 @@ public class SilpoPriceMatcher {
         for (int i = 0; i < candidates.size(); i++) {
             SilpoProductCandidate candidate = candidates.get(i);
             if (!isUsableCandidate(candidate)
+                    || isNonFood(candidate.title())
                     || hasDisallowedStopWord(referenceText, candidate.title())
                     || !matchesFilletCutRule(referenceText, candidate.title())) {
                 continue;
@@ -320,6 +344,29 @@ public class SilpoPriceMatcher {
 
         for (String root : STOP_WORD_ROOTS) {
             if (normalizedCandidate.contains(root) && !normalizedProduct.contains(root)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Нехарчовий товар: косметика, побутова хімія, гігієна, корм для тварин. */
+    public boolean isNonFood(String candidateTitle) {
+        if (candidateTitle == null || candidateTitle.isBlank()) {
+            return false;
+        }
+        String normalized = normalizeText(candidateTitle);
+        for (String token : TOKEN_SPLIT_PATTERN.split(normalized)) {
+            if (token.isEmpty()) {
+                continue;
+            }
+            if (NON_FOOD_PREFIXES.stream().anyMatch(token::startsWith)) {
+                return true;
+            }
+            if (NON_FOOD_WORDS.contains(token)) {
+                if (token.startsWith("крем") && FOOD_CREAM_PHRASES.stream().anyMatch(normalized::contains)) {
+                    continue;
+                }
                 return true;
             }
         }
