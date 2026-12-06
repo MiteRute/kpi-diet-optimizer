@@ -4,6 +4,8 @@ import jakarta.persistence.*;
 import lombok.*;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
 
 @Entity
 @Table(name = "shopping_cart_items")
@@ -44,4 +46,10 @@ public class ShoppingCartItem {
     @Column(name = "is_price_stale", nullable = false)
     @Builder.Default
     private Boolean isPriceStale = false;
+
+    /** Куплені пропозиції цього продукту (зазвичай одна). Порожньо у старих планах до V15. */
+    @OneToMany(mappedBy = "cartItem", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OrderBy("id ASC")
+    @Builder.Default
+    private List<ShoppingCartOfferLine> offerLines = new ArrayList<>();
 }
