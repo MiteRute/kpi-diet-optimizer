@@ -46,8 +46,6 @@ app:
     web-client-id: ${GOOGLE_WEB_CLIENT_ID:}
   prices:
     stale-days-threshold: 7
-    simulate-live-fetch: true
-    max-price-delta-percent: 4.0
   silpo:
     enabled: ${SILPO_MCP_ENABLED:true}
     mcp-url: ${SILPO_MCP_URL:https://mcp.silpo.ua/mcp}
@@ -56,6 +54,9 @@ app:
     read-timeout-ms: ${SILPO_READ_TIMEOUT_MS:15000}
     scheduled-sync-enabled: ${SILPO_SCHEDULED_SYNC_ENABLED:false}
     scheduled-sync-cron: ${SILPO_SCHEDULED_SYNC_CRON:0 0 6 * * *}
+    offers-per-product: ${SILPO_OFFERS_PER_PRODUCT:5}
+    offers-max-age-hours: ${SILPO_OFFERS_MAX_AGE_HOURS:24}
+    plan-sync-budget-seconds: ${SILPO_PLAN_SYNC_BUDGET_SECONDS:18}
 
 springdoc:
   swagger-ui:

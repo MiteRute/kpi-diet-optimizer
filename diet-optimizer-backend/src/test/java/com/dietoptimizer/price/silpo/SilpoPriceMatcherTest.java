@@ -1,13 +1,13 @@
 package com.dietoptimizer.price.silpo;
 
 import com.dietoptimizer.model.Product;
-import com.dietoptimizer.price.silpo.SilpoPriceMatcher.PriceMatch;
+import com.dietoptimizer.price.silpo.SilpoPriceMatcher.OfferMatch;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.util.List;
-import java.util.Optional;
+import java.util.OptionalDouble;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -15,372 +15,287 @@ class SilpoPriceMatcherTest {
 
     private final SilpoPriceMatcher matcher = new SilpoPriceMatcher();
 
-    @Test
-    @DisplayName("weighted=true scales price per 1000g proportionally to product.packageSizeG")
-    void weightedProductScalesFromPerKg() {
-        Product tomatoes = Product.builder()
-                .id(22L)
-                .name("Помідори свіжі")
-                .packageSizeG(150)
-                .priceUah(new BigDecimal("20.97"))
-                .unitWeightG(1)
-                .build();
-
-        SilpoProductCandidate candidate = new SilpoProductCandidate(
-                1001L, "Томат свіжий ваговий", new BigDecimal("119.90"),
-                true, "100г", true, 25.0
-        );
-
-        Optional<PriceMatch> match = matcher.matchBestCandidate(tomatoes, List.of(candidate));
-
-        assertThat(match).isPresent();
-        // 119.90 * 150 / 1000 = 17.985 -> 17.99
-        assertThat(match.get().scaledPriceUah()).isEqualByComparingTo("17.99");
+    private static SilpoProductCandidate item(long id, String title, String price, boolean weighted, String ratio) {
+        return new SilpoProductCandidate(id, title, new BigDecimal(price), weighted, ratio, true, 10.0);
     }
 
     @Test
-    @DisplayName("displayRatio in grams, kilograms, liters, and milliliters scales to packageSizeG")
-    void displayRatioUnitsScaling() {
+    @DisplayName("Weighted item: offer = product step, price = price per kg x step / 1000")
+    void weightedItemUsesProductStep() {
+        Product tomatoes = Product.builder()
+                .id(22L).name("Помідори свіжі").packageSizeG(150).priceUah(new BigDecimal("20.97"))
+                .unitWeightG(1).isWeighted(true).build();
+
+        List<OfferMatch> offers = matcher.matchOffers(tomatoes,
+                List.of(item(1001L, "Помідор рожевий ваговий", "119.90", true, "100г")), 5);
+
+        assertThat(offers).hasSize(1);
+        assertThat(offers.get(0).packageSizeG()).isEqualTo(150);
+        // 119.90 * 150 / 1000 = 17.985 -> 17.99
+        assertThat(offers.get(0).priceUah()).isEqualByComparingTo("17.99");
+        assertThat(offers.get(0).weighted()).isTrue();
+        assertThat(offers.get(0).pricePerKgUah()).isEqualByComparingTo("119.93");
+    }
+
+    @Test
+    @DisplayName("Packaged item: real size from displayRatio (г, кг, л, мл, multipack) and real price without rescaling")
+    void packagedItemKeepsRealSizeAndPrice() {
         Product buckwheat = Product.builder()
                 .id(13L).name("Крупа гречана ядриця").packageSizeG(1000)
                 .priceUah(new BigDecimal("42.90")).unitWeightG(1).build();
-        SilpoProductCandidate buckwheat900g = new SilpoProductCandidate(
-                2001L, "Крупа гречана ядриця", new BigDecimal("45.00"),
-                false, "900г", true, 12.0
-        );
-        // 45.00 * 1000 / 900 = 50.00
-        assertThat(matcher.calculateScaledPrice(buckwheat, buckwheat900g))
-                .isEqualByComparingTo("50.00");
 
-        Product rice = Product.builder()
-                .id(15L).name("Рис басматі").packageSizeG(500)
-                .priceUah(new BigDecimal("40.00")).unitWeightG(1).build();
-        SilpoProductCandidate rice1kg = new SilpoProductCandidate(
-                2002L, "Рис басматі", new BigDecimal("84.00"),
-                false, "1кг", true, 5.0
-        );
-        // 84.00 * 500 / 1000 = 42.00
-        assertThat(matcher.calculateScaledPrice(rice, rice1kg))
-                .isEqualByComparingTo("42.00");
+        List<OfferMatch> offers = matcher.matchOffers(buckwheat, List.of(
+                item(2001L, "Крупа гречана ядриця", "45.00", false, "900г"),
+                item(2002L, "Крупа гречана ядриця Х", "98.99", false, "1кг"),
+                item(2003L, "Крупа гречана ядриця у пакетиках", "36.00", false, "5*80г")
+        ), 5);
 
-        Product milk = Product.builder()
-                .id(9L).name("Молоко 2.5%").packageSizeG(900)
-                .priceUah(new BigDecimal("48.90")).displayUnit("мл").unitWeightG(1).build();
-        SilpoProductCandidate milk09l = new SilpoProductCandidate(
-                2003L, "Молоко пастеризоване 2,5%", new BigDecimal("52.50"),
-                false, "0.9л", true, 10.0
-        );
-        // 52.50 * 900 / 900 = 52.50
-        assertThat(matcher.calculateScaledPrice(milk, milk09l))
-                .isEqualByComparingTo("52.50");
+        assertThat(offers).extracting(OfferMatch::packageSizeG).containsExactly(900, 400, 1000);
+        assertThat(offers).extracting(OfferMatch::priceUah)
+                .usingElementComparator(BigDecimal::compareTo)
+                .containsExactly(new BigDecimal("45.00"), new BigDecimal("36.00"), new BigDecimal("98.99"));
 
-        SilpoProductCandidate milk1lComma = new SilpoProductCandidate(
-                2004L, "Молоко 2,5%", new BigDecimal("60.00"),
-                false, "1,0 л", true, 10.0
-        );
-        // 60.00 * 900 / 1000 = 54.00
-        assertThat(matcher.calculateScaledPrice(milk, milk1lComma))
-                .isEqualByComparingTo("54.00");
-
-        Product oil = Product.builder()
-                .id(33L).name("Олія оливкова").packageSizeG(250)
-                .priceUah(new BigDecimal("169.00")).displayUnit("мл").unitWeightG(1).build();
-        SilpoProductCandidate oil500ml = new SilpoProductCandidate(
-                2005L, "Олія оливкова Extra Virgin", new BigDecimal("350.00"),
-                false, "500 мл", true, 4.0
-        );
-        // 350.00 * 250 / 500 = 175.00
-        assertThat(matcher.calculateScaledPrice(oil, oil500ml))
-                .isEqualByComparingTo("175.00");
+        assertThat(matcher.parseDisplayRatioGrams("0.9л", 1)).hasValue(900.0);
+        assertThat(matcher.parseDisplayRatioGrams("1,0 л", 1)).hasValue(1000.0);
+        assertThat(matcher.parseDisplayRatioGrams("500 мл", 1)).hasValue(500.0);
+        assertThat(matcher.parseDisplayRatioGrams("4*100г", 1)).hasValue(400.0);
+        assertThat(matcher.parseDisplayRatioGrams("0,05кг", 1)).hasValue(50.0);
     }
 
     @Test
-    @DisplayName("displayRatio in шт uses product.unitWeightG for piece-based products like eggs")
-    void displayRatioPiecesUsesUnitWeightG() {
-        Product eggs = Product.builder()
-                .id(6L)
-                .name("Яйця курячі С1 (10 шт)")
-                .packageSizeG(600)
-                .priceUah(new BigDecimal("64.90"))
-                .displayUnit("шт")
-                .unitWeightG(60)
-                .build();
+    @DisplayName("Packaged item without displayRatio takes the weight from the title")
+    void sizeFromTitleWhenNoDisplayRatio() {
+        Product buckwheat = Product.builder()
+                .id(13L).name("Гречка").packageSizeG(1000)
+                .priceUah(new BigDecimal("60.00")).unitWeightG(1).build();
 
-        SilpoProductCandidate pack10 = new SilpoProductCandidate(
-                3001L, "Яйця курячі С1", new BigDecimal("72.40"),
-                false, "10 шт", true, 30.0
-        );
-        // 10 * 60 = 600g -> 72.40 * 600 / 600 = 72.40
-        assertThat(matcher.calculateScaledPrice(eggs, pack10)).isEqualByComparingTo("72.40");
+        List<OfferMatch> offers = matcher.matchOffers(buckwheat, List.of(
+                item(2101L, "Гречка ядриця Х 800 г", "52.00", false, null),
+                item(2102L, "Гречка ядриця 0,9 кг", "60.00", false, "")
+        ), 5);
 
-        SilpoProductCandidate pack6 = new SilpoProductCandidate(
-                3002L, "Яйця курячі С1", new BigDecimal("48.00"),
-                false, "6 шт", true, 15.0
-        );
-        // 6 * 60 = 360g -> 48.00 * 600 / 360 = 80.00
-        assertThat(matcher.calculateScaledPrice(eggs, pack6)).isEqualByComparingTo("80.00");
+        assertThat(offers).extracting(OfferMatch::packageSizeG).containsExactly(800, 900);
+        assertThat(matcher.parseTitleGrams("Гречка 2 шт по 400 г", 1)).hasValue(400.0);
     }
 
     @Test
-    @DisplayName("Unparseable displayRatio or 1 шт with default unitWeightG=1 falls back to raw price")
-    void unparseableDisplayRatioFallsBackToRawPrice() {
+    @DisplayName("Item without a parsable size is skipped: it cannot be optimized")
+    void skipsItemWithoutSize() {
         Product avocado = Product.builder()
                 .id(32L).name("Авокадо Хасс").packageSizeG(200)
                 .priceUah(new BigDecimal("79.90")).displayUnit("г").unitWeightG(1).build();
 
-        SilpoProductCandidate pieceCandidate = new SilpoProductCandidate(
-                4001L, "Авокадо Хасс", new BigDecimal("89.90"),
-                false, "1 шт", true, 8.0
-        );
-        assertThat(matcher.calculateScaledPrice(avocado, pieceCandidate)).isEqualByComparingTo("89.90");
-
-        SilpoProductCandidate noRatio = new SilpoProductCandidate(
-                4002L, "Авокадо Хасс", new BigDecimal("85.50"),
-                false, null, true, 8.0
-        );
-        assertThat(matcher.calculateScaledPrice(avocado, noRatio)).isEqualByComparingTo("85.50");
+        assertThat(matcher.matchOffers(avocado, List.of(
+                item(4001L, "Авокадо Хасс", "89.90", false, "1 шт"),
+                item(4002L, "Авокадо Хасс", "85.50", false, null)
+        ), 5)).isEmpty();
     }
 
     @Test
-    @DisplayName("Skips unavailable or zero-stock candidates and picks most relevant available match")
-    void filtersUnavailableAndPicksBestRelevance() {
-        Product chicken = Product.builder()
-                .id(1L).name("Куряче філе охолоджене").packageSizeG(700)
-                .priceUah(new BigDecimal("139.00")).unitWeightG(1).build();
+    @DisplayName("Pieces use product.unitWeightG (eggs 10 шт x 60 г = 600 г)")
+    void piecesUseUnitWeight() {
+        Product eggs = Product.builder()
+                .id(6L).name("Яйця курячі С1").packageSizeG(600).priceUah(new BigDecimal("64.90"))
+                .displayUnit("шт").unitWeightG(60).build();
 
-        SilpoProductCandidate outOfStock = new SilpoProductCandidate(
-                5001L, "Куряче філе охолоджене", new BigDecimal("180.00"),
-                true, "100г", false, 0.0
-        );
-        SilpoProductCandidate zeroStock = new SilpoProductCandidate(
-                5002L, "Куряче філе охолоджене", new BigDecimal("185.00"),
-                true, "100г", true, 0.0
-        );
-        SilpoProductCandidate unrelated = new SilpoProductCandidate(
-                5003L, "Соус до курки теріякі", new BigDecimal("75.00"),
-                false, "250г", true, 10.0
-        );
-        SilpoProductCandidate goodMatch = new SilpoProductCandidate(
-                5004L, "Філе куряче охолоджене", new BigDecimal("210.00"),
-                true, "100г", true, 15.0
-        );
+        List<OfferMatch> offers = matcher.matchOffers(eggs, List.of(
+                item(3001L, "Яйця курячі С1", "72.40", false, "10 шт"),
+                item(3002L, "Яйця курячі С1 фермерські", "48.00", false, "6 шт")
+        ), 5);
 
-        Optional<PriceMatch> match = matcher.matchBestCandidate(
-                chicken, List.of(outOfStock, zeroStock, unrelated, goodMatch)
-        );
-
-        assertThat(match).isPresent();
-        assertThat(match.get().candidate().externalId()).isEqualTo(5004L);
-        // 210.00 * 700 / 1000 = 147.00
-        assertThat(match.get().scaledPriceUah()).isEqualByComparingTo("147.00");
+        assertThat(offers).extracting(OfferMatch::packageSizeG).containsExactly(600, 360);
     }
 
     @Test
-    @DisplayName("Sanity-guard skips updates deviating more than 4x from existing price")
-    void sanityGuardRejectsExtremeDeviation() {
+    @DisplayName("Sanity guard compares price per kg with the catalog price per kg (x4)")
+    void sanityGuardPerKg() {
+        // catalog: 40.00 / 800 g = 50 UAH/kg
         Product oats = Product.builder()
                 .id(14L).name("Вівсяні пластівці").packageSizeG(800)
                 .priceUah(new BigDecimal("40.00")).unitWeightG(1).build();
 
-        // 5x higher -> 200.00 UAH > 40.00 * 4 (160.00) -> skipped
-        SilpoProductCandidate wayTooExpensive = new SilpoProductCandidate(
-                6001L, "Вівсяні пластівці преміум органік", new BigDecimal("200.00"),
-                false, "800г", true, 5.0
-        );
-        assertThat(matcher.matchBestCandidate(oats, List.of(wayTooExpensive))).isEmpty();
+        // 250 UAH/kg (x5) -> rejected; 10 UAH/kg (/5) -> rejected; 175 UAH/kg (x3.5) -> accepted
+        assertThat(matcher.matchOffers(oats, List.of(item(6001L, "Вівсяні пластівці органік", "200.00", false, "800г")), 5)).isEmpty();
+        assertThat(matcher.matchOffers(oats, List.of(item(6002L, "Вівсяні пластівці", "8.00", false, "800г")), 5)).isEmpty();
+        // Small pack: 70.00 / 400 g = 175 UAH/kg -> accepted even though the package price differs from catalog
+        List<OfferMatch> ok = matcher.matchOffers(oats, List.of(item(6003L, "Вівсяні пластівці", "70.00", false, "400г")), 5);
+        assertThat(ok).hasSize(1);
+        assertThat(ok.get(0).pricePerKgUah()).isEqualByComparingTo("175.00");
+    }
 
-        // 5x lower -> 8.00 UAH < 40.00 / 4 (10.00) -> skipped
-        SilpoProductCandidate wayTooCheap = new SilpoProductCandidate(
-                6002L, "Вівсяні пластівці", new BigDecimal("8.00"),
-                false, "800г", true, 5.0
-        );
-        assertThat(matcher.matchBestCandidate(oats, List.of(wayTooCheap))).isEmpty();
+    @Test
+    @DisplayName("Skips unavailable / zero-stock / unrelated items")
+    void filtersUnavailableAndUnrelated() {
+        Product chicken = Product.builder()
+                .id(1L).name("Куряче філе охолоджене").packageSizeG(700)
+                .priceUah(new BigDecimal("139.00")).unitWeightG(1).build();
 
-        // 3.5x -> 140.00 UAH -> accepted
-        SilpoProductCandidate withinGuard = new SilpoProductCandidate(
-                6003L, "Вівсяні пластівці", new BigDecimal("140.00"),
-                false, "800г", true, 5.0
-        );
-        assertThat(matcher.matchBestCandidate(oats, List.of(withinGuard)))
-                .isPresent()
-                .get()
-                .extracting(PriceMatch::scaledPriceUah)
-                .isEqualTo(new BigDecimal("140.00"));
+        List<OfferMatch> offers = matcher.matchOffers(chicken, List.of(
+                new SilpoProductCandidate(5001L, "Куряче філе охолоджене", new BigDecimal("180.00"), true, "100г", false, 0.0),
+                new SilpoProductCandidate(5002L, "Куряче філе охолоджене", new BigDecimal("185.00"), true, "100г", true, 0.0),
+                item(5003L, "Соус до курки теріякі", "75.00", false, "250г"),
+                item(5004L, "Філе куряче охолоджене", "210.00", true, "100г")
+        ), 5);
+
+        assertThat(offers).extracting(o -> o.candidate().externalId()).containsExactly(5004L);
+        // Product is not weighted in the catalog -> Silpo step 100 g: 210.00 * 100 / 1000 = 21.00
+        assertThat(offers.get(0).packageSizeG()).isEqualTo(100);
+        assertThat(offers.get(0).priceUah()).isEqualByComparingTo("21.00");
     }
 
     @Test
     @DisplayName("Stop-word filter rejects dried bananas, sauerkraut, breaded hake unless root is in product name")
-    void stopWordFilterRejectsProcessedModifiersUnlessRequested() {
+    void stopWordFilter() {
         Product bananas = Product.builder()
-                .id(29L).name("Банани").silpoSearchQuery("Банан").packageSizeG(150)
-                .priceUah(new BigDecimal("10.49")).unitWeightG(1).build();
+                .id(29L).name("Банани").silpoSearchQuery("Банан").packageSizeG(50)
+                .priceUah(new BigDecimal("3.50")).unitWeightG(1).isWeighted(true).build();
+        assertThat(matcher.matchOffers(bananas, List.of(
+                item(7001L, "Банани сушені 150г", "9.50", false, "150г"),
+                item(7002L, "Банан ваговий", "69.90", true, "100г")
+        ), 5)).extracting(o -> o.candidate().externalId()).containsExactly(7002L);
 
-        SilpoProductCandidate driedBananas = new SilpoProductCandidate(
-                7001L, "Банани сушені 150г", new BigDecimal("9.50"),
-                false, "150г", true, 20.0
-        );
-        SilpoProductCandidate freshBananas = new SilpoProductCandidate(
-                7002L, "Банан ваговий", new BigDecimal("69.90"),
-                true, "100г", true, 30.0
-        );
-        Optional<PriceMatch> bananaMatch = matcher.matchBestCandidate(bananas, List.of(driedBananas, freshBananas));
-        assertThat(bananaMatch).isPresent();
-        assertThat(bananaMatch.get().candidate().externalId()).isEqualTo(7002L);
-
-        Product cabbage = Product.builder()
-                .id(26L).name("Капуста білокачанна").silpoSearchQuery("Капуста білокачанна свіжа").packageSizeG(200)
-                .priceUah(new BigDecimal("5.78")).unitWeightG(1).build();
-
-        SilpoProductCandidate sauerkraut = new SilpoProductCandidate(
-                7003L, "Капуста квашена з морквою 500г", new BigDecimal("12.00"),
-                false, "500г", true, 15.0
-        );
-        SilpoProductCandidate freshCabbage = new SilpoProductCandidate(
-                7004L, "Капуста білокачанна свіжа", new BigDecimal("29.00"),
-                true, "100г", true, 40.0
-        );
-        Optional<PriceMatch> cabbageMatch = matcher.matchBestCandidate(cabbage, List.of(sauerkraut, freshCabbage));
-        assertThat(cabbageMatch).isPresent();
-        assertThat(cabbageMatch.get().candidate().externalId()).isEqualTo(7004L);
-
-        // If our own product IS sauerkraut, "квашен" must be allowed
         Product sauerkrautProduct = Product.builder()
                 .id(99L).name("Капуста квашена").packageSizeG(500)
                 .priceUah(new BigDecimal("35.00")).unitWeightG(1).build();
-        assertThat(matcher.matchBestCandidate(sauerkrautProduct, List.of(sauerkraut))).isPresent();
+        assertThat(matcher.matchOffers(sauerkrautProduct,
+                List.of(item(7003L, "Капуста квашена з морквою 500г", "32.00", false, "500г")), 5)).hasSize(1);
 
         Product hake = Product.builder()
                 .id(5L).name("Філе хека заморожене").silpoSearchQuery("Хек філе").packageSizeG(500)
                 .priceUah(new BigDecimal("119.00")).unitWeightG(1).build();
-
-        SilpoProductCandidate breadedHake = new SilpoProductCandidate(
-                7005L, "Філе хека в паніровці заморожене 500г", new BigDecimal("99.00"),
-                false, "500г", true, 10.0
-        );
-        SilpoProductCandidate plainHake = new SilpoProductCandidate(
-                7006L, "Філе хека свіжоморожене 500г", new BigDecimal("129.00"),
-                false, "500г", true, 10.0
-        );
-        Optional<PriceMatch> hakeMatch = matcher.matchBestCandidate(hake, List.of(breadedHake, plainHake));
-        assertThat(hakeMatch).isPresent();
-        assertThat(hakeMatch.get().candidate().externalId()).isEqualTo(7006L);
-
-        // Sweet pepper & canned beans keep their own roots ("солодк", "консерв")
-        Product sweetPepper = Product.builder()
-                .id(27L).name("Перець солодкий").packageSizeG(150)
-                .priceUah(new BigDecimal("23.97")).unitWeightG(1).build();
-        SilpoProductCandidate pepperCandidate = new SilpoProductCandidate(
-                7007L, "Перець солодкий червоний ваговий", new BigDecimal("159.00"),
-                true, "100г", true, 10.0
-        );
-        assertThat(matcher.matchBestCandidate(sweetPepper, List.of(pepperCandidate))).isPresent();
+        assertThat(matcher.matchOffers(hake, List.of(
+                item(7005L, "Філе хека в паніровці заморожене 500г", "99.00", false, "500г"),
+                item(7006L, "Філе хека свіжоморожене 500г", "129.00", false, "500г")
+        ), 5)).extracting(o -> o.candidate().externalId()).containsExactly(7006L);
     }
 
     @Test
-    @DisplayName("Selects cheapest promotional brand after normalizing price per 100g/100ml")
-    void selectsCheapestPromotionalBrandByScaledPrice() {
+    @DisplayName("Offers sorted by price per kg, duplicates (same size and price) removed, limited")
+    void sortsDedupsAndLimits() {
         Product milk = Product.builder()
                 .id(9L).name("Молоко 2.5%").packageSizeG(900)
                 .priceUah(new BigDecimal("48.90")).displayUnit("мл").unitWeightG(1).build();
 
-        SilpoProductCandidate regularBrandB = new SilpoProductCandidate(
-                8001L, "Молоко пастеризоване 2.5% ТМ Ферма", new BigDecimal("60.00"),
-                false, "900мл", true, 20.0
-        );
-        SilpoProductCandidate promoBrandA = new SilpoProductCandidate(
-                8002L, "Молоко пастеризоване 2.5% ТМ Яготинське", new BigDecimal("40.00"),
-                false, "0.9л", true, 15.0
-        );
-        SilpoProductCandidate biggerPack = new SilpoProductCandidate(
-                8003L, "Молоко пастеризоване 2.5% ТМ Галичина", new BigDecimal("55.00"),
-                false, "1л", true, 12.0
-        );
-        // Scaled to 900ml: Brand B = 60.00, Bigger pack = 49.50, Promo Brand A = 40.00 -> Promo Brand A wins
-        Optional<PriceMatch> match = matcher.matchBestCandidate(milk, List.of(regularBrandB, biggerPack, promoBrandA));
+        List<OfferMatch> offers = matcher.matchOffers(milk, List.of(
+                item(8001L, "Молоко пастеризоване 2.5% ТМ Ферма", "60.00", false, "900мл"),
+                item(8002L, "Молоко пастеризоване 2.5% ТМ Яготинське", "40.00", false, "0.9л"),
+                item(8004L, "Молоко пастеризоване 2.5% ТМ Інше", "40.00", false, "900 мл"),
+                item(8003L, "Молоко пастеризоване 2.5% ТМ Галичина", "55.00", false, "1л")
+        ), 2);
 
-        assertThat(match).isPresent();
-        assertThat(match.get().candidate().externalId()).isEqualTo(8002L);
-        assertThat(match.get().scaledPriceUah()).isEqualByComparingTo("40.00");
+        assertThat(offers).extracting(o -> o.candidate().externalId()).containsExactly(8002L, 8003L);
     }
 
     @Test
-    @DisplayName("Prioritizes weighted=true candidates when product.isWeighted() is true, scaling to 50g step")
-    void prioritizesWeightedTrueForFreshProduce() {
+    @DisplayName("Old price is kept only when it is higher than the current price (promo)")
+    void keepsOldPriceForPromo() {
+        Product milk = Product.builder()
+                .id(9L).name("Молоко 2.5%").packageSizeG(900)
+                .priceUah(new BigDecimal("48.90")).displayUnit("мл").unitWeightG(1).build();
+
+        List<OfferMatch> offers = matcher.matchOffers(milk, List.of(
+                new SilpoProductCandidate(8101L, "Молоко 2,5% Галичина", new BigDecimal("55.99"), false, "870г", true, 5.0, new BigDecimal("69.99")),
+                new SilpoProductCandidate(8102L, "Молоко 2,5% Ферма", new BigDecimal("74.99"), false, "840г", true, 5.0, new BigDecimal("74.99"))
+        ), 5);
+
+        assertThat(offers.get(0).oldPriceUah()).isEqualByComparingTo("69.99");
+        assertThat(offers.get(1).oldPriceUah()).isNull();
+    }
+
+    @Test
+    @DisplayName("Weighted produce: weighted items preferred, priced per 50 g step")
+    void prefersWeightedForFreshProduce() {
         Product apples = Product.builder()
                 .id(30L).name("Яблука Голден").packageSizeG(50)
                 .priceUah(new BigDecimal("2.00")).displayUnit("г").unitWeightG(1).isWeighted(true).build();
 
-        SilpoProductCandidate packagedCheaper = new SilpoProductCandidate(
-                9001L, "Яблука Голден фасовані в пакеті 1кг", new BigDecimal("35.00"),
-                false, "1кг", true, 10.0
-        );
-        SilpoProductCandidate freshWeighted = new SilpoProductCandidate(
-                9002L, "Яблука Голден вагові", new BigDecimal("42.00"),
-                true, "100г", true, 50.0
-        );
-        SilpoProductCandidate freshWeightedExpensive = new SilpoProductCandidate(
-                9003L, "Яблука Голден преміум вагові", new BigDecimal("59.00"),
-                true, "100г", true, 20.0
-        );
+        List<OfferMatch> offers = matcher.matchOffers(apples, List.of(
+                item(9001L, "Яблука Голден фасовані в пакеті 1кг", "35.00", false, "1кг"),
+                item(9003L, "Яблука Голден преміум вагові", "59.00", true, "100г"),
+                item(9002L, "Яблука Голден вагові", "42.00", true, "100г")
+        ), 5);
 
-        Optional<PriceMatch> match = matcher.matchBestCandidate(
-                apples, List.of(packagedCheaper, freshWeightedExpensive, freshWeighted)
-        );
-
-        assertThat(match).isPresent();
-        assertThat(match.get().candidate().externalId()).isEqualTo(9002L);
-        // 42.00 * 50 / 1000 = 2.10 per 50g step
-        assertThat(match.get().scaledPriceUah()).isEqualByComparingTo("2.10");
-
-        // When product.isWeighted() is false, cheapest candidate wins even if non-weighted
-        Product packagedProduct = Product.builder()
-                .id(30L).name("Яблука Голден").packageSizeG(50)
-                .priceUah(new BigDecimal("2.00")).displayUnit("г").unitWeightG(1).isWeighted(false).build();
-        Optional<PriceMatch> nonWeightedMatch = matcher.matchBestCandidate(
-                packagedProduct, List.of(packagedCheaper, freshWeighted)
-        );
-        assertThat(nonWeightedMatch).isPresent();
-        assertThat(nonWeightedMatch.get().candidate().externalId()).isEqualTo(9001L);
+        assertThat(offers).extracting(o -> o.candidate().externalId()).containsExactly(9002L, 9003L);
+        // 42.00 * 50 / 1000 = 2.10 per 50 g step
+        assertThat(offers.get(0).priceUah()).isEqualByComparingTo("2.10");
+        assertThat(offers.get(0).packageSizeG()).isEqualTo(50);
     }
 
     @Test
-    @DisplayName("Fillet cut rule rejects turkey drumsticks, mince, steaks, and thigh fillet even if cheaper")
-    void filletCutRuleRejectsNonFilletCutsAndOffal() {
+    @DisplayName("Fillet cut rule rejects drumsticks, mince, steaks and thigh fillet")
+    void filletCutRule() {
         Product turkeyFillet = Product.builder()
                 .id(2L).name("Філе індички охолоджене").packageSizeG(600)
                 .priceUah(new BigDecimal("149.00")).displayUnit("г").unitWeightG(1).isWeighted(false).build();
 
-        SilpoProductCandidate drumstick = new SilpoProductCandidate(
-                9101L, "Гомілка індички охолоджена", new BigDecimal("110.00"),
-                true, "100г", true, 30.0
-        );
-        SilpoProductCandidate mince = new SilpoProductCandidate(
-                9102L, "Фарш індички охолоджений 500г", new BigDecimal("95.00"),
-                false, "500г", true, 20.0
-        );
-        SilpoProductCandidate thighFillet = new SilpoProductCandidate(
-                9103L, "Філе стегна індички охолоджене", new BigDecimal("199.00"),
-                true, "100г", true, 15.0
-        );
-        SilpoProductCandidate steak = new SilpoProductCandidate(
-                9104L, "Стейк з філе індички 500г", new BigDecimal("115.00"),
-                false, "500г", true, 10.0
-        );
-        SilpoProductCandidate trueFillet = new SilpoProductCandidate(
-                9105L, "Філе індички охолоджене вагове", new BigDecimal("269.00"),
-                true, "100г", true, 18.0
-        );
+        SilpoProductCandidate drumstick = item(9101L, "Гомілка індички охолоджена", "110.00", true, "100г");
+        SilpoProductCandidate mince = item(9102L, "Фарш індички охолоджений 500г", "95.00", false, "500г");
+        SilpoProductCandidate thighFillet = item(9103L, "Філе стегна індички охолоджене", "199.00", true, "100г");
+        SilpoProductCandidate steak = item(9104L, "Стейк з філе індички 500г", "115.00", false, "500г");
+        SilpoProductCandidate trueFillet = item(9105L, "Філе індички охолоджене вагове", "269.00", true, "100г");
 
-        Optional<PriceMatch> match = matcher.matchBestCandidate(
-                turkeyFillet, List.of(drumstick, mince, thighFillet, steak, trueFillet)
-        );
+        assertThat(matcher.matchOffers(turkeyFillet, List.of(drumstick, mince, thighFillet, steak, trueFillet), 5))
+                .extracting(o -> o.candidate().externalId()).containsExactly(9105L);
+        assertThat(matcher.matchOffers(turkeyFillet, List.of(drumstick, mince), 5)).isEmpty();
+    }
 
-        assertThat(match).isPresent();
-        assertThat(match.get().candidate().externalId()).isEqualTo(9105L);
-        // 269.00 * 600 / 1000 = 161.40
-        assertThat(match.get().scaledPriceUah()).isEqualByComparingTo("161.40");
+    @Test
+    @DisplayName("Multipack displayRatio: quantity x unit weight")
+    void multipackRatio() {
+        OptionalDouble g = matcher.parseDisplayRatioGrams("5*80г", 1);
+        assertThat(g).hasValue(400.0);
+        assertThat(matcher.parseDisplayRatioGrams("10 шт", 60)).hasValue(600.0);
+    }
 
-        // If only drumstick/mince exist, must return empty instead of matching wrong cut
-        assertThat(matcher.matchBestCandidate(turkeyFillet, List.of(drumstick, mince))).isEmpty();
+    @Test
+    @DisplayName("Real-world mismatches: other meat, other fish, salted/stewed/smoked items are not offers")
+    void rejectsRealWorldMismatches() {
+        Product chicken = Product.builder()
+                .id(1L).name("Куряче філе охолоджене").packageSizeG(700)
+                .priceUah(new BigDecimal("139.00")).unitWeightG(1).build();
+        assertThat(matcher.matchOffers(chicken, List.of(
+                item(1L, "Філе куряче «Епікур» охолоджене, малий лоток", "229.00", true, "100г"),
+                item(2L, "Індиче філе охолоджене", "377.50", true, "100г"),
+                item(3L, "Філе Прилуцький птахокомбінат куряче в/к в/ґ", "499.00", true, "100г")
+        ), 5)).extracting(o -> o.candidate().externalId()).containsExactly(1L);
+
+        Product salmon = Product.builder()
+                .id(4L).name("Філе лосося охолоджене").packageSizeG(300)
+                .priceUah(new BigDecimal("249.00")).unitWeightG(1).build();
+        assertThat(matcher.matchOffers(salmon, List.of(
+                item(11L, "Філе куряче «Епікур» охолоджене, малий лоток", "229.00", true, "100г"),
+                item(12L, "Лосось Norven, філе, порції, свіжоморожений", "759.00", false, "450г"),
+                item(13L, "Сьомга Norven філе-шматок слабосолена", "269.25", false, "130г")
+        ), 5)).extracting(o -> o.candidate().externalId()).containsExactly(12L);
+
+        Product tuna = Product.builder()
+                .id(37L).name("Тунець у власному соку").packageSizeG(160)
+                .priceUah(new BigDecimal("120.00")).unitWeightG(1).build();
+        assertThat(matcher.matchOffers(tuna, List.of(
+                item(21L, "М'ясо курей «Алан» у власному соку з/б", "199.00", false, "525г"),
+                item(22L, "Тунець Сільпо смугастий у власному соку", "324.00", false, "240г")
+        ), 5)).extracting(o -> o.candidate().externalId()).containsExactly(22L);
+
+        Product broccoli = Product.builder()
+                .id(21L).name("Броколі заморожена").packageSizeG(400)
+                .priceUah(new BigDecimal("64.90")).unitWeightG(1).build();
+        assertThat(matcher.matchOffers(broccoli, List.of(
+                item(51L, "Капуста броколі «Премія»® заморожена", "65.99", false, "400г"),
+                item(52L, "Суміш овочева «Премія»® Мікс з Броколі заморожена", "67.99", false, "400г")
+        ), 5)).extracting(o -> o.candidate().externalId()).containsExactly(51L);
+
+        Product tomatoes = Product.builder()
+                .id(22L).name("Помідори свіжі").packageSizeG(50).priceUah(new BigDecimal("6.00"))
+                .unitWeightG(1).isWeighted(true).build();
+        assertThat(matcher.matchOffers(tomatoes,
+                List.of(item(31L, "Помідор слабосолений", "169.20", true, "100г")), 5)).isEmpty();
+
+        Product beef = Product.builder()
+                .id(3L).name("Яловичина нежирна (м'якоть)").packageSizeG(500)
+                .priceUah(new BigDecimal("165.00")).unitWeightG(1).build();
+        assertThat(matcher.matchOffers(beef, List.of(
+                item(41L, "Яловичина «Родинний смак» тушкована ж/б", "184.00", false, "525г"),
+                item(42L, "Шинка «Глобино» соковита з яловичини к/в в/ґ", "99.90", true, "100г")
+        ), 5)).isEmpty();
     }
 }

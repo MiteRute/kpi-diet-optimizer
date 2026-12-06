@@ -11,10 +11,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Pure helper for matching Silpo MCP product candidates to internal {@link Product} entries,
- * filtering out processed/unrelated modifiers, prioritizing fresh weighted produce,
- * scaling prices to {@code product.packageSizeG}, enforcing a sanity-guard,
- * and picking the lowest scaled price (to catch promos across brands).
+ * Pure helper for matching Silpo MCP product candidates to internal {@link Product} entries:
+ * filters out processed/unrelated modifiers, prioritizes fresh weighted produce, keeps the real
+ * package size and price of every item, guards against wrong matches by price per kg (x4 vs catalog)
+ * and returns several offers sorted by price per kg (to catch promos across brands and sizes).
  */
 @Slf4j
 @Component
@@ -39,8 +39,36 @@ public class SilpoPriceMatcher {
             "чіпс",
             "пюре",
             "консерв",
-            "салат"
+            "салат",
+            // готові або оброблені продукти, які не замінюють сирий інгредієнт (виявлено на реальних відповідях)
+            "солен",
+            "солон",
+            "смажен",
+            "варен",
+            "тушкован",
+            "шинк",
+            "мітбол",
+            "корейськ",
+            "хумус",
+            "суміш",
+            "мікс",
+            "в/к",
+            "к/в",
+            "с/в",
+            "х/к",
+            "г/к"
     );
+
+    /**
+     * Описові слова запиту («охолоджене», «свіжий», «мита»…) не визначають товар,
+     * тому не враховуються в релевантності.
+     */
+    private static final List<String> DESCRIPTOR_ROOTS = List.of(
+            "охолодж", "заморож", "свіж", "мит", "відбірн", "нежирн", "сирий", "сира", "сире"
+    );
+
+    /** Частка від найкращої релевантності, нижче якої пропозиція відкидається. */
+    static final double RELATIVE_RELEVANCE = 0.75;
 
     private static final String FILLET_ROOT = "філе";
 
@@ -71,85 +99,120 @@ public class SilpoPriceMatcher {
             "(?iu)(\\d+(?:[.,]\\d+)?)\\s*(кг|kg|гр|г|g|мл|ml|л|l|шт|pcs)(?![a-zа-яіїєґ])"
     );
 
-    private static final Pattern TOKEN_SPLIT_PATTERN = Pattern.compile("[^\\p{L}\\p{Nd}]+");
+    private static final Pattern MULTIPACK_PATTERN = Pattern.compile("(?iu)^\\s*(\\d{1,3})\\s*[*xх×]\\s*(?=\\d)");
 
-    public record PriceMatch(
+    /** Апостроф усередині слова («м'якоть», «в'ялений») — частина слова. */
+    private static final Pattern TOKEN_SPLIT_PATTERN = Pattern.compile("[^\\p{L}\\p{Nd}']+");
+
+    /**
+     * Реальна пропозиція товару для продукту: упаковка в грамах і ціна саме цієї упаковки (без перерахунку).
+     * Для вагового товару упаковка = крок продукту, ціна = ціна за кг × крок / 1000.
+     */
+    public record OfferMatch(
             SilpoProductCandidate candidate,
-            BigDecimal scaledPriceUah
+            int packageSizeG,
+            BigDecimal priceUah,
+            BigDecimal oldPriceUah,
+            boolean weighted,
+            BigDecimal pricePerKgUah
     ) {}
 
     private record ScoredCandidate(
             SilpoProductCandidate candidate,
-            BigDecimal scaledPrice,
+            int packageSizeG,
+            BigDecimal priceUah,
+            BigDecimal oldPriceUah,
+            BigDecimal pricePerKg,
             double relevance,
             int positionIndex
     ) {}
 
-    public Optional<PriceMatch> matchBestCandidate(Product product, List<SilpoProductCandidate> candidates) {
-        if (product == null || candidates == null || candidates.isEmpty()) {
-            return Optional.empty();
+    /** Крок вагового товару, якщо продукт каталогу не ваговий і Сільпо не вказав displayRatio. */
+    static final int DEFAULT_WEIGHTED_STEP_G = 100;
+
+    /**
+     * Добирає до {@code limit} реальних пропозицій для продукту: доступність, стоп-слова, правило «філе»,
+     * поріг релевантності, перевага вагових товарів, захист ×4 за ціною за кг відносно каталогу.
+     * Результат відсортовано за ціною за кг, дублікати (однакові розмір і ціна) прибрано.
+     */
+    public List<OfferMatch> matchOffers(Product product, List<SilpoProductCandidate> candidates, int limit) {
+        if (product == null || candidates == null || candidates.isEmpty() || limit <= 0) {
+            return List.of();
         }
 
         String referenceText = buildReferenceText(product);
         String referenceQuery = (product.getSilpoSearchQuery() != null && !product.getSilpoSearchQuery().isBlank())
                 ? product.getSilpoSearchQuery()
                 : product.getName();
-        Set<String> queryTokens = tokenize(referenceQuery);
+        List<String> queryTokens = coreTokens(referenceQuery);
+        BigDecimal catalogPerKg = catalogPricePerKg(product);
 
         List<ScoredCandidate> validCandidates = new ArrayList<>();
-        int sanityRejectedCount = 0;
-
         for (int i = 0; i < candidates.size(); i++) {
             SilpoProductCandidate candidate = candidates.get(i);
-            if (!isUsableCandidate(candidate)) {
-                continue;
-            }
-            if (hasDisallowedStopWord(referenceText, candidate.title())) {
-                continue;
-            }
-            if (!matchesFilletCutRule(referenceText, candidate.title())) {
+            if (!isUsableCandidate(candidate)
+                    || hasDisallowedStopWord(referenceText, candidate.title())
+                    || !matchesFilletCutRule(referenceText, candidate.title())) {
                 continue;
             }
 
-            BigDecimal scaledPrice = calculateScaledPrice(product, candidate);
-            if (scaledPrice == null || scaledPrice.compareTo(BigDecimal.ZERO) <= 0) {
+            int sizeG;
+            BigDecimal price;
+            BigDecimal oldPrice = null;
+            if (candidate.weighted()) {
+                // Ціна вагового товару в Сільпо — за кг; пропозиція = один крок продукту
+                sizeG = weightedStepG(product, candidate);
+                price = candidate.price().multiply(BigDecimal.valueOf(sizeG)).divide(THOUSAND, 2, RoundingMode.HALF_UP);
+                if (candidate.oldPrice() != null) {
+                    oldPrice = candidate.oldPrice().multiply(BigDecimal.valueOf(sizeG)).divide(THOUSAND, 2, RoundingMode.HALF_UP);
+                }
+            } else {
+                OptionalDouble grams = packageGrams(candidate, product.getUnitWeightG());
+                if (grams.isEmpty() || Math.round(grams.getAsDouble()) <= 0) {
+                    // Без розміру упаковку неможливо оптимізувати
+                    log.debug("Skipping Silpo item without package size for product [id={}]: '{}' (ratio='{}')",
+                            product.getId(), candidate.title(), candidate.displayRatio());
+                    continue;
+                }
+                sizeG = (int) Math.round(grams.getAsDouble());
+                price = candidate.price().setScale(2, RoundingMode.HALF_UP);
+                oldPrice = candidate.oldPrice() != null ? candidate.oldPrice().setScale(2, RoundingMode.HALF_UP) : null;
+            }
+            if (price.compareTo(BigDecimal.ZERO) <= 0) {
+                continue;
+            }
+            if (oldPrice != null && oldPrice.compareTo(price) <= 0) {
+                oldPrice = null;
+            }
+
+            BigDecimal perKg = price.multiply(THOUSAND).divide(BigDecimal.valueOf(sizeG), 2, RoundingMode.HALF_UP);
+            if (!isWithinSanityBounds(catalogPerKg, perKg)) {
+                log.warn("Skipping Silpo item for product [id={}, name='{}'] due to sanity-guard (> {}x per kg): " +
+                                "catalog={} UAH/kg, offer={} UAH/kg ('{}', {} g, {} UAH)",
+                        product.getId(), product.getName(), MAX_PRICE_RATIO, catalogPerKg, perKg,
+                        candidate.title(), sizeG, price);
                 continue;
             }
 
-            if (!isWithinSanityBounds(product.getPriceUah(), scaledPrice)) {
-                sanityRejectedCount++;
-                log.warn(
-                        "Skipping Silpo candidate for product [id={}, name='{}'] due to sanity-guard (> {}x deviation): " +
-                                "oldPrice={} UAH, scaledPrice={} UAH (candidate: id={}, title='{}', rawPrice={}, weighted={}, displayRatio='{}')",
-                        product.getId(), product.getName(), MAX_PRICE_RATIO,
-                        product.getPriceUah(), scaledPrice,
-                        candidate.externalId(), candidate.title(), candidate.price(),
-                        candidate.weighted(), candidate.displayRatio()
-                );
+            Set<String> titleTokens = tokenize(candidate.title());
+            if (!queryTokens.isEmpty() && tokenMatch(queryTokens.get(0), titleTokens) == 0.0) {
+                // Головне (перше) слово запиту має бути в назві: «Тунець…» не замінюється «М'ясом курей…»
                 continue;
             }
-
-            double relevance = computeTitleRelevance(queryTokens, tokenize(candidate.title()));
-            validCandidates.add(new ScoredCandidate(candidate, scaledPrice, relevance, i));
+            double relevance = computeTitleRelevance(queryTokens, titleTokens);
+            validCandidates.add(new ScoredCandidate(candidate, sizeG, price, oldPrice, perKg, relevance, i));
         }
 
         if (validCandidates.isEmpty()) {
-            if (sanityRejectedCount > 0) {
-                log.warn("No Silpo candidates passed sanity-guard for product [id={}, name='{}']",
-                        product.getId(), product.getName());
-            }
-            return Optional.empty();
+            return List.of();
         }
 
         // Keep candidates that are relevant to the product query so unrelated cheap items cannot win
-        double maxRelevance = validCandidates.stream()
-                .mapToDouble(ScoredCandidate::relevance)
-                .max()
-                .orElse(0.0);
-
+        double maxRelevance = validCandidates.stream().mapToDouble(ScoredCandidate::relevance).max().orElse(0.0);
         List<ScoredCandidate> pool = validCandidates;
         if (maxRelevance > 0.0) {
-            double minRelevance = Math.max(0.25, maxRelevance * 0.5);
+            // Кілька пропозицій на продукт: лишаємо лише близькі до найкращого збігу
+            double minRelevance = Math.max(0.25, maxRelevance * RELATIVE_RELEVANCE);
             List<ScoredCandidate> relevant = validCandidates.stream()
                     .filter(sc -> sc.relevance() >= minRelevance)
                     .toList();
@@ -160,27 +223,75 @@ public class SilpoPriceMatcher {
 
         // Prioritize fresh weighted produce (weighted == true) when applicable and available
         if (shouldPreferFreshWeighted(product)) {
-            List<ScoredCandidate> weightedPool = pool.stream()
-                    .filter(sc -> sc.candidate().weighted())
-                    .toList();
+            List<ScoredCandidate> weightedPool = pool.stream().filter(sc -> sc.candidate().weighted()).toList();
             if (!weightedPool.isEmpty()) {
                 pool = weightedPool;
             }
         }
 
-        // Pick the cheapest scaled price (catches promos across brands), breaking ties by relevance then rank
-        ScoredCandidate winner = pool.stream()
-                .min(Comparator
-                        .comparing(ScoredCandidate::scaledPrice)
+        List<ScoredCandidate> sorted = pool.stream()
+                .sorted(Comparator.comparing(ScoredCandidate::pricePerKg)
                         .thenComparing(Comparator.comparingDouble(ScoredCandidate::relevance).reversed())
                         .thenComparingInt(ScoredCandidate::positionIndex))
-                .orElse(null);
+                .toList();
 
-        if (winner == null) {
-            return Optional.empty();
+        List<OfferMatch> result = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (ScoredCandidate sc : sorted) {
+            if (!seen.add(sc.packageSizeG() + "|" + sc.priceUah().toPlainString())) {
+                continue;
+            }
+            result.add(new OfferMatch(sc.candidate(), sc.packageSizeG(), sc.priceUah(), sc.oldPriceUah(),
+                    sc.candidate().weighted(), sc.pricePerKg()));
+            if (result.size() >= limit) {
+                break;
+            }
         }
+        return result;
+    }
 
-        return Optional.of(new PriceMatch(winner.candidate(), winner.scaledPrice()));
+    /** Ціна резервної пропозиції каталогу за кг (опора захисту ×4). */
+    public BigDecimal catalogPricePerKg(Product product) {
+        if (product == null || product.getPriceUah() == null
+                || product.getPackageSizeG() == null || product.getPackageSizeG() <= 0) {
+            return null;
+        }
+        return product.getPriceUah().multiply(THOUSAND)
+                .divide(BigDecimal.valueOf(product.getPackageSizeG()), 2, RoundingMode.HALF_UP);
+    }
+
+    /** Крок вагового товару: крок продукту, якщо він ваговий, інакше displayRatio Сільпо (зазвичай 100 г). */
+    int weightedStepG(Product product, SilpoProductCandidate candidate) {
+        if (product.isWeighted() && product.getPackageSizeG() != null && product.getPackageSizeG() > 0) {
+            return product.getPackageSizeG();
+        }
+        OptionalDouble ratio = parseDisplayRatioGrams(candidate.displayRatio(), product.getUnitWeightG());
+        if (ratio.isPresent() && ratio.getAsDouble() >= 1.0) {
+            return (int) Math.round(ratio.getAsDouble());
+        }
+        return DEFAULT_WEIGHTED_STEP_G;
+    }
+
+    /** Вага фасованого товару: з displayRatio, інакше з назви («Гречка 800 г», «0,9 кг»). */
+    public OptionalDouble packageGrams(SilpoProductCandidate candidate, Integer unitWeightG) {
+        OptionalDouble fromRatio = parseDisplayRatioGrams(candidate.displayRatio(), unitWeightG);
+        if (fromRatio.isPresent()) {
+            return fromRatio;
+        }
+        return parseTitleGrams(candidate.title(), unitWeightG);
+    }
+
+    /** Остання згадка ваги в назві товару (вага зазвичай наприкінці назви). */
+    public OptionalDouble parseTitleGrams(String title, Integer unitWeightG) {
+        if (title == null || title.isBlank()) {
+            return OptionalDouble.empty();
+        }
+        Matcher m = DISPLAY_RATIO_PATTERN.matcher(title);
+        int lastStart = -1;
+        while (m.find()) {
+            lastStart = m.start();
+        }
+        return lastStart < 0 ? OptionalDouble.empty() : parseDisplayRatioGrams(title.substring(lastStart), unitWeightG);
     }
 
     public boolean isUsableCandidate(SilpoProductCandidate candidate) {
@@ -227,36 +338,17 @@ public class SilpoPriceMatcher {
         return product != null && product.isWeighted();
     }
 
-    public BigDecimal calculateScaledPrice(Product product, SilpoProductCandidate candidate) {
-        if (product == null || candidate == null || candidate.price() == null) {
-            return null;
-        }
-        Integer targetGrams = product.getPackageSizeG();
-        if (targetGrams == null || targetGrams <= 0) {
-            return candidate.price().setScale(2, RoundingMode.HALF_UP);
-        }
-
-        BigDecimal rawPrice = candidate.price();
-        BigDecimal targetBd = BigDecimal.valueOf(targetGrams);
-
-        if (candidate.weighted()) {
-            return rawPrice.multiply(targetBd)
-                    .divide(THOUSAND, 2, RoundingMode.HALF_UP);
-        }
-
-        OptionalDouble parsedGrams = parseDisplayRatioGrams(candidate.displayRatio(), product.getUnitWeightG());
-        if (parsedGrams.isPresent() && parsedGrams.getAsDouble() > 0.0) {
-            BigDecimal pkgGramsBd = BigDecimal.valueOf(parsedGrams.getAsDouble());
-            return rawPrice.multiply(targetBd)
-                    .divide(pkgGramsBd, 2, RoundingMode.HALF_UP);
-        }
-
-        return rawPrice.setScale(2, RoundingMode.HALF_UP);
-    }
-
     public OptionalDouble parseDisplayRatioGrams(String displayRatio, Integer unitWeightG) {
         if (displayRatio == null || displayRatio.isBlank()) {
             return OptionalDouble.empty();
+        }
+
+        // Мультипак «5*80г» / «4 x 100 г»: кількість × вага однієї штуки
+        int multiplier = 1;
+        Matcher multi = MULTIPACK_PATTERN.matcher(displayRatio);
+        if (multi.find()) {
+            multiplier = Integer.parseInt(multi.group(1));
+            displayRatio = displayRatio.substring(multi.end());
         }
 
         Matcher matcher = DISPLAY_RATIO_PATTERN.matcher(displayRatio);
@@ -275,7 +367,7 @@ public class SilpoPriceMatcher {
         }
 
         String unit = matcher.group(2).toLowerCase(Locale.ROOT);
-        return switch (unit) {
+        OptionalDouble grams = switch (unit) {
             case "кг", "kg", "л", "l" -> OptionalDouble.of(amount * 1000.0);
             case "г", "гр", "g", "мл", "ml" -> OptionalDouble.of(amount);
             case "шт", "pcs" -> {
@@ -286,6 +378,7 @@ public class SilpoPriceMatcher {
             }
             default -> OptionalDouble.empty();
         };
+        return grams.isPresent() ? OptionalDouble.of(grams.getAsDouble() * multiplier) : grams;
     }
 
     public boolean isWithinSanityBounds(BigDecimal oldPrice, BigDecimal newPrice) {
@@ -300,19 +393,37 @@ public class SilpoPriceMatcher {
         return notTooHigh && notTooLow;
     }
 
-    private double computeTitleRelevance(Set<String> queryTokens, Set<String> titleTokens) {
+    private double computeTitleRelevance(List<String> queryTokens, Set<String> titleTokens) {
         if (queryTokens.isEmpty() || titleTokens.isEmpty()) {
             return 0.0;
         }
         double matched = 0.0;
         for (String qToken : queryTokens) {
-            if (titleTokens.contains(qToken)) {
-                matched += 1.0;
-            } else if (qToken.length() >= 4 && hasStemMatch(qToken, titleTokens)) {
-                matched += 0.75;
-            }
+            matched += tokenMatch(qToken, titleTokens);
         }
         return matched / queryTokens.size();
+    }
+
+    private double tokenMatch(String qToken, Set<String> titleTokens) {
+        if (titleTokens.contains(qToken)) {
+            return 1.0;
+        }
+        return qToken.length() >= 3 && hasStemMatch(qToken, titleTokens) ? 0.75 : 0.0;
+    }
+
+    /** Значущі слова запиту: без описових слів і без чисел («2.5%», «10 шт»). */
+    private List<String> coreTokens(String query) {
+        List<String> result = new ArrayList<>();
+        for (String token : tokenize(query)) {
+            if (token.chars().anyMatch(Character::isDigit) || "шт".equals(token)) {
+                continue;
+            }
+            if (DESCRIPTOR_ROOTS.stream().anyMatch(token::startsWith)) {
+                continue;
+            }
+            result.add(token);
+        }
+        return result;
     }
 
     private boolean hasStemMatch(String qToken, Set<String> titleTokens) {
@@ -347,7 +458,8 @@ public class SilpoPriceMatcher {
             return Set.of();
         }
         Set<String> tokens = new LinkedHashSet<>();
-        for (String part : TOKEN_SPLIT_PATTERN.split(normalizeText(text))) {
+        for (String raw : TOKEN_SPLIT_PATTERN.split(normalizeText(text))) {
+            String part = raw.replaceAll("^'+|'+$", "");
             if (part.length() >= 2) {
                 tokens.add(part);
             }

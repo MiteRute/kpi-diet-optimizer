@@ -16,7 +16,8 @@ import com.dietoptimizer.optimization.DietOptimizationResult.SelectedMeal;
 import com.dietoptimizer.optimization.DietOptimizationSolver;
 import com.dietoptimizer.optimization.NutritionCalculator;
 import com.dietoptimizer.price.PriceProvider;
-import com.dietoptimizer.price.PriceProvider.PriceRefreshResult;
+import com.dietoptimizer.price.ProductOfferSyncService;
+import com.dietoptimizer.price.ProductOfferSyncService.OfferSyncResult;
 import com.dietoptimizer.repository.*;
 import com.dietoptimizer.service.CatalogService.MacroTotals;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -74,6 +75,8 @@ public class MealPlanService {
     private final PriceProvider priceProvider;
     private final CatalogService catalogService;
     private final ObjectMapper objectMapper;
+    private final ProductOfferRepository productOfferRepository;
+    private final ProductOfferSyncService offerSyncService;
 
     @Transactional
     public MealPlanResponse generatePlan(Long userId, LocalDate requestedStartDate) {
@@ -468,8 +471,7 @@ public class MealPlanService {
                 .distinct()
                 .toList();
 
-        PriceRefreshResult refreshResult = priceProvider.refreshPrices(cartProducts);
-        productRepository.saveAll(refreshResult.updatedProducts());
+        OfferSyncResult refreshResult = offerSyncService.syncOffers(cartProducts);
 
         BigDecimal newTotal = BigDecimal.ZERO;
         boolean hasStaleItems = false;
@@ -514,7 +516,7 @@ public class MealPlanService {
                     newTotal, maxBudget, newTotal.subtract(maxBudget).setScale(2, RoundingMode.HALF_UP)
             );
             warnings.add(new PlanWarningDto("BUDGET_EXCEEDED", warningMessage, null, null, null));
-        } else if (refreshResult.usedFallbackSnapshot() && hasStaleItems) {
+        } else if (refreshResult.usedFallback() && hasStaleItems) {
             warningMessage = "Джерело актуальних цін тимчасово недоступне; локальний знімок містить ціни старіші за 7 днів.";
         }
 
@@ -533,7 +535,7 @@ public class MealPlanService {
                 newTotal.subtract(previousTotal).setScale(2, RoundingMode.HALF_UP),
                 maxBudget,
                 exceedsBudget,
-                refreshResult.usedFallbackSnapshot(),
+                refreshResult.usedFallback(),
                 warningMessage,
                 cartResponses
         );

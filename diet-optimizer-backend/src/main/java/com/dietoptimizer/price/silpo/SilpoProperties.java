@@ -30,4 +30,13 @@ public class SilpoProperties {
     private int batchSize = 30;
 
     private int searchLimit = 10;
+
+    /** Скільки реальних пропозицій Сільпо зберігати на продукт. */
+    private int offersPerProduct = 5;
+
+    /** Пропозиції старші за цей вік синхронізуються перед генерацією плану. */
+    private long offersMaxAgeHours = 24;
+
+    /** Загальний ліміт часу синхронізації перед генерацією плану, с; далі — збережені пропозиції або резерв. */
+    private long planSyncBudgetSeconds = 18;
 }

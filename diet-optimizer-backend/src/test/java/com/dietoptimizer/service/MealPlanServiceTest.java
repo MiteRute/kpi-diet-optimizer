@@ -15,6 +15,7 @@ import com.dietoptimizer.optimization.DietOptimizationResult.SelectedMeal;
 import com.dietoptimizer.optimization.DietOptimizationSolver;
 import com.dietoptimizer.optimization.NutritionCalculator;
 import com.dietoptimizer.price.PriceProvider;
+import com.dietoptimizer.price.ProductOfferSyncService;
 import com.dietoptimizer.repository.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -48,6 +49,8 @@ class MealPlanServiceTest {
     @Mock private UserRepository userRepository;
     @Mock private DietOptimizationSolver solver;
     @Mock private PriceProvider priceProvider;
+    @Mock private ProductOfferRepository productOfferRepository;
+    @Mock private ProductOfferSyncService offerSyncService;
 
     private CatalogService catalogService;
     private MealPlanService mealPlanService;
@@ -73,7 +76,9 @@ class MealPlanServiceTest {
                 solver,
                 priceProvider,
                 catalogService,
-                new ObjectMapper()
+                new ObjectMapper(),
+                productOfferRepository,
+                offerSyncService
         );
 
         user = User.builder().id(1L).email("test@kpi.ua").passwordHash("hash").build();

@@ -657,6 +657,8 @@ public class SilpoMcpClient {
             String displayRatio = extractTextField(p, "displayRatio", "ratio", "weight", "unit");
             boolean available = extractBooleanField(p, true, "available", "isAvailable", "inStock");
             double stock = extractDoubleField(p, available ? 1.0 : 0.0, "stock", "stockQuantity", "quantity", "availableQuantity");
+            // Сільпо віддає oldPrice (ціна до акції) або null; specialPrices у реальних відповідях порожні
+            BigDecimal oldPrice = extractBigDecimalField(p, "oldPrice");
 
             list.add(new SilpoProductCandidate(
                     externalId,
@@ -665,7 +667,8 @@ public class SilpoMcpClient {
                     weighted,
                     displayRatio,
                     available,
-                    stock
+                    stock,
+                    oldPrice
             ));
         }
         return list;
