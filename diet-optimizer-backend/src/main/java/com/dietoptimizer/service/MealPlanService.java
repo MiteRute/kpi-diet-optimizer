@@ -1,5 +1,6 @@
 package com.dietoptimizer.service;
 
+import com.dietoptimizer.config.ApiException;
 import com.dietoptimizer.dto.pantry.PantryItemResponse;
 import com.dietoptimizer.dto.plan.*;
 import com.dietoptimizer.dto.plan.SwapPreviewResponse.DailyMacrosDto;
@@ -103,18 +104,46 @@ public class MealPlanService {
     private final ProductOfferRepository productOfferRepository;
     private final ProductOfferSyncService offerSyncService;
 
+    /** Код відмови: тиждень позначено «Я купив(ла)», а заміну плану явно не підтверджено. */
+    public static final String ERROR_CODE_PLAN_PURCHASED = "PLAN_PURCHASED";
+
     @Transactional
     public MealPlanResponse generatePlan(Long userId, LocalDate requestedStartDate) {
-        return generatePlan(userId, requestedStartDate, true);
+        return generatePlan(userId, requestedStartDate, false);
     }
 
     /**
-     * @param syncOffers false — не синхронізувати пропозиції (автоперерахунок у {@link #refreshCartPrices}
-     *                   щойно їх оновив; другої синхронізації в тому ж запиті не буде)
+     * @param replacePurchased true — користувач підтвердив заміну плану тижня, позначеного «Я купив(ла)»;
+     *                         без підтвердження такий тиждень не замінюється (409 {@value #ERROR_CODE_PLAN_PURCHASED})
      */
-    private MealPlanResponse generatePlan(Long userId, LocalDate requestedStartDate, boolean syncOffers) {
+    @Transactional
+    public MealPlanResponse generatePlan(Long userId, LocalDate requestedStartDate, boolean replacePurchased) {
+        return doGeneratePlan(userId, requestedStartDate, true, replacePurchased);
+    }
+
+    /**
+     * @param syncOffers false — не синхронізувати пропозиції (перерахунок після «Оновити ціни»
+     *                   іде на щойно оновлених пропозиціях)
+     */
+    private MealPlanResponse doGeneratePlan(Long userId, LocalDate requestedStartDate, boolean syncOffers,
+                                            boolean replacePurchased) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Користувача не знайдено"));
+        // Plan week is always Monday..Sunday (PlanWeek): requested date -> its Monday, no date -> default rule
+        LocalDate startDate = PlanWeek.resolveStart(requestedStartDate, LocalDate.now(PlanWeek.PLAN_ZONE));
+        if (!replacePurchased) {
+            // Перевіряємо до решателя: куплений тиждень не замінюється мовчки
+            Optional<MealPlan> purchased = mealPlanRepository.findByUserIdOrderByCreatedAtDesc(userId).stream()
+                    .filter(existing -> existing.getPurchasedAt() != null
+                            && existing.getStatus() != PlanStatus.INFEASIBLE
+                            && PlanWeek.sameWeek(existing.getStartDate(), startDate))
+                    .findFirst();
+            if (purchased.isPresent()) {
+                throw new ApiException(HttpStatus.CONFLICT, ERROR_CODE_PLAN_PURCHASED,
+                        "Тиждень позначено як куплений. Замінити план?",
+                        Map.of("planId", purchased.get().getId(), "startDate", startDate.toString()));
+            }
+        }
         NutritionProfile profile = profileRepository.findByUserId(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Спочатку необхідно налаштувати профіль харчування"));
 
@@ -137,8 +166,6 @@ public class MealPlanService {
         logSolverInput(userId, input, pantryItems.size());
 
         DietOptimizationResult result = solver.solve(input);
-        // Plan week is always Monday..Sunday (PlanWeek): requested date -> its Monday, no date -> default rule
-        LocalDate startDate = PlanWeek.resolveStart(requestedStartDate, LocalDate.now(PlanWeek.PLAN_ZONE));
 
         if (result.status() == PlanStatus.INFEASIBLE) {
             return new MealPlanResponse(
@@ -635,7 +662,8 @@ public class MealPlanService {
                     "План позначено як куплений — меню не перераховується. Зніміть позначку «Я купив(ла)».");
         }
         log.info("Replan week [plan={}] confirmed by the user", plan.getId());
-        return generatePlan(userId, plan.getStartDate(), false);
+        // Сам план не куплений (перевірено вище); інший куплений план того ж тижня однаково захищений
+        return doGeneratePlan(userId, plan.getStartDate(), false, false);
     }
 
     /** Позначка «Я купив(ла)»: після неї «Оновити ціни» лише показує поточні ціни. */

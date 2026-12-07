@@ -209,7 +209,9 @@ data class RecipeResponse(
 // ==================== Meal Plans & Cart ====================
 
 data class GeneratePlanRequest(
-    val startDate: String? = null
+    val startDate: String? = null,
+    /** true — користувач підтвердив заміну плану тижня, позначеного «Я купив(ла)». */
+    val replacePurchased: Boolean? = null
 )
 
 data class PlanWarningDto(

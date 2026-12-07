@@ -23,6 +23,11 @@ import java.io.IOException
 
 class SessionExpiredException : Exception("Сесія закінчилася. Увійдіть ще раз")
 
+/** 409 PLAN_PURCHASED: тиждень позначено «Я купив(ла)», заміну плану треба підтвердити. */
+class PlanPurchasedException(
+    message: String = "Тиждень позначено як куплений. Замінити план?"
+) : Exception(message)
+
 class EmailNotVerifiedException(
     val email: String,
     val resendCooldownSeconds: Int = 0,
@@ -229,8 +234,11 @@ class DietRepository(
         api.getRecipes(mealType, prepType, tag)
     }
 
-    suspend fun generatePlan(startDate: String? = null): Result<MealPlanResponse> = safeCall {
-        api.generatePlan(GeneratePlanRequest(startDate))
+    suspend fun generatePlan(
+        startDate: String? = null,
+        replacePurchased: Boolean = false
+    ): Result<MealPlanResponse> = safeCall {
+        api.generatePlan(GeneratePlanRequest(startDate, replacePurchased.takeIf { it }))
     }
 
     suspend fun getPlans(): Result<List<MealPlanSummaryResponse>> = safeCall { api.getPlans() }
@@ -281,6 +289,9 @@ class DietRepository(
                 return Result.failure(SessionExpiredException())
             }
             val parsed = parseBackendError(e)
+            if (e.code() == 409 && parsed?.code == "PLAN_PURCHASED") {
+                return Result.failure(PlanPurchasedException(parsed.error ?: "Тиждень позначено як куплений. Замінити план?"))
+            }
             Result.failure(Exception(formatHttpError(e, parsed)))
         } catch (_: IOException) {
             Result.failure(Exception(connectionErrorMessage()))

@@ -387,4 +387,28 @@ fun AppNavHost(viewModel: DietViewModel) {
     if (uiState.isGeneratingPlan) {
         PlanGeneratingDialog()
     }
+
+    uiState.purchasedReplaceQuestion?.let { question ->
+        AlertDialog(
+            onDismissRequest = viewModel::cancelReplacePurchasedPlan,
+            containerColor = DietColors.CardSurface,
+            title = { Text(question, style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Text(
+                    text = "Новий план замінить меню й кошик, які ви вже купили. Позначку «Я купив(ла)» буде знято.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = viewModel::confirmReplacePurchasedPlan) {
+                    Text("Замінити", color = DietColors.ErrorText, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::cancelReplacePurchasedPlan) {
+                    Text("Залишити", color = DietColors.TextSecondary)
+                }
+            }
+        )
+    }
 }

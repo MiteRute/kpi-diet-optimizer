@@ -7,6 +7,7 @@ import com.dietoptimizer.android.data.remote.*
 import com.dietoptimizer.android.ui.components.formatPrice
 import com.dietoptimizer.android.data.repository.DietRepository
 import com.dietoptimizer.android.data.repository.EmailNotVerifiedException
+import com.dietoptimizer.android.data.repository.PlanPurchasedException
 import com.dietoptimizer.android.data.repository.SessionExpiredException
 import com.dietoptimizer.android.data.repository.VerificationLockedException
 import com.dietoptimizer.android.ui.components.formatPlanDateRange
@@ -129,7 +130,9 @@ data class DietUiState(
     /** Відповідь «Оновити ціни» з пропозицією перерахувати меню — показуємо діалог «Перерахувати меню?». */
     val pendingReplanProposal: RefreshPricesResponse? = null,
     val isReplanning: Boolean = false,
-    val isSettingPurchased: Boolean = false
+    val isSettingPurchased: Boolean = false,
+    /** Сервер відмовив замінити куплений тиждень — діалог «Тиждень позначено як куплений. Замінити план?». */
+    val purchasedReplaceQuestion: String? = null
 )
 
 class DietViewModel(
@@ -598,7 +601,7 @@ class DietViewModel(
             val savedProfile = profileUpdate.getOrThrow()
             _uiState.update { it.copy(profile = savedProfile, profileDraft = ProfileDraft.fromResponse(savedProfile)) }
 
-            requestPlanGeneration(onResult)
+            requestPlanGeneration(onResult = onResult)
         }
     }
 
@@ -615,8 +618,8 @@ class DietViewModel(
      * сервер сам обирає тиждень (понеділок–неділя; у суботу й неділю — наступний тиждень).
      * Після успіху активним стає саме щойно створений план, тож меню, кошик і підсумок показують його тиждень.
      */
-    private suspend fun requestPlanGeneration(onResult: (PlanStatus) -> Unit) {
-        repository.generatePlan()
+    private suspend fun requestPlanGeneration(replacePurchased: Boolean = false, onResult: (PlanStatus) -> Unit) {
+        repository.generatePlan(replacePurchased = replacePurchased)
             .onSuccess { plan ->
                 val history = repository.getPlans().getOrDefault(_uiState.value.planHistory)
                 if (!_uiState.value.isLoggedIn) return@onSuccess
@@ -634,12 +637,45 @@ class DietViewModel(
                 onResult(plan.status)
             }
             .onFailure { err ->
+                if (err is PlanPurchasedException) {
+                    // Куплений тиждень не замінюємо мовчки: питаємо користувача
+                    pendingReplaceOnResult = onResult
+                    _uiState.update {
+                        it.copy(isGeneratingPlan = false, purchasedReplaceQuestion = err.message)
+                    }
+                    return@onFailure
+                }
                 handleAuthenticatedFailure(err) { msg ->
                     _uiState.update {
                         it.copy(isGeneratingPlan = false, errorMessage = msg)
                     }
                 }
             }
+    }
+
+    /** Колбек генерації, яка чекає підтвердження заміни купленого тижня. */
+    private var pendingReplaceOnResult: ((PlanStatus) -> Unit)? = null
+
+    /** «Тиждень позначено як куплений. Замінити план?» → «Замінити». */
+    fun confirmReplacePurchasedPlan() {
+        val onResult = pendingReplaceOnResult ?: {}
+        pendingReplaceOnResult = null
+        if (_uiState.value.isGeneratingPlan) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(purchasedReplaceQuestion = null, isGeneratingPlan = true, errorMessage = null,
+                    lastRefreshPricesResponse = null)
+            }
+            requestPlanGeneration(replacePurchased = true, onResult = onResult)
+        }
+    }
+
+    /** «Залишити»: куплений план лишається без змін. */
+    fun cancelReplacePurchasedPlan() {
+        pendingReplaceOnResult = null
+        _uiState.update {
+            it.copy(purchasedReplaceQuestion = null, infoMessage = "Куплений план залишено без змін")
+        }
     }
 
     /** День плану, який показати першим: сьогоднішній, якщо план його охоплює, інакше понеділок. */
