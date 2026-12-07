@@ -383,4 +383,61 @@ class SilpoPriceMatcherTest {
         assertThat(matcher.isNonFood("Хек Norven, філе без шкіри, свіжоморожений")).isFalse();
         assertThat(matcher.isNonFood("Йогурт кремовий ваніль")).isFalse();
     }
+
+    @Test
+    @DisplayName("Turkey fillet is not matched to chicken fillet: the head word is the species, not 'філе'")
+    void turkeyRejectsChicken() {
+        Product turkey = Product.builder().id(2L).name("Філе індички охолоджене").packageSizeG(600)
+                .priceUah(new BigDecimal("137.40")).unitWeightG(1).build();
+        List<OfferMatch> offers = matcher.matchOffers(turkey, List.of(
+                item(4001L, "Філе куряче «Епікур» охолоджене, малий лоток", "229.00", true, "1кг"),
+                item(4002L, "Філе куряче та індиче асорті", "89.00", false, "500г"),
+                item(4003L, "Індиче філе охолоджене", "377.50", true, "1кг")), 5);
+        assertThat(offers).extracting(m -> m.candidate().externalId()).containsExactly(4003L);
+
+        assertThat(matcher.matchesSpecies("Філе індички", "Філе куряче охолоджене")).isFalse();
+        assertThat(matcher.matchesSpecies("Куряче філе", "Індиче філе")).isFalse();
+        assertThat(matcher.matchesSpecies("Куряче філе", "Філе курчати-бройлера")).isTrue();
+        assertThat(matcher.matchesSpecies("Гречка", "Гречка ядриця")).isTrue();
+    }
+
+    @Test
+    @DisplayName("Fresh sweet pepper rejects sterilized/pickled jars; canned beans keep the 'стерилізована' offer")
+    void freshPepperRejectsPreserved() {
+        Product pepper = Product.builder().id(27L).name("Перець солодкий").packageSizeG(50)
+                .priceUah(new BigDecimal("10.95")).unitWeightG(1).isWeighted(true).build();
+        assertThat(matcher.matchOffers(pepper, List.of(
+                item(4101L, "Перець Верес солодкий стерилізований с/б", "116.00", false, "435г"),
+                item(4102L, "Перець солодкий мариновані смужки", "79.00", false, "300г"),
+                item(4103L, "Перець солодкий марінований", "79.00", false, "300г"),
+                item(4104L, "Перець солодкий тушкований", "79.00", false, "300г"),
+                item(4105L, "Перець солодкий капі", "259.00", true, "1кг")), 5))
+                .extracting(m -> m.candidate().externalId()).containsExactly(4105L);
+
+        Product beans = Product.builder().id(36L).name("Квасоля червона консервована").packageSizeG(400)
+                .priceUah(new BigDecimal("45.00")).unitWeightG(1).build();
+        assertThat(matcher.matchOffers(beans, List.of(
+                item(4201L, "Квасоля WellDar червона натуральна стерилізована", "49.90", false, "400г")), 5))
+                .extracting(m -> m.candidate().externalId()).containsExactly(4201L);
+    }
+
+    @Test
+    @DisplayName("Fresh produce: offers above 1.8x the catalog price per kg are dropped (Помідор Наомі 348 vs 169 UAH/kg)")
+    void freshProduceStricterPriceGuard() {
+        Product tomatoes = Product.builder().id(22L).name("Помідори свіжі").packageSizeG(50)
+                .priceUah(new BigDecimal("8.46")).unitWeightG(1).isWeighted(true).build();
+        // каталог 169.2 ₴/кг: «Наомі» 348 ₴/кг = 2.06x — відсікається, хоча ×4 і навіть ×2.5 його пропустили б
+        assertThat(matcher.matchOffers(tomatoes, List.of(
+                item(4301L, "Помідор Наомі", "174.00", false, "500г")), 5)).isEmpty();
+        assertThat(matcher.matchOffers(tomatoes, List.of(
+                item(4301L, "Помідор Наомі", "174.00", false, "500г"),
+                item(4302L, "Помідор рожевий ваговий", "189.00", true, "1кг")), 5))
+                .extracting(m -> m.candidate().externalId()).containsExactly(4302L);
+
+        // Фасований продукт каталогу (не ваговий) тримається звичайного порогу ×4
+        Product turkey = Product.builder().id(2L).name("Філе індички охолоджене").packageSizeG(600)
+                .priceUah(new BigDecimal("137.40")).unitWeightG(1).build();
+        assertThat(matcher.matchOffers(turkey, List.of(
+                item(4003L, "Індиче філе охолоджене", "377.50", true, "1кг")), 5)).hasSize(1);
+    }
 }

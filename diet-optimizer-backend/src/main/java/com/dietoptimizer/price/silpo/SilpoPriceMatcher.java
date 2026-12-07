@@ -72,8 +72,44 @@ public class SilpoPriceMatcher {
             // готові страви з м'яса («Куряче філе гриль», «… сувід», «… по-французьки»)
             "гриль",
             "сувід",
-            "по-французьк"
+            "по-французьк",
+            // консервація замість свіжого овоча («Перець Верес солодкий стерилізований с/б»);
+            // для консервованого продукту каталогу дозволено, див. PRESERVED_ROOTS
+            "стерилізован",
+            "марінован"
     );
+
+    /**
+     * Ознаки консервації: якщо продукт каталогу сам консервований («Квасоля червона консервована»), будь-яка
+     * з них у назві товару допустима («Квасоля … натуральна стерилізована»); для свіжого продукту — ні.
+     */
+    private static final List<String> PRESERVED_ROOTS = List.of("консерв", "стерилізован", "маринован", "марінован");
+
+    /**
+     * Вид м'яса / птиці. Якщо в продукті каталогу є вид, товар мусить мати той самий вид і не мати іншого:
+     * «Філе індички» не підбирається до «Філе куряче «Епікур»». Порівняння — за початком слова.
+     */
+    private static final Map<String, List<String>> SPECIES_ROOTS = Map.of(
+            "курка", List.of("кур'я", "куряч", "курк", "курят", "курин", "курей", "курча"),
+            "індичка", List.of("індич", "індик", "індюш"),
+            "свинина", List.of("свин"),
+            "яловичина", List.of("ялович"),
+            "телятина", List.of("телят", "теляч"),
+            "качка", List.of("качин", "качк", "каче"),
+            "кролик", List.of("кролик", "кроля", "кроляч"),
+            "баранина", List.of("баран", "ягнят", "ягня")
+    );
+
+    /** Загальні слова, які не можуть бути головним словом продукту: у «Філе індички» головне — «індички». */
+    private static final List<String> GENERIC_HEAD_ROOTS = List.of("філе", "м'ясо", "фарш");
+
+    /**
+     * Свіжі овочі й фрукти (вагові продукти каталогу): жорсткіший захист за ціною за кг, ніж ×4. На реальних даних
+     * звичайні товари тримаються в межах 0.64–1.67× каталогу (мита картопля й морква ≈1.65×), а преміальні
+     * викиди — 1.82–2.70× («Помідор Наомі» 348 ₴/кг при 169 ₴/кг у каталозі = 2.06×; поріг ×2.5 його не відсікає).
+     * Якщо жоден товар не пройшов — продукт купується упаковкою каталогу.
+     */
+    static final BigDecimal MAX_FRESH_PRODUCE_PRICE_RATIO = new BigDecimal("1.8");
 
     /**
      * Нехарчові товари (косметика, побутова хімія, корм для тварин), які Сільпо повертає за назвою інгредієнта
@@ -240,10 +276,23 @@ public class SilpoPriceMatcher {
                         candidate.title(), sizeG, price);
                 continue;
             }
+            if (isFreshProduce(product) && catalogPerKg != null
+                    && perKg.compareTo(catalogPerKg.multiply(MAX_FRESH_PRODUCE_PRICE_RATIO)) > 0) {
+                log.info("Skipping Silpo item for fresh produce [id={}, name='{}']: {} UAH/kg is more than {}x the catalog "
+                                + "price ({} UAH/kg): '{}', {} g, {} UAH",
+                        product.getId(), product.getName(), perKg, MAX_FRESH_PRODUCE_PRICE_RATIO, catalogPerKg,
+                        candidate.title(), sizeG, price);
+                continue;
+            }
 
             Set<String> titleTokens = tokenize(candidate.title());
-            if (!queryTokens.isEmpty() && tokenMatch(queryTokens.get(0), titleTokens) == 0.0) {
-                // Головне (перше) слово запиту має бути в назві: «Тунець…» не замінюється «М'ясом курей…»
+            String headToken = headToken(queryTokens);
+            if (headToken != null && tokenMatch(headToken, titleTokens) == 0.0) {
+                // Головне слово запиту має бути в назві: «Тунець…» не замінюється «М'ясом курей…»,
+                // «Філе індички» — «Філе курячим» (загальне «філе» головним словом не вважається)
+                continue;
+            }
+            if (!matchesSpecies(referenceText, candidate.title())) {
                 continue;
             }
             double relevance = computeTitleRelevance(queryTokens, titleTokens);
@@ -364,12 +413,56 @@ public class SilpoPriceMatcher {
         String normalizedCandidate = normalizeText(candidateTitle);
         String normalizedProduct = normalizeText(productReferenceText);
 
+        boolean productPreserved = PRESERVED_ROOTS.stream().anyMatch(normalizedProduct::contains);
         for (String root : STOP_WORD_ROOTS) {
+            if (productPreserved && PRESERVED_ROOTS.contains(root)) {
+                continue;
+            }
             if (normalizedCandidate.contains(root) && !normalizedProduct.contains(root)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /** Свіжі овочі й фрукти — вагові продукти каталогу (помідори, огірки, перець, банани, яблука, картопля…). */
+    public boolean isFreshProduce(Product product) {
+        return product != null && product.isWeighted();
+    }
+
+    /** Головне слово запиту — перше значуще слово, яке не є загальним («філе», «м'ясо», «фарш»). */
+    private static String headToken(List<String> queryTokens) {
+        for (String token : queryTokens) {
+            if (GENERIC_HEAD_ROOTS.stream().noneMatch(token::startsWith)) {
+                return token;
+            }
+        }
+        return queryTokens.isEmpty() ? null : queryTokens.get(0);
+    }
+
+    /**
+     * Вид м'яса/птиці: якщо продукт його називає, товар має той самий вид і жодного іншого
+     * («Філе індички» ≠ «Філе куряче»; «Куряче філе» ≠ «Філе індиче»).
+     */
+    public boolean matchesSpecies(String productReferenceText, String candidateTitle) {
+        Set<String> productSpecies = species(productReferenceText);
+        if (productSpecies.isEmpty()) {
+            return true;
+        }
+        Set<String> candidateSpecies = species(candidateTitle);
+        return !candidateSpecies.isEmpty() && productSpecies.containsAll(candidateSpecies);
+    }
+
+    private Set<String> species(String text) {
+        Set<String> found = new HashSet<>();
+        for (String token : tokenize(text)) {
+            SPECIES_ROOTS.forEach((kind, roots) -> {
+                if (roots.stream().anyMatch(token::startsWith)) {
+                    found.add(kind);
+                }
+            });
+        }
+        return found;
     }
 
     /** Нехарчовий товар: косметика, побутова хімія, гігієна, корм для тварин. */
