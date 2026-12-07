@@ -157,6 +157,7 @@ public class SilpoMcpClient {
         String branchId = null;
         boolean numericBranchId = false;
         String deliveryType = null;
+        String branchSource = "cart";
 
         // 1. Check user's active shopping cart first
         try {
@@ -173,6 +174,10 @@ public class SilpoMcpClient {
                 }
 
                 JsonNode branchNode = findNestedNode(cartDetails, "branchId", "branch_id");
+                if (branchNode == null) {
+                    // Реальна відповідь: {"cart": {"shipments": [{"branchId": ...}]}} — магазин кошика в shipments
+                    branchNode = findShipmentBranchId(cartDetails);
+                }
                 if (branchNode == null && cartDetails.has("branch")) {
                     branchNode = findNestedNode(cartDetails.get("branch"), "id", "branchId");
                 }
@@ -192,6 +197,8 @@ public class SilpoMcpClient {
 
         // 2. Fall back to open pickup branch if no active cart branch was found
         if (branchId == null || branchId.isBlank()) {
+            log.warn("Silpo cart branch not found; falling back to the first open pickup branch "
+                    + "(prices and assortment may differ from the user's store)");
             Map<String, Object> branchArgs = new LinkedHashMap<>();
             branchArgs.put("hasPickup", true);
             branchArgs.put("limit", 5);
@@ -207,6 +214,7 @@ public class SilpoMcpClient {
             branchId = idNode.asText();
             numericBranchId = idNode.isIntegralNumber();
             deliveryType = "SelfPickup";
+            branchSource = "first open pickup branch (fallback)";
         }
 
         if (deliveryType == null || deliveryType.isBlank()) {
@@ -229,8 +237,8 @@ public class SilpoMcpClient {
                     branchId, deliveryType);
         }
 
-        log.info("Resolved Silpo store context: branchId={}, deliveryType={}, timeslot=[{} .. {}]",
-                branchId, deliveryType, timeslotStart, timeslotEnd);
+        log.info("Resolved Silpo store context: branchId={} ({}), deliveryType={}, timeslot=[{} .. {}]",
+                branchId, branchSource, deliveryType, timeslotStart, timeslotEnd);
 
         return new StoreContext(branchId, numericBranchId, deliveryType, timeslotStart, timeslotEnd, Instant.now());
     }
@@ -659,6 +667,9 @@ public class SilpoMcpClient {
             double stock = extractDoubleField(p, available ? 1.0 : 0.0, "stock", "stockQuantity", "quantity", "availableQuantity");
             // Сільпо віддає oldPrice (ціна до акції) або null; specialPrices у реальних відповідях порожні
             BigDecimal oldPrice = extractBigDecimalField(p, "oldPrice");
+            String slug = extractTextField(p, "slug");
+            boolean stockReported = p.hasNonNull("stock") || p.hasNonNull("stockQuantity")
+                    || p.hasNonNull("availableQuantity");
 
             list.add(new SilpoProductCandidate(
                     externalId,
@@ -668,7 +679,9 @@ public class SilpoMcpClient {
                     displayRatio,
                     available,
                     stock,
-                    oldPrice
+                    oldPrice,
+                    slug,
+                    stockReported
             ));
         }
         return list;
@@ -757,6 +770,25 @@ public class SilpoMcpClient {
                     JsonNode val = nested.get(name);
                     if (val != null && !val.isNull()) {
                         return val;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /** branchId першої відправки кошика: {@code cart.shipments[0].branchId} (або {@code shipments[0]}). */
+    private JsonNode findShipmentBranchId(JsonNode root) {
+        if (root == null || root.isNull()) {
+            return null;
+        }
+        for (JsonNode container : List.of(root, root.path("cart"), root.path("data"))) {
+            JsonNode shipments = container.path("shipments");
+            if (shipments.isArray()) {
+                for (JsonNode shipment : shipments) {
+                    JsonNode id = firstNonNull(shipment.get("branchId"), shipment.get("branch_id"));
+                    if (id != null && !id.isNull() && !id.asText("").isBlank()) {
+                        return id;
                     }
                 }
             }

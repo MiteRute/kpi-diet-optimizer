@@ -832,8 +832,9 @@ class DietViewModel(
                     _uiState.update { state ->
                         state.copy(
                             isRefreshingPrices = false,
+                            // Куплений план: «Разом до сплати» і «Підсумок» лишаються сумою покупки,
+                            // рядки — з цінами покупки й підказкою сьогоднішньої ціни
                             activePlan = updatedPlan ?: state.activePlan?.copy(
-                                totalCostUah = resp.newTotalCostUah,
                                 shoppingCart = resp.shoppingCart
                             ),
                             products = products,

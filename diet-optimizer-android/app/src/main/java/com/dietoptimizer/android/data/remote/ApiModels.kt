@@ -281,7 +281,11 @@ data class CartOfferLineResponse(
     @SerializedName("isPriceStale")
     val isPriceStale: Boolean = false,
     @SerializedName("isWeighted")
-    val isWeighted: Boolean = false
+    val isWeighted: Boolean = false,
+    /** Сторінка товару Сільпо (https://silpo.ua/product/<slug>); null — резерв каталогу. */
+    val productUrl: String? = null,
+    /** Лише після «Оновити ціни» купленого плану: сьогоднішня ціна тієї ж пропозиції. */
+    val currentPriceUah: Double? = null
 )
 
 /**

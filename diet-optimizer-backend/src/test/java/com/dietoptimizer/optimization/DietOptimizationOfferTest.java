@@ -60,6 +60,10 @@ class DietOptimizationOfferTest {
         return new OfferData(id, BUCKWHEAT, title, size, new BigDecimal(price), null, false, false, false);
     }
 
+    private static OfferData offer(long id, String title, int size, String price, int stock) {
+        return new OfferData(id, BUCKWHEAT, title, size, new BigDecimal(price), null, false, false, false, stock);
+    }
+
     private static DietOptimizationInput input(List<OfferData> offers, Map<Long, Integer> pantry) {
         return input(offers, pantry, 3);
     }
@@ -168,5 +172,34 @@ class DietOptimizationOfferTest {
         assertThat(single.status()).isEqualTo(PlanStatus.FEASIBLE);
         assertThat(single.solverStatus()).doesNotContain("фаз");
         assertThat(buckwheatLine(single).totalCostUah()).isEqualByComparingTo("120.00");
+    }
+
+    @Test
+    @DisplayName("Stock: only 1 x 875 g in stock -> q <= stock, the solver takes 800 g + 1000 g (122 UAH)")
+    void solverRespectsStock() {
+        List<OfferData> offers = List.of(
+                offer(101L, "Гречка Х 800 г", 800, "52.00"),
+                offer(102L, "Гречка Y 875 г", 875, "60.00", 1),
+                offer(103L, "Гречка Z 1 кг", 1000, "70.00"));
+        DietOptimizationResult r = new DietOptimizationSolver(1, 42).solve(input(offers, Map.of()));
+
+        assertThat(r.status()).isEqualTo(PlanStatus.FEASIBLE);
+        CartLine line = buckwheatLine(r);
+        assertThat(line.offers()).noneMatch(o -> o.offerId() == 102L && o.packagesToBuy() > 1);
+        assertThat(line.offers()).extracting(CartOfferLine::offerId).containsExactlyInAnyOrder(101L, 103L);
+        assertThat(line.totalCostUah()).isEqualByComparingTo("122.00");
+        assertThat(line.purchasedG()).isEqualTo(1800);
+    }
+
+    @Test
+    @DisplayName("Stock 0 -> the offer is never bought")
+    void solverSkipsOutOfStockOffer() {
+        List<OfferData> offers = List.of(
+                offer(102L, "Гречка Y 875 г", 875, "60.00", 0),
+                offer(103L, "Гречка Z 1 кг", 1000, "70.00"));
+        DietOptimizationResult r = new DietOptimizationSolver(1, 42).solve(input(offers, Map.of()));
+
+        assertThat(r.status()).isEqualTo(PlanStatus.FEASIBLE);
+        assertThat(buckwheatLine(r).offers()).extracting(CartOfferLine::offerId).containsExactly(103L);
     }
 }

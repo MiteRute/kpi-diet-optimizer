@@ -61,6 +61,7 @@ public record DietOptimizationInput(
     /**
      * Реальна пропозиція магазину для продукту (або синтетична резервна пропозиція каталогу,
      * {@code isCatalogFallback = true}, {@code offerId = null}).
+     * {@code maxPackages} — скільки упаковок є на складі магазину ({@code stock}); null — без обмеження.
      */
     public record OfferData(
             Long offerId,
@@ -71,8 +72,21 @@ public record DietOptimizationInput(
             BigDecimal oldPriceUah,
             boolean isWeighted,
             boolean isPriceStale,
-            boolean isCatalogFallback
+            boolean isCatalogFallback,
+            Integer maxPackages
     ) {
+        public OfferData(Long offerId, Long productId, String title, int packageSizeG, BigDecimal priceUah,
+                         BigDecimal oldPriceUah, boolean isWeighted, boolean isPriceStale, boolean isCatalogFallback) {
+            this(offerId, productId, title, packageSizeG, priceUah, oldPriceUah, isWeighted, isPriceStale,
+                    isCatalogFallback, null);
+        }
+
+        /** Та сама пропозиція без обмеження залишком. */
+        public OfferData withoutStockLimit() {
+            return maxPackages == null ? this : new OfferData(offerId, productId, title, packageSizeG, priceUah,
+                    oldPriceUah, isWeighted, isPriceStale, isCatalogFallback, null);
+        }
+
         public long priceKop() {
             return priceUah.movePointRight(2).setScale(0, java.math.RoundingMode.HALF_UP).longValueExact();
         }

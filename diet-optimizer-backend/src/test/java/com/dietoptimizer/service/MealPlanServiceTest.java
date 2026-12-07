@@ -655,7 +655,7 @@ class MealPlanServiceTest {
     }
 
     @Test
-    @DisplayName("Refresh of a purchased plan shows today's prices for the same packages and saves nothing")
+    @DisplayName("Refresh of a purchased plan keeps the paid total in the cart; today's prices only per line and in the message")
     void refreshPurchasedPlanUpdatesDisplayedPricesOnly() {
         MealPlan plan = oatsPlan();
         plan.setPurchasedAt(LocalDateTime.now().minusDays(1));
@@ -678,13 +678,18 @@ class MealPlanServiceTest {
         assertThat(r.packageChanges()).isEmpty();
         assertThat(r.previousTotalCostUah()).isEqualByComparingTo("39.90");
         assertThat(r.newTotalCostUah()).isEqualByComparingTo("45.50");
-        assertThat(r.warning()).contains("куплений").contains("39.90 ₴").contains("45.50 ₴");
+        // Сьогоднішня сума тих самих упаковок — лише в повідомленні
+        assertThat(r.warning()).contains("сума покупки 39.90 ₴").contains("сьогодні коштували б 45.50 ₴").contains("+5.60 ₴");
         var line = r.shoppingCart().get(0);
         assertThat(line.offers()).hasSize(1);
         assertThat(line.offers().get(0).offerId()).isEqualTo(501L);
         assertThat(line.offers().get(0).packagesToBuy()).isEqualTo(1);
-        assertThat(line.offers().get(0).unitPriceUah()).isEqualByComparingTo("45.50");
-        assertThat(line.totalCostUah()).isEqualByComparingTo("45.50");
+        // Рядок кошика й «Разом до сплати» = ціни покупки; сьогоднішня ціна — окремим полем
+        assertThat(line.offers().get(0).unitPriceUah()).isEqualByComparingTo("39.90");
+        assertThat(line.offers().get(0).currentPriceUah()).isEqualByComparingTo("45.50");
+        assertThat(line.totalCostUah()).isEqualByComparingTo("39.90");
+        assertThat(r.shoppingCart().stream().map(ShoppingCartItemResponse::totalCostUah)
+                .reduce(BigDecimal.ZERO, BigDecimal::add)).isEqualByComparingTo(r.previousTotalCostUah());
         // У БД нічого не змінилося
         assertThat(plan.getTotalCostUah()).isEqualByComparingTo("39.90");
         assertThat(cartItem.getOfferLines()).hasSize(1);

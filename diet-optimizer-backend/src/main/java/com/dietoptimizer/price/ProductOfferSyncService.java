@@ -155,6 +155,8 @@ public class ProductOfferSyncService {
                     offer.setPriceUah(m.priceUah());
                     offer.setOldPriceUah(m.oldPriceUah());
                     offer.setIsWeighted(m.weighted());
+                    offer.setSlug(m.candidate().slug() == null ? null : truncate(m.candidate().slug(), 255));
+                    offer.setStock(m.candidate().reportedStock());
                     offer.setIsAvailable(true);
                     offer.setSource(SOURCE_SILPO_MCP);
                     offer.setPriceUpdatedAt(now);

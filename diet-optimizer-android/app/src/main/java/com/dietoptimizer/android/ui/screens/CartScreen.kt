@@ -6,12 +6,15 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.ShoppingCart
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -88,6 +91,8 @@ fun CartScreen(
         it.leftoverG > 0 && it.effectiveShelfLife() != ShelfLifeCategory.SHORT
     }
     val overBudget = plan.totalCostUah > budgetLimit
+    // «Вартість спожитого»: куплені грами, які з'їдаються за меню, за середньою ціною грама купленого
+    val consumedCost = cartItems.sumOf { it.consumedCostUah() }
     val pantryByProductId = uiState.pantry.associate { it.productId to it.quantityG }
 
     uiState.pendingReplanProposal?.takeIf { it.planId == plan.id }?.let { proposal ->
@@ -297,6 +302,30 @@ fun CartScreen(
                                 .fillMaxHeight()
                         )
                     }
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Вартість спожитого",
+                            color = DietColors.DarkForestMutedText,
+                            fontSize = 13.sp
+                        )
+                        Text(
+                            text = formatPrice(consumedCost),
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Text(
+                        text = "Лише грами, що використовуються в меню; решта (${formatPrice((plan.totalCostUah - consumedCost).coerceAtLeast(0.0))}) лишається вдома",
+                        color = DietColors.DarkForestMutedText,
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp
+                    )
                 }
             }
 
@@ -510,20 +539,39 @@ private fun CartOfferRow(item: ShoppingCartItemResponse, offer: CartOfferLineRes
     } else {
         "${formatProductAmount(offer.packageSizeG, item.displayUnit, item.unitWeightG)} × ${offer.packagesToBuy}"
     }
-    Column(modifier = Modifier.fillMaxWidth()) {
+    val uriHandler = LocalUriHandler.current
+    val url = offer.productUrl
+    // Рядок товару відкриває сторінку товару в Сільпо — звірити товар і ціну
+    val clickModifier = if (url != null) {
+        Modifier.clickable { runCatching { uriHandler.openUri(url) } }
+    } else {
+        Modifier
+    }
+    Column(modifier = Modifier.fillMaxWidth().then(clickModifier)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.Top
         ) {
-            Text(
-                text = "${offer.title} · $amount",
-                style = MaterialTheme.typography.labelMedium,
-                color = DietColors.PrimaryGreen,
-                fontWeight = FontWeight.SemiBold,
-                lineHeight = 17.sp,
-                modifier = Modifier.weight(1f)
-            )
+            Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.Top) {
+                Text(
+                    text = "${offer.title} · $amount",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = DietColors.PrimaryGreen,
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 17.sp,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (url != null) {
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.OpenInNew,
+                        contentDescription = "Відкрити товар у Сільпо",
+                        tint = DietColors.PrimaryGreen,
+                        modifier = Modifier.size(14.dp).padding(top = 2.dp)
+                    )
+                }
+            }
             Spacer(Modifier.width(10.dp))
             // Ціна цієї пропозиції; акція — тут же, праворуч від ціни, стара ціна під нею
             Column(horizontalAlignment = Alignment.End) {
@@ -556,6 +604,14 @@ private fun CartOfferRow(item: ShoppingCartItemResponse, offer: CartOfferLineRes
                         )
                     }
                 }
+                // Куплений план: сьогоднішня ціна тих самих упаковок — лише підказкою
+                offer.currentPriceUah?.takeIf { kotlin.math.abs(it - offer.unitPriceUah) >= 0.005 }?.let { today ->
+                    Text(
+                        text = "сьогодні ${formatPrice(today * offer.packagesToBuy)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (today > offer.unitPriceUah) DietColors.ErrorText else DietColors.PrimaryGreen
+                    )
+                }
             }
         }
         if (offer.isPriceStale) {
@@ -579,4 +635,15 @@ private fun productWordForm(count: Int): String = when {
     count % 10 == 1 && count % 100 != 11 -> "товар"
     count % 10 in 2..4 && count % 100 !in 12..14 -> "товари"
     else -> "товарів"
+}
+
+/**
+ * Вартість грамів, які з'їдаються за меню: куплені грами × частка, що піде в страви
+ * ((потрібно − із запасів) / куплено), за середньою ціною грама купленого.
+ */
+private fun ShoppingCartItemResponse.consumedCostUah(): Double {
+    val bought = purchasedG ?: offers.sumOf { it.packageSizeG * it.packagesToBuy }
+    if (bought <= 0 || totalCostUah <= 0.0) return 0.0
+    val eatenFromPurchase = (totalNeededG - pantryUsedG).coerceIn(0, bought)
+    return totalCostUah * eatenFromPurchase / bought
 }

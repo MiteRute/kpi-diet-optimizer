@@ -118,9 +118,9 @@ class SilpoMcpClientTest {
                         """);
             }
             if (step == 6) {
-                // silpo_get_shopping_cart_by_id -> DeliveryExpressByPromise
+                // silpo_get_shopping_cart_by_id: real shape, branch only in cart.shipments[0].branchId
                 return mockResponse(200, "application/json", "sess-1", """
-                        {"jsonrpc":"2.0","id":4,"result":{"content":[{"type":"text","text":"{\\"branchId\\":\\"br-7\\",\\"deliveryType\\":\\"DeliveryExpressByPromise\\"}"}]}}
+                        {"jsonrpc":"2.0","id":4,"result":{"content":[{"type":"text","text":"{\\"success\\":true,\\"cart\\":{\\"id\\":\\"c-99\\",\\"deliveryType\\":\\"DeliveryExpressByPromise\\",\\"shipments\\":[{\\"id\\":\\"s-1\\",\\"branchId\\":\\"br-7\\",\\"products\\":[]}]}}"}]}}
                         """);
             }
             if (step == 7) {
@@ -137,7 +137,8 @@ class SilpoMcpClientTest {
                     "data: {\"jsonrpc\":\"2.0\",\"id\":6,\"result\":{\"structuredContent\":{" +
                     "\"success\":true,\"queries\":[{\"query\":\"Банани\",\"totalFound\":1,\"products\":[{" +
                     "\"id\":\"a1b2c3d4-uuid\",\"name\":\"Банани вагові\",\"price\":67.90,\"displayPrice\":\"67.90\"," +
-                    "\"stock\":40,\"available\":true,\"weighted\":true,\"step\":0.1,\"displayRatio\":\"100г\",\"externalProductId\":12345" +
+                    "\"stock\":40,\"available\":true,\"weighted\":true,\"step\":0.1,\"displayRatio\":\"100г\",\"externalProductId\":12345," +
+                    "\"slug\":\"banany-vagovi-12345\"" +
                     "}]}]}" +
                     "}}\n\n";
             return mockResponse(200, "text/event-stream", "sess-1", sseBody);
@@ -183,6 +184,8 @@ class SilpoMcpClientTest {
         assertThat(banana.displayRatio()).isEqualTo("100г");
         assertThat(banana.available()).isTrue();
         assertThat(banana.stock()).isEqualTo(40.0);
+        assertThat(banana.reportedStock()).isEqualByComparingTo("40");
+        assertThat(banana.slug()).isEqualTo("banany-vagovi-12345");
     }
 
     private String readBody(HttpRequest req) {

@@ -55,4 +55,33 @@ public class ProductOffer {
 
     @Column(name = "price_updated_at", nullable = false)
     private LocalDateTime priceUpdatedAt;
+
+    /** Slug сторінки товару: https://silpo.ua/product/{slug}. */
+    @Column(name = "slug")
+    private String slug;
+
+    /** Залишок у магазині кошика (фасований — штук, ваговий — кг); null — невідомо. */
+    @Column(name = "stock", precision = 12, scale = 3)
+    private BigDecimal stock;
+
+    /**
+     * Скільки упаковок цієї пропозиції можна купити за залишком: фасований — ⌊stock⌋,
+     * ваговий — ⌊stock·1000 / package_size_g⌋; null — без обмеження (залишок невідомий).
+     */
+    public Integer maxPackages() {
+        if (stock == null || packageSizeG == null || packageSizeG <= 0) {
+            return null;
+        }
+        if (stock.signum() <= 0) {
+            return 0;
+        }
+        BigDecimal units = Boolean.TRUE.equals(isWeighted)
+                ? stock.multiply(BigDecimal.valueOf(1000)).divide(BigDecimal.valueOf(packageSizeG), 0, java.math.RoundingMode.FLOOR)
+                : stock.setScale(0, java.math.RoundingMode.FLOOR);
+        return units.min(BigDecimal.valueOf(Integer.MAX_VALUE)).intValue();
+    }
+
+    public String productUrl() {
+        return slug == null || slug.isBlank() ? null : "https://silpo.ua/product/" + slug;
+    }
 }

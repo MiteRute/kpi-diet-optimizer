@@ -88,8 +88,8 @@ class ProductOfferSyncServiceTest {
         when(silpoMcpClient.findProductsBatch(any(), anyList())).thenReturn(Map.of(
                 "Крупа гречана ядриця", List.of(
                         new SilpoProductCandidate(101L, "Крупа гречана ядриця Х", new BigDecimal("52.00"), false, "800г", true, 5.0),
-                        new SilpoProductCandidate(102L, "Крупа гречана ядриця Y", new BigDecimal("60.00"), false, "850г", true, 5.0,
-                                new BigDecimal("66.00"))
+                        new SilpoProductCandidate(102L, "Крупа гречана ядриця Y", new BigDecimal("60.00"), false, "850г", true, 3.0,
+                                new BigDecimal("66.00"), "krupa-hrechana-yadrytsia-y-102", true)
                 )));
 
         ProductOffer existingKept = ProductOffer.builder().id(1L).product(buckwheat).silpoExternalId(101L)
@@ -118,6 +118,14 @@ class ProductOfferSyncServiceTest {
         assertThat(created.getId()).isNull();
         assertThat(created.getPackageSizeG()).isEqualTo(850);
         assertThat(created.getOldPriceUah()).isEqualByComparingTo("66.00");
+        // slug → посилання на товар, stock → не більше 3 упаковок
+        assertThat(created.getSlug()).isEqualTo("krupa-hrechana-yadrytsia-y-102");
+        assertThat(created.productUrl()).isEqualTo("https://silpo.ua/product/krupa-hrechana-yadrytsia-y-102");
+        assertThat(created.getStock()).isEqualByComparingTo("3");
+        assertThat(created.maxPackages()).isEqualTo(3);
+        // Без поля stock у відповіді залишок невідомий — без обмеження
+        assertThat(existingKept.getStock()).isNull();
+        assertThat(existingKept.maxPackages()).isNull();
 
         // Catalog fallback offer is not rewritten by the sync
         assertThat(buckwheat.getPriceUah()).isEqualByComparingTo("60.00");
@@ -158,5 +166,19 @@ class ProductOfferSyncServiceTest {
         assertThat(readyDish.getIsAvailable()).isFalse();
         verify(silpoMcpClient, never()).findProductsBatch(any(), anyList());
         assertThat(service.productsDueForSync(List.of(beef))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Stock in packages: packaged = floor(stock), weighted = floor(stock kg * 1000 / step)")
+    void stockToPackages() {
+        ProductOffer packaged = ProductOffer.builder().packageSizeG(420).isWeighted(false)
+                .stock(new BigDecimal("3.000")).build();
+        ProductOffer weighted = ProductOffer.builder().packageSizeG(300).isWeighted(true)
+                .stock(new BigDecimal("1.250")).build();
+        ProductOffer none = ProductOffer.builder().packageSizeG(420).isWeighted(false)
+                .stock(BigDecimal.ZERO).build();
+        assertThat(packaged.maxPackages()).isEqualTo(3);
+        assertThat(weighted.maxPackages()).isEqualTo(4);
+        assertThat(none.maxPackages()).isZero();
     }
 }

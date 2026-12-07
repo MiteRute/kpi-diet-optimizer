@@ -581,37 +581,50 @@ public class MealPlanService {
     }
 
     /**
-     * «Оновити ціни» для купленого плану: ті самі збережені упаковки за поточними цінами пропозицій
-     * (пропозиція зникла або це резерв каталогу — ціна знімка). Нічого не зберігає й меню не пропонує змінити.
+     * «Оновити ціни» для купленого плану: кошик і сума лишаються такими, як куплено («Разом до сплати» і
+     * «Підсумок» = сума покупки); у кожному рядку — сьогоднішня ціна тієї ж пропозиції ({@code currentPriceUah}),
+     * а сьогоднішня сума тих самих упаковок — лише в повідомленні ({@code newTotalCostUah}). Нічого не зберігає.
      */
     private RefreshPricesResponse refreshPurchasedPrices(MealPlan plan, NutritionProfile profile,
                                                          OfferSyncResult refreshResult, OfferCatalog offerCatalog) {
-        BigDecimal paidTotal = plan.getTotalCostUah() != null ? plan.getTotalCostUah() : BigDecimal.ZERO;
-        List<ShoppingCartItemResponse> cartResponses = plan.getCartItems().stream()
-                .map(this::toCartItemResponse)
-                .map(item -> withCurrentPrices(item, offerCatalog.entities()))
-                .sorted(CART_ITEM_RESPONSE_COMPARATOR)
-                .toList();
-        BigDecimal currentTotal = cartResponses.stream()
-                .map(ShoppingCartItemResponse::totalCostUah)
-                .filter(Objects::nonNull)
-                .reduce(BigDecimal.ZERO, BigDecimal::add)
+        BigDecimal paidTotal = (plan.getTotalCostUah() != null ? plan.getTotalCostUah() : BigDecimal.ZERO)
                 .setScale(2, RoundingMode.HALF_UP);
-        BigDecimal delta = currentTotal.subtract(paidTotal).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal todayTotal = BigDecimal.ZERO;
+        List<ShoppingCartItemResponse> cartResponses = new ArrayList<>();
+        for (ShoppingCartItem cartItem : plan.getCartItems()) {
+            ShoppingCartItemResponse bought = toCartItemResponse(cartItem);
+            List<CartOfferLineResponse> lines = new ArrayList<>();
+            for (CartOfferLineResponse line : bought.offers()) {
+                ProductOffer current = line.offerId() != null ? offerCatalog.entities().get(line.offerId()) : null;
+                BigDecimal todayPrice = current != null ? current.getPriceUah() : null;
+                // Пропозиція зникла або це резерв каталогу — рахуємо за ціною покупки
+                todayTotal = todayTotal.add((todayPrice != null ? todayPrice : line.unitPriceUah())
+                        .multiply(BigDecimal.valueOf(line.packagesToBuy())));
+                lines.add(line.withCurrentPrice(todayPrice));
+            }
+            cartResponses.add(new ShoppingCartItemResponse(bought.id(), bought.productId(), bought.productName(),
+                    bought.packageSizeG(), bought.unitPriceUah(), bought.packagesToBuy(), bought.totalNeededG(),
+                    bought.pantryUsedG(), bought.leftoverG(), bought.totalCostUah(), bought.isPriceStale(),
+                    bought.isPerishable(), bought.shelfLifeCategory(), bought.displayUnit(), bought.unitWeightG(),
+                    bought.isWeighted(), bought.purchasedG(), List.copyOf(lines)));
+        }
+        cartResponses.sort(CART_ITEM_RESPONSE_COMPARATOR);
+        todayTotal = todayTotal.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal delta = todayTotal.subtract(paidTotal).setScale(2, RoundingMode.HALF_UP);
         BigDecimal maxBudget = profile != null ? profile.getMaxWeeklyBudgetUah() : null;
         String message = String.format(
-                "План позначено як куплений: оновлено лише ціни, меню й кошик не змінюються. "
-                        + "Сума покупки %s ₴, за сьогоднішніми цінами — %s ₴ (%s%s ₴).",
-                paidTotal.setScale(2, RoundingMode.HALF_UP), currentTotal, delta.signum() > 0 ? "+" : "", delta);
-        log.info("Refresh prices [plan={}, purchased]: paid {} UAH, today {} UAH ({}); nothing saved",
-                plan.getId(), paidTotal, currentTotal, refreshResult.note());
+                "Кошик позначено як куплений: сума покупки %s ₴ не змінюється. "
+                        + "Ті самі товари сьогодні коштували б %s ₴ (%s%s ₴).",
+                paidTotal, todayTotal, delta.signum() > 0 ? "+" : "", delta);
+        log.info("Refresh prices [plan={}, purchased]: paid {} UAH, same packages today {} UAH ({}); nothing saved",
+                plan.getId(), paidTotal, todayTotal, refreshResult.note());
         return new RefreshPricesResponse(
                 plan.getId(),
                 paidTotal,
-                currentTotal,
+                todayTotal,
                 delta,
                 maxBudget,
-                maxBudget != null && currentTotal.compareTo(maxBudget) > 0,
+                maxBudget != null && paidTotal.compareTo(maxBudget) > 0,
                 refreshResult.usedFallback(),
                 message,
                 cartResponses,
@@ -620,34 +633,6 @@ public class MealPlanService {
                 null,
                 true
         );
-    }
-
-    /** Рядок кошика з поточними цінами тих самих пропозицій і тією ж кількістю упаковок. */
-    private static ShoppingCartItemResponse withCurrentPrices(ShoppingCartItemResponse item,
-                                                              Map<Long, ProductOffer> currentOffers) {
-        List<CartOfferLineResponse> offers = item.offers().stream()
-                .map(line -> {
-                    ProductOffer current = line.offerId() != null ? currentOffers.get(line.offerId()) : null;
-                    if (current == null) {
-                        return line;
-                    }
-                    BigDecimal price = current.getPriceUah();
-                    BigDecimal oldPrice = current.getOldPriceUah();
-                    return new CartOfferLineResponse(line.offerId(), line.title(), line.packageSizeG(), price, oldPrice,
-                            oldPrice != null && oldPrice.compareTo(price) > 0, line.packagesToBuy(),
-                            price.multiply(BigDecimal.valueOf(line.packagesToBuy())).setScale(2, RoundingMode.HALF_UP),
-                            false, line.isWeighted());
-                })
-                .toList();
-        BigDecimal total = offers.isEmpty() ? item.totalCostUah() : offers.stream()
-                .map(CartOfferLineResponse::totalCostUah)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal unitPrice = offers.size() == 1 ? offers.get(0).unitPriceUah() : item.unitPriceUah();
-        return new ShoppingCartItemResponse(item.id(), item.productId(), item.productName(), item.packageSizeG(),
-                unitPrice, item.packagesToBuy(), item.totalNeededG(), item.pantryUsedG(), item.leftoverG(), total,
-                offers.stream().anyMatch(CartOfferLineResponse::isPriceStale), item.isPerishable(),
-                item.shelfLifeCategory(), item.displayUnit(), item.unitWeightG(), item.isWeighted(),
-                item.purchasedG(), offers);
     }
 
     /**
@@ -1063,7 +1048,8 @@ public class MealPlanService {
             entityById.put(o.getId(), o);
             byProduct.computeIfAbsent(productId, k -> new ArrayList<>()).add(new OfferData(
                     o.getId(), productId, o.getTitle(), o.getPackageSizeG(), o.getPriceUah(), o.getOldPriceUah(),
-                    Boolean.TRUE.equals(o.getIsWeighted()), priceProvider.isStale(o.getPriceUpdatedAt()), false));
+                    Boolean.TRUE.equals(o.getIsWeighted()), priceProvider.isStale(o.getPriceUpdatedAt()), false,
+                    o.maxPackages()));
         }
         return new OfferCatalog(byProduct, entityById);
     }
@@ -1254,12 +1240,15 @@ public class MealPlanService {
                             l.getPackagesToBuy(),
                             l.getTotalCostUah(),
                             Boolean.TRUE.equals(l.getIsPriceStale()),
-                            Boolean.TRUE.equals(l.getIsWeighted())))
+                            Boolean.TRUE.equals(l.getIsWeighted()),
+                            l.getOffer() != null ? l.getOffer().productUrl() : null,
+                            null))
                     .toList();
         } else if (packages > 0) {
             // Старий план без знімків пропозицій — одна упаковка каталогу
             offers = List.of(new CartOfferLineResponse(null, p.getName(), p.getPackageSizeG(), p.getPriceUah(), null,
-                    false, packages, c.getTotalCostUah(), Boolean.TRUE.equals(c.getIsPriceStale()), p.isWeighted()));
+                    false, packages, c.getTotalCostUah(), Boolean.TRUE.equals(c.getIsPriceStale()), p.isWeighted(),
+                    null, null));
         } else {
             offers = List.of();
         }

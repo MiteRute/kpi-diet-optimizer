@@ -20,6 +20,10 @@ import java.util.*;
  * Пропозицій у продукту небагато (≤ 5), тому перебираються всі підмножини, а для кожної —
  * точне динамічне програмування за грамами (мінімальна вартість кожної суми грамів до дефіциту + max розмір).
  * За рівного score — менший залишок, потім менше різних пропозицій.
+ * <p>
+ * Залишок на складі ({@link OfferData#maxPackages()}) обмежує кількість упаковок кожної пропозиції, як і в
+ * решателі. Меню тут уже зафіксоване, тож якщо разом зі складом дефіцит покрити неможливо, підбір
+ * повторюється без обмеження залишком (рядок однаково показує реальний товар, а не вигадану упаковку).
  */
 public final class OfferSelector {
 
@@ -70,6 +74,18 @@ public final class OfferSelector {
             throw new IllegalArgumentException("Немає пропозицій для підбору упаковок");
         }
 
+        Candidate best = selectWithin(deficitG, usable, shelfLife, displayUnit);
+        if (best == null) {
+            // Разом на складі менше, ніж потрібно зафіксованому меню, — купуємо понад залишок
+            best = selectWithin(deficitG, usable.stream().map(OfferData::withoutStockLimit).toList(),
+                    shelfLife, displayUnit);
+        }
+        return best.toSelection();
+    }
+
+    /** Найкращий підбір з урахуванням залишків; null — залишків не вистачає на дефіцит. */
+    private static Candidate selectWithin(int deficitG, List<OfferData> usable, ShelfLifeCategory shelfLife,
+                                          String displayUnit) {
         int maxSize = usable.stream().mapToInt(OfferData::packageSizeG).max().orElseThrow();
         int limitG = deficitG + maxSize;
         Candidate best = null;
@@ -81,30 +97,53 @@ public final class OfferSelector {
                     subset.add(usable.get(o));
                 }
             }
-            // Мінімальна вартість (коп.) кожної точної суми грамів із пропозицій підмножини
+            // Пропозиція без залишку (0 упаковок) у підмножині не має сенсу
+            if (subset.stream().anyMatch(o -> o.maxPackages() != null && o.maxPackages() <= 0)) {
+                continue;
+            }
+            // Мінімальна вартість (коп.) кожної точної суми грамів: пропозиції додаються по черзі,
+            // count[o][g] — скільки упаковок пропозиції o у найкращому наборі на g грамів
             long[] cost = new long[limitG + 1];
-            int[] lastOffer = new int[limitG + 1];
             Arrays.fill(cost, Long.MAX_VALUE);
             cost[0] = 0L;
-            for (int g = 1; g <= limitG; g++) {
-                for (int o = 0; o < subset.size(); o++) {
-                    int size = subset.get(o).packageSizeG();
-                    if (size <= g && cost[g - size] != Long.MAX_VALUE) {
-                        long c = cost[g - size] + subset.get(o).priceKop();
-                        if (c < cost[g]) {
-                            cost[g] = c;
-                            lastOffer[g] = o;
+            int[][] count = new int[subset.size()][limitG + 1];
+            for (int o = 0; o < subset.size(); o++) {
+                OfferData offer = subset.get(o);
+                int size = offer.packageSizeG();
+                long price = offer.priceKop();
+                Integer cap = offer.maxPackages();
+                long[] next = cost.clone();
+                if (cap == null || (long) cap * size >= limitG) {
+                    // Без обмеження в межах limitG: необмежений рюкзак
+                    for (int g = size; g <= limitG; g++) {
+                        if (next[g - size] != Long.MAX_VALUE && next[g - size] + price < next[g]) {
+                            next[g] = next[g - size] + price;
+                            count[o][g] = count[o][g - size] + 1;
+                        }
+                    }
+                } else {
+                    // Обмежений залишком: не більше cap упаковок
+                    for (int g = 0; g <= limitG; g++) {
+                        for (int k = 1; k <= cap && k * size <= g; k++) {
+                            long prev = cost[g - k * size];
+                            if (prev != Long.MAX_VALUE && prev + k * price < next[g]) {
+                                next[g] = prev + k * price;
+                                count[o][g] = k;
+                            }
                         }
                     }
                 }
+                cost = next;
             }
             for (int g = deficitG; g <= limitG; g++) {
                 if (cost[g] == Long.MAX_VALUE) {
                     continue;
                 }
                 int[] packages = new int[subset.size()];
-                for (int rest = g; rest > 0; rest -= subset.get(lastOffer[rest]).packageSizeG()) {
-                    packages[lastOffer[rest]]++;
+                int rest = g;
+                for (int o = subset.size() - 1; o >= 0; o--) {
+                    packages[o] = count[o][rest];
+                    rest -= packages[o] * subset.get(o).packageSizeG();
                 }
                 Candidate c = score(subset, packages, g, deficitG, cost[g], shelfLife, displayUnit);
                 if (best == null || c.isBetterThan(best)) {
@@ -112,7 +151,7 @@ public final class OfferSelector {
                 }
             }
         }
-        return best.toSelection();
+        return best;
     }
 
     private record Candidate(List<OfferData> offers, int[] packages, int purchasedG, int leftoverG,

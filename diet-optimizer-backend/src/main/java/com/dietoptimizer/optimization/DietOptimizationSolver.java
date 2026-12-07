@@ -597,7 +597,8 @@ public class DietOptimizationSolver {
         List<List<OfferData>> offers = effectiveOffers(input, activeProducts);
 
         // Decision variables q[i][o] = packages of offer o of product i,
-        // q in [0, max(1, ceil(maxPossibleNeed / packageSize) + 1)];
+        // q in [0, max(1, ceil(maxPossibleNeed / packageSize) + 1)], and q <= stock of the offer (maxPackages)
+        // when the store reported it: never more packages than the branch has;
         // supply[i] = sum_o q[i][o] * packageSize[o] (grams bought)
         IntVar[][] q = new IntVar[numProducts][];
         long[] maxSupply = new long[numProducts];
@@ -611,6 +612,10 @@ public class DietOptimizationSolver {
             for (int o = 0; o < productOffers.size(); o++) {
                 int size = productOffers.get(o).packageSizeG();
                 long maxPkgs = Math.max(1L, (maxPossibleNeed[i] + size - 1) / size + 1);
+                Integer stockPkgs = productOffers.get(o).maxPackages();
+                if (stockPkgs != null) {
+                    maxPkgs = Math.min(maxPkgs, Math.max(0, stockPkgs));
+                }
                 q[i][o] = model.newIntVar(0, maxPkgs, "q_" + prod.id() + "_" + o);
                 supply.addTerm(q[i][o], size);
                 maxSupply[i] += maxPkgs * size;
