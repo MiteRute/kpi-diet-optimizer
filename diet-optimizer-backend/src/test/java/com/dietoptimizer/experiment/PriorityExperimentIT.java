@@ -74,6 +74,8 @@ class PriorityExperimentIT {
             new Profile("H", 5, 1, 5, 5)
     );
 
+    private String reportSettings = "";
+
     @Test
     void runPriorityExperiment() throws Exception {
         String label = System.getProperty("experiment.label", "run");
@@ -137,6 +139,7 @@ class PriorityExperimentIT {
                 System.out.println("[experiment] " + String.join(" | ", rows.get(rows.size() - 1)));
             }
         }
+        reportSettings = settings.toString();
         writeReport(label, data, rows);
     }
 
@@ -203,7 +206,7 @@ class PriorityExperimentIT {
                 boolean stale = Duration.between(updated.toLocalDateTime(), LocalDateTime.now()).toDays() > STALE_DAYS;
                 offers.add(new OfferData(rs.getLong("id"), productId, rs.getString("title"),
                         rs.getInt("package_size_g"), rs.getBigDecimal("price_uah"), rs.getBigDecimal("old_price_uah"),
-                        rs.getBoolean("is_weighted"), stale, false));
+                        rs.getBoolean("is_weighted"), stale, false, stockPackages(rs)));
             }
         } catch (SQLException noOffersTable) {
             // схема до V15
@@ -212,6 +215,22 @@ class PriorityExperimentIT {
                 products.size(), recipes.size(), offers.size(), perProduct.size(),
                 limit == Integer.MAX_VALUE ? "усі збережені" : limit);
         return new CatalogData(products, recipes, names, offers, source);
+    }
+
+    /** Як ProductOffer.maxPackages(): залишок на складі в упаковках; null — невідомо або схема до V21. */
+    private static Integer stockPackages(ResultSet rs) {
+        try {
+            BigDecimal stock = rs.getBigDecimal("stock");
+            if (stock == null) {
+                return null;
+            }
+            com.dietoptimizer.model.ProductOffer o = com.dietoptimizer.model.ProductOffer.builder()
+                    .stock(stock).packageSizeG(rs.getInt("package_size_g"))
+                    .isWeighted(rs.getBoolean("is_weighted")).build();
+            return o.maxPackages();
+        } catch (SQLException noStockColumn) {
+            return null;
+        }
     }
 
     private DietOptimizationInput buildInput(Profile p, CatalogData d, Settings s) {
@@ -274,13 +293,13 @@ class PriorityExperimentIT {
     // ------------------------------------------------------------- metrics
 
     private static final String[] HEADER = {
-            "Профіль", "В/К/Ч/Р", "Статус CP-SAT", "Час решателя, с", "Повний час, с", "Кошик, ₴",
+            "Профіль", "В/К/Ч/Р", "Ліміт повторів", "Статус CP-SAT", "Час решателя, с", "Повний час, с", "Кошик, ₴",
             "Залишки SHORT, г", "Залишки SHORT, ₴", "Сер. ккал/день", "Повтори страв", "Сер. готування, хв/день", "Б/Ж/В, г/день"
     };
 
     private String[] metrics(Profile p, DietOptimizationResult r, double wallSec, CatalogData d) {
         if (r.status().name().equals("INFEASIBLE")) {
-            return new String[]{p.code(), p.cost() + "/" + p.macros() + "/" + p.time() + "/" + p.variety(),
+            return new String[]{p.code(), p.cost() + "/" + p.macros() + "/" + p.time() + "/" + p.variety(), "—",
                     r.solverStatus() + " (план INFEASIBLE)", String.format(Locale.ROOT, "%.2f", r.solveTimeSec()),
                     String.format(Locale.ROOT, "%.2f", wallSec), "—", "—", "—", "—", "—", "—", "—"};
         }
@@ -309,6 +328,7 @@ class PriorityExperimentIT {
         return new String[]{
                 p.code(),
                 p.cost() + "/" + p.macros() + "/" + p.time() + "/" + p.variety(),
+                repeatLimit(p, r),
                 String.valueOf(r.solverStatus()) + (r.status().name().equals("INFEASIBLE") ? " (план INFEASIBLE)" : ""),
                 String.format(Locale.ROOT, "%.2f", r.solveTimeSec()),
                 String.format(Locale.ROOT, "%.2f", wallSec),
@@ -323,14 +343,28 @@ class PriorityExperimentIT {
         };
     }
 
+    /** Ліміт повторів, з яким складено план: базовий, послаблений («… ліміт повторів N») або «без ліміту». */
+    private static String repeatLimit(Profile p, DietOptimizationResult r) {
+        String st = String.valueOf(r.solverStatus());
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("ліміт повторів (\\d+)").matcher(st);
+        if (m.find()) {
+            return m.group(1);
+        }
+        if (st.contains("без ліміту")) {
+            return "без ліміту";
+        }
+        return String.valueOf(com.dietoptimizer.optimization.VarietyLimits.baseLimit(p.variety()));
+    }
+
     private void writeReport(String label, CatalogData d, List<String[]> rows) throws IOException {
         Path dir = Path.of("experiments");
         Files.createDirectories(dir);
         StringBuilder md = new StringBuilder();
         md.append("# Експеримент пріоритетів A–H — ").append(label).append("\n\n");
         md.append("Дата: ").append(LocalDateTime.now().withNano(0)).append(". Дані: ").append(d.source())
-                .append(". Профіль: 2100 ккал, бюджет ").append(BUDGET.toPlainString()).append(" ₴, 3 прийоми, 45 хв/день, усі типи приготування, без виключень, без запасів. ")
-                .append("Решатель: 4 потоки, ліміт 15 с.\n\n");
+                .append(". Налаштування: ").append(reportSettings).append(". ")
+                .append("Решатель: ").append(Integer.getInteger("experiment.workers", 4)).append(" потоків, ліміт ")
+                .append(System.getProperty("experiment.primarySec", "15")).append(" с.\n\n");
         md.append("| ").append(String.join(" | ", HEADER)).append(" |\n|");
         md.append("---|".repeat(HEADER.length)).append("\n");
         StringBuilder csv = new StringBuilder(String.join(";", HEADER)).append("\n");

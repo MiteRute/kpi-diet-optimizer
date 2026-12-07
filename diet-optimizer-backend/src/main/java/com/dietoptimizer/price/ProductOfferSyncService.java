@@ -116,6 +116,8 @@ public class ProductOfferSyncService {
         products.forEach(p -> lastAttemptByProduct.put(p.getId(), attemptAt));
         try {
             StoreContext context = silpoMcpClient.getStoreContext();
+            log.info("Silpo offer sync for {} product(s) in store {}, deliveryType={}",
+                    products.size(), context.describe(), context.deliveryType());
             Map<Long, String> queryByProductId = new LinkedHashMap<>();
             for (Product product : products) {
                 queryByProductId.put(product.getId(), effectiveSearchQuery(product));
@@ -189,7 +191,7 @@ public class ProductOfferSyncService {
                         "Не вдалося знайти актуальні товари в каталозі Сільпо; використано збережені ціни.");
             }
             String note = String.format("Оновлено товари Сільпо для %d з %d продуктів", updatedCount, products.size());
-            log.info("Silpo MCP offer sync succeeded: {}", note);
+            log.info("Silpo MCP offer sync succeeded in store {}: {}", context.describe(), note);
             return new OfferSyncResult(updatedCount, false, note);
         } catch (Exception ex) {
             log.warn("Silpo MCP offer sync failed ({}); using stored offers / catalog snapshot.", ex.getMessage(), ex);

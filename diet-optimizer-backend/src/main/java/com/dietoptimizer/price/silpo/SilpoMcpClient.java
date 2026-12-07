@@ -158,6 +158,7 @@ public class SilpoMcpClient {
         boolean numericBranchId = false;
         String deliveryType = null;
         String branchSource = "cart";
+        String branchName = null;
 
         // 1. Check user's active shopping cart first
         try {
@@ -215,6 +216,7 @@ public class SilpoMcpClient {
             numericBranchId = idNode.isIntegralNumber();
             deliveryType = "SelfPickup";
             branchSource = "first open pickup branch (fallback)";
+            branchName = describeBranchNode(selectedBranch);
         }
 
         if (deliveryType == null || deliveryType.isBlank()) {
@@ -237,10 +239,15 @@ public class SilpoMcpClient {
                     branchId, deliveryType);
         }
 
-        log.info("Resolved Silpo store context: branchId={} ({}), deliveryType={}, timeslot=[{} .. {}]",
-                branchId, branchSource, deliveryType, timeslotStart, timeslotEnd);
+        if (branchName == null) {
+            branchName = lookupBranchName(branchId);
+        }
+        log.info("Resolved Silpo store context: branchId={} ({}; {}), deliveryType={}, timeslot=[{} .. {}]",
+                branchId, branchName != null ? branchName : "name unknown", branchSource, deliveryType,
+                timeslotStart, timeslotEnd);
 
-        return new StoreContext(branchId, numericBranchId, deliveryType, timeslotStart, timeslotEnd, Instant.now());
+        return new StoreContext(branchId, numericBranchId, deliveryType, timeslotStart, timeslotEnd, Instant.now(),
+                branchName, branchSource);
     }
 
     JsonNode callTool(String toolName, Map<String, Object> arguments) {
@@ -775,6 +782,36 @@ public class SilpoMcpClient {
             }
         }
         return null;
+    }
+
+    /** Назва магазину («Одеса, вул. …») зі списку магазинів; один запит на оновлення контексту (раз на годину). */
+    private String lookupBranchName(String branchId) {
+        try {
+            Map<String, Object> args = new LinkedHashMap<>();
+            args.put("limit", 500);
+            JsonNode payload = callTool("silpo_list_branches", args);
+            JsonNode branches = payload.isArray() ? payload : firstArrayNode(payload, "branches", "items", "data", "results");
+            if (branches != null && branches.isArray()) {
+                for (JsonNode b : branches) {
+                    String id = extractTextField(b, "branchId", "id");
+                    if (branchId.equals(id)) {
+                        return describeBranchNode(b);
+                    }
+                }
+            }
+        } catch (Exception ex) {
+            log.debug("Could not resolve Silpo branch name for {}: {}", branchId, ex.getMessage());
+        }
+        return null;
+    }
+
+    private String describeBranchNode(JsonNode branch) {
+        String city = extractTextField(branch, "city");
+        String address = extractTextField(branch, "address");
+        if (city == null && address == null) {
+            return null;
+        }
+        return city == null ? address : address == null ? city : city + ", " + address;
     }
 
     /** branchId першої відправки кошика: {@code cart.shipments[0].branchId} (або {@code shipments[0]}). */

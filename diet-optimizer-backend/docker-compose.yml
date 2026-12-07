@@ -40,6 +40,7 @@ services:
       SILPO_MCP_ENABLED: ${SILPO_MCP_ENABLED:-true}
       SILPO_TOKENS_FILE: ${SILPO_TOKENS_FILE:-/app/.silpo-tokens.json}
       SILPO_SCHEDULED_SYNC_ENABLED: ${SILPO_SCHEDULED_SYNC_ENABLED:-true}
+      SILPO_SCHEDULED_SYNC_CRON: ${SILPO_SCHEDULED_SYNC_CRON:-0 0 6 * * *}
     volumes:
       - ./.silpo-tokens.json:/app/.silpo-tokens.json
     ports:
