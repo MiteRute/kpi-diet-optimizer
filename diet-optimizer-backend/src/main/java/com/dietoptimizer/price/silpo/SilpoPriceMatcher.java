@@ -76,7 +76,21 @@ public class SilpoPriceMatcher {
             // консервація замість свіжого овоча («Перець Верес солодкий стерилізований с/б»);
             // для консервованого продукту каталогу дозволено, див. PRESERVED_ROOTS
             "стерилізован",
-            "марінован"
+            "марінован",
+            // похідні від томатів замість свіжих помідорів («Паста томатна», «Сік томатний», «Кетчуп»);
+            // свіжі в назві — іменник «Томат/Томати», тому «томатн» безпечно відсікає переробку
+            "томатн",
+            "кетчуп"
+    );
+
+    /**
+     * Синоніми головних слів (за початком слова): у Сільпо свіжі помідори називаються «Томат …»,
+     * білокачанна капуста — «Капуста білоголова», цільнозерновий хліб — «Хліб … Повнозерновий».
+     */
+    private static final List<List<String>> SYNONYM_ROOTS = List.of(
+            List.of("помідор", "томат"),
+            List.of("білокачан", "білоголов"),
+            List.of("цільнозерн", "повнозерн")
     );
 
     /**
@@ -181,6 +195,8 @@ public class SilpoPriceMatcher {
             "(?iu)(\\d+(?:[.,]\\d+)?)\\s*(кг|kg|гр|г|g|мл|ml|л|l|шт|pcs)(?![a-zа-яіїєґ])"
     );
 
+    private static final Pattern BARE_PIECE_PATTERN = Pattern.compile("(?iu)\\s*(шт\\.?|pcs)\\s*");
+
     private static final Pattern MULTIPACK_PATTERN = Pattern.compile("(?iu)^\\s*(\\d{1,3})\\s*[*xх×]\\s*(?=\\d)");
 
     /** Апостроф усередині слова («м'якоть», «в'ялений») — частина слова. */
@@ -242,6 +258,7 @@ public class SilpoPriceMatcher {
             int sizeG;
             BigDecimal price;
             BigDecimal oldPrice = null;
+            boolean pieceSized = false;
             if (candidate.weighted()) {
                 // Ціна вагового товару в Сільпо — за кг; пропозиція = один крок продукту
                 sizeG = weightedStepG(product, candidate);
@@ -250,7 +267,10 @@ public class SilpoPriceMatcher {
                     oldPrice = candidate.oldPrice().multiply(BigDecimal.valueOf(sizeG)).divide(THOUSAND, 2, RoundingMode.HALF_UP);
                 }
             } else {
-                OptionalDouble grams = packageGrams(candidate, product.getUnitWeightG());
+                Integer pieceWeightG = pieceWeightG(product);
+                OptionalDouble grams = packageGrams(candidate, pieceWeightG);
+                // Розмір із ваги штуки («шт» × piece_weight_g) — оцінка, тому для неї жорсткіший захист ціни за кг
+                pieceSized = grams.isPresent() && pieceWeightG != null && packageGrams(candidate, null).isEmpty();
                 if (grams.isEmpty() || Math.round(grams.getAsDouble()) <= 0) {
                     // Без розміру упаковку неможливо оптимізувати
                     log.debug("Skipping Silpo item without package size for product [id={}]: '{}' (ratio='{}')",
@@ -276,9 +296,9 @@ public class SilpoPriceMatcher {
                         candidate.title(), sizeG, price);
                 continue;
             }
-            if (isFreshProduce(product) && catalogPerKg != null
+            if ((isFreshProduce(product) || pieceSized) && catalogPerKg != null
                     && perKg.compareTo(catalogPerKg.multiply(MAX_FRESH_PRODUCE_PRICE_RATIO)) > 0) {
-                log.info("Skipping Silpo item for fresh produce [id={}, name='{}']: {} UAH/kg is more than {}x the catalog "
+                log.info("Skipping Silpo item for fresh produce / piece offer [id={}, name='{}']: {} UAH/kg is more than {}x the catalog "
                                 + "price ({} UAH/kg): '{}', {} g, {} UAH",
                         product.getId(), product.getName(), perKg, MAX_FRESH_PRODUCE_PRICE_RATIO, catalogPerKg,
                         candidate.title(), sizeG, price);
@@ -369,11 +389,22 @@ public class SilpoPriceMatcher {
         if (product.isWeighted() && product.getPackageSizeG() != null && product.getPackageSizeG() > 0) {
             return product.getPackageSizeG();
         }
-        OptionalDouble ratio = parseDisplayRatioGrams(candidate.displayRatio(), product.getUnitWeightG());
+        OptionalDouble ratio = parseDisplayRatioGrams(candidate.displayRatio(), pieceWeightG(product));
         if (ratio.isPresent() && ratio.getAsDouble() >= 1.0) {
             return (int) Math.round(ratio.getAsDouble());
         }
         return DEFAULT_WEIGHTED_STEP_G;
+    }
+
+    /** Вага однієї штуки: products.piece_weight_g, інакше unit_weight_g (> 1, як у яєць), інакше невідома. */
+    public static Integer pieceWeightG(Product product) {
+        if (product == null) {
+            return null;
+        }
+        if (product.getPieceWeightG() != null && product.getPieceWeightG() > 0) {
+            return product.getPieceWeightG();
+        }
+        return product.getUnitWeightG() != null && product.getUnitWeightG() > 1 ? product.getUnitWeightG() : null;
     }
 
     /** Вага фасованого товару: з displayRatio, інакше з назви («Гречка 800 г», «0,9 кг»). */
@@ -524,6 +555,10 @@ public class SilpoPriceMatcher {
 
         Matcher matcher = DISPLAY_RATIO_PATTERN.matcher(displayRatio);
         if (!matcher.find()) {
+            // Просто «шт» без числа («Авокадо Хасс стиглий», 51,49 ₴/шт) — одна штука
+            if (BARE_PIECE_PATTERN.matcher(displayRatio).matches() && unitWeightG != null && unitWeightG > 1) {
+                return OptionalDouble.of((double) unitWeightG * multiplier);
+            }
             return OptionalDouble.empty();
         }
 
@@ -576,7 +611,7 @@ public class SilpoPriceMatcher {
     }
 
     private double tokenMatch(String qToken, Set<String> titleTokens) {
-        if (titleTokens.contains(qToken)) {
+        if (titleTokens.contains(qToken) || hasSynonymMatch(qToken, titleTokens)) {
             return 1.0;
         }
         return qToken.length() >= 3 && hasStemMatch(qToken, titleTokens) ? 0.75 : 0.0;
@@ -595,6 +630,21 @@ public class SilpoPriceMatcher {
             result.add(token);
         }
         return result;
+    }
+
+    /** «помідори» ≈ «томат», «білокачанна» ≈ «білоголова», «цільнозерновий» ≈ «повнозерновий». */
+    private static boolean hasSynonymMatch(String qToken, Set<String> titleTokens) {
+        for (List<String> group : SYNONYM_ROOTS) {
+            if (group.stream().noneMatch(qToken::startsWith)) {
+                continue;
+            }
+            for (String tToken : titleTokens) {
+                if (group.stream().anyMatch(tToken::startsWith)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private boolean hasStemMatch(String qToken, Set<String> titleTokens) {

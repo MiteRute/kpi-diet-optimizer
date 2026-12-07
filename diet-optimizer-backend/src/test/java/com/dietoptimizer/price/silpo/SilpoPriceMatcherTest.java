@@ -440,4 +440,54 @@ class SilpoPriceMatcherTest {
         assertThat(matcher.matchOffers(turkey, List.of(
                 item(4003L, "Індиче філе охолоджене", "377.50", true, "1кг")), 5)).hasSize(1);
     }
+
+    @Test
+    @DisplayName("Synonyms: «Помідори свіжі» matches weighted «Томат …», but not tomato paste / juice / salted")
+    void tomatoSynonym() {
+        Product tomatoes = Product.builder().id(22L).name("Помідори свіжі").packageSizeG(50)
+                .priceUah(new BigDecimal("8.46")).unitWeightG(1).isWeighted(true).build();
+        assertThat(matcher.matchOffers(tomatoes, List.of(
+                item(4401L, "Томат Іспанія червоний", "199.00", true, "100г"),
+                item(4402L, "Томат рожевий", "229.00", true, "100г"),
+                item(4403L, "Томат Rebellion", "259.00", true, "100г"),
+                item(4404L, "Паста томатна «Повна Чаша»", "59.00", false, "250г"),
+                item(4405L, "Сік томатний «Сандора»", "69.00", false, "950мл"),
+                item(4406L, "Помідор слабосолений", "169.15", true, "100г")), 5))
+                .extracting(m -> m.candidate().externalId()).containsExactly(4401L, 4402L, 4403L);
+
+        Product cabbage = Product.builder().id(26L).name("Капуста білокачанна").packageSizeG(50)
+                .priceUah(new BigDecimal("0.90")).unitWeightG(1).isWeighted(true).build();
+        assertThat(matcher.matchOffers(cabbage, List.of(
+                item(4501L, "Капуста білоголова", "17.99", true, "100г"),
+                item(4502L, "Капуста пекінська", "24.99", true, "100г")), 5))
+                .extracting(m -> m.candidate().externalId()).containsExactly(4501L);
+
+        Product bread = Product.builder().id(18L).name("Хліб цільнозерновий").packageSizeG(400)
+                .priceUah(new BigDecimal("33.06")).unitWeightG(1).build();
+        assertThat(matcher.matchOffers(bread, List.of(
+                item(4601L, "Хліб Нове Діло Повнозерновий", "48.60", false, "400г")), 5)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("displayRatio «шт»: size = products.piece_weight_g, guarded by 1.8x catalog price per kg")
+    void pieceOffersUsePieceWeight() {
+        Product avocado = Product.builder().id(32L).name("Авокадо Хасс").packageSizeG(200)
+                .priceUah(new BigDecimal("51.49")).unitWeightG(1).pieceWeightG(200).build();
+        List<OfferMatch> offers = matcher.matchOffers(avocado, List.of(
+                item(4701L, "Авокадо Хасс стиглий", "51.49", false, "шт"),
+                // 169 ₴/шт = 845 ₴/кг при 257 ₴/кг каталогу — понад ×1,8 для штучної оцінки
+                item(4702L, "Авокадо SanLucar", "169.00", false, "шт")), 5);
+        assertThat(offers).extracting(m -> m.candidate().externalId()).containsExactly(4701L);
+        assertThat(offers.get(0).packageSizeG()).isEqualTo(200);
+        assertThat(offers.get(0).priceUah()).isEqualByComparingTo("51.49");
+
+        // Без ваги штуки товар «шт» пропускається, як і раніше
+        Product noPieceWeight = Product.builder().id(32L).name("Авокадо Хасс").packageSizeG(200)
+                .priceUah(new BigDecimal("51.49")).unitWeightG(1).build();
+        assertThat(matcher.matchOffers(noPieceWeight, List.of(
+                item(4701L, "Авокадо Хасс стиглий", "51.49", false, "шт")), 5)).isEmpty();
+
+        assertThat(matcher.parseDisplayRatioGrams("шт", 200)).hasValue(200.0);
+        assertThat(matcher.parseDisplayRatioGrams("шт", null)).isEmpty();
+    }
 }

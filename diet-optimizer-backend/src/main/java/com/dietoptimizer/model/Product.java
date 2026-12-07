@@ -76,6 +76,13 @@ public class Product {
     @Builder.Default
     private Integer unitWeightG = 1;
 
+    /**
+     * Вага однієї штуки для товарів Сільпо з displayRatio «шт» (V23): «Авокадо Хасс стиглий» 51,49 ₴/шт → 200 г.
+     * NULL — штучні товари без ваги пропускаються (або використовується unit_weight_g, якщо він > 1).
+     */
+    @Column(name = "piece_weight_g")
+    private Integer pieceWeightG;
+
     @Column(name = "is_weighted", nullable = false)
     @Builder.Default
     private Boolean isWeighted = false;
