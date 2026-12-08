@@ -137,7 +137,14 @@ fun CartScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(text = "Кошик покупок", style = MaterialTheme.typography.headlineMedium)
+            Column(modifier = Modifier.weight(1f, fill = false)) {
+                Text(text = "Кошик покупок", style = MaterialTheme.typography.headlineMedium)
+                Text(
+                    text = "Ціни: ${plan.priceSource ?: "каталог застосунку"}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = DietColors.TextSecondary
+                )
+            }
             if (staleCount == 0) {
                 OutlinedButton(
                     onClick = { onRefreshPrices(plan.id) },

@@ -46,6 +46,21 @@ public class ProductOfferSyncService {
         return silpoProperties.isEnabled();
     }
 
+    /**
+     * Звідки ціни кошика, для рядка «Ціни: …»: «Сільпо, Одеса, вул. Євгена Танцюри, 51» для зафіксованого магазину,
+     * «Сільпо» — магазин з кошика, null — Сільпо вимкнено (ціни каталогу).
+     */
+    public String priceSourceLabel() {
+        if (!isEnabled()) {
+            return null;
+        }
+        SilpoProperties.Store store = silpoProperties.getStore();
+        if (store != null && store.isFixed() && store.getLabel() != null && !store.getLabel().isBlank()) {
+            return "Сільпо, " + store.getLabel().trim();
+        }
+        return "Сільпо";
+    }
+
     /** Ліміт часу синхронізації під час генерації плану, с. */
     public long planSyncBudgetSeconds() {
         return silpoProperties.getPlanSyncBudgetSeconds();

@@ -188,6 +188,65 @@ class SilpoMcpClientTest {
         assertThat(banana.slug()).isEqualTo("banany-vagovi-12345");
     }
 
+    @Test
+    @DisplayName("Fixed store app.silpo.store.*: branch from config, Silpo cart is never read")
+    @SuppressWarnings("unchecked")
+    void fixedStoreFromConfigSkipsCart(@TempDir Path tempDir) throws Exception {
+        Path tokenFile = tempDir.resolve(".silpo-tokens.json");
+        SilpoTokenStore store = new SilpoTokenStore(tokenFile, objectMapper);
+        store.saveAtomically(SilpoTokens.builder()
+                .mcpUrl("https://mcp.silpo.ua/mcp").tokenEndpoint("https://auth.silpo.ua/oauth/token")
+                .clientId("client-42").accessToken("valid-token").refreshToken("refresh-1")
+                .expiresAt(Instant.now().plusSeconds(3600).toString()).build());
+
+        SilpoProperties props = new SilpoProperties();
+        props.setMcpUrl("https://mcp.silpo.ua/mcp");
+        props.setTokensFile(tokenFile.toString());
+        props.getStore().setBranchId("1edb6b68-3321-6ff6-9ff3-b1c3429a642e");
+        props.getStore().setDeliveryType("DeliveryHome");
+        props.getStore().setLabel("Одеса, вул. Євгена Танцюри, 51");
+
+        HttpClient httpClient = mock(HttpClient.class);
+        List<String> toolsCalled = new java.util.concurrent.CopyOnWriteArrayList<>();
+        AtomicReference<String> slotsBody = new AtomicReference<>();
+        when(httpClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class))).thenAnswer(inv -> {
+            String body = readBody(inv.getArgument(0));
+            JsonNode rpc = objectMapper.readTree(body);
+            String method = rpc.path("method").asText();
+            if ("initialize".equals(method)) {
+                return mockResponse(200, "application/json", "sess-1",
+                        "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\"}}");
+            }
+            if ("tools/list".equals(method)) {
+                return mockResponse(200, "application/json", "sess-1",
+                        "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[]}}");
+            }
+            if (!"tools/call".equals(method)) {
+                return mockResponse(202, "application/json", "sess-1", "");
+            }
+            String tool = rpc.path("params").path("name").asText();
+            toolsCalled.add(tool);
+            if ("silpo_get_time_slots".equals(tool)) {
+                slotsBody.set(body);
+                return mockResponse(200, "application/json", "sess-1", """
+                        {"jsonrpc":"2.0","id":5,"result":{"content":[{"type":"text","text":"{\\"slots\\":[{\\"available\\":true,\\"start\\":\\"2026-12-09T08:00:00Z\\",\\"end\\":\\"2026-12-09T10:00:00Z\\"}]}"}]}}
+                        """);
+            }
+            return mockResponse(200, "application/json", "sess-1",
+                    "{\"jsonrpc\":\"2.0\",\"id\":9,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"{}\"}]}}");
+        });
+
+        StoreContext ctx = new SilpoMcpClient(props, objectMapper, httpClient, store).getStoreContext();
+
+        assertThat(ctx.branchId()).isEqualTo("1edb6b68-3321-6ff6-9ff3-b1c3429a642e");
+        assertThat(ctx.deliveryType()).isEqualTo("DeliveryHome");
+        assertThat(ctx.source()).isEqualTo("config");
+        assertThat(ctx.branchName()).isEqualTo("Одеса, вул. Євгена Танцюри, 51");
+        assertThat(ctx.timeslotStart()).isEqualTo("2026-12-09T08:00:00Z");
+        assertThat(toolsCalled).containsExactly("silpo_get_time_slots");
+        assertThat(slotsBody.get()).contains("1edb6b68-3321-6ff6-9ff3-b1c3429a642e");
+    }
+
     private String readBody(HttpRequest req) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         req.bodyPublisher().orElseThrow().subscribe(new Flow.Subscriber<>() {

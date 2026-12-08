@@ -160,8 +160,18 @@ public class SilpoMcpClient {
         String branchSource = "cart";
         String branchName = null;
 
+        SilpoProperties.Store fixedStore = properties.getStore();
+        if (fixedStore != null && fixedStore.isFixed()) {
+            // 0. Зафіксований магазин з конфігурації (app.silpo.store.*): кошик Сільпо не читаємо
+            branchId = fixedStore.getBranchId().trim();
+            numericBranchId = branchId.chars().allMatch(Character::isDigit);
+            deliveryType = fixedStore.getDeliveryType();
+            branchSource = "config";
+            branchName = fixedStore.getLabel();
+        }
+
         // 1. Check user's active shopping cart first
-        try {
+        if (branchId == null) try {
             JsonNode myCart = callTool("silpo_get_my_shopping_cart", Map.of());
             boolean exists = myCart.path("exists").asBoolean(false);
             if (exists) {

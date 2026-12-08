@@ -360,7 +360,9 @@ data class MealPlanResponse(
     val shoppingCart: List<ShoppingCartItemResponse> = emptyList(),
     val createdAt: String? = null,
     /** Позначка «Я купив(ла)»: null — кошик ще не куплено. */
-    val purchasedAt: String? = null
+    val purchasedAt: String? = null,
+    /** «Сільпо, Одеса, вул. Євгена Танцюри, 51» — звідки ціни кошика; null — ціни каталогу. */
+    val priceSource: String? = null
 )
 
 data class PurchasedRequest(

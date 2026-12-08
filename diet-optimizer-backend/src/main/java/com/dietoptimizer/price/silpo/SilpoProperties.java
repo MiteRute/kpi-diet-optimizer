@@ -39,4 +39,23 @@ public class SilpoProperties {
 
     /** Загальний ліміт часу синхронізації перед генерацією плану, с; далі — збережені пропозиції або резерв. */
     private long planSyncBudgetSeconds = 10;
+
+    /**
+     * Зафіксований магазин: якщо {@code branch-id} задано, синк бере магазин звідси, а не з кошика Сільпо
+     * (персональний акаунт Сільпо — розвиток у дипломі). Порожній — старе визначення: кошик → перший відкритий.
+     */
+    private Store store = new Store();
+
+    @Getter
+    @Setter
+    public static class Store {
+        private String branchId;
+        private String deliveryType = "DeliveryHome";
+        /** Підпис магазину в застосунку: «Одеса, вул. Євгена Танцюри, 51». */
+        private String label;
+
+        public boolean isFixed() {
+            return branchId != null && !branchId.isBlank();
+        }
+    }
 }

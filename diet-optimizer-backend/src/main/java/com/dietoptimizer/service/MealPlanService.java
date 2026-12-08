@@ -189,7 +189,8 @@ public class MealPlanService {
                     List.of(),
                     List.of(),
                     null,
-                    null
+                    null,
+                    offerSyncService.priceSourceLabel()
             );
         }
 
@@ -1219,7 +1220,8 @@ public class MealPlanService {
                 dayResponses,
                 cartResponses,
                 plan.getCreatedAt(),
-                plan.getPurchasedAt()
+                plan.getPurchasedAt(),
+                offerSyncService.priceSourceLabel()
         );
     }
 
