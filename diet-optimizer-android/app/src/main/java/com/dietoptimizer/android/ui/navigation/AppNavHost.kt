@@ -28,6 +28,9 @@ import androidx.navigation.navArgument
 import com.dietoptimizer.android.data.remote.PlanStatus
 import com.dietoptimizer.android.ui.components.DietSnackbarHost
 import com.dietoptimizer.android.ui.components.PlanGeneratingDialog
+import com.dietoptimizer.android.ui.components.PlanWeekStrip
+import com.dietoptimizer.android.ui.components.parseIsoDateOrNull
+import com.dietoptimizer.android.ui.viewmodel.DietUiState
 import com.dietoptimizer.android.ui.screens.*
 import com.dietoptimizer.android.ui.theme.DietColors
 import com.dietoptimizer.android.ui.viewmodel.DietViewModel
@@ -273,32 +276,44 @@ fun AppNavHost(viewModel: DietViewModel) {
             }
 
             composable(Routes.MENU) {
+              WeekScopedScreen(uiState = uiState, viewModel = viewModel) {
                 MenuScreen(
                     uiState = uiState,
+                    isPastWeek = viewModel.isSelectedWeekPast(),
                     estimateRecipeCost = viewModel::estimateRecipeCostUah,
                     onSelectDay = viewModel::selectDay,
-                    onSelectPlan = { planId, dayOfWeek ->
-                        viewModel.openHistoryPlan(planId, dayOfWeek)
-                    },
+                    onShiftWeek = viewModel::shiftWeek,
                     onOpenDishDetail = { item ->
                         navController.navigate(Routes.dishDetail(item.id))
                     },
-                    onGenerateCurrentWeekPlan = {
-                        viewModel.generatePlanForCurrentWeek { status ->
+                    onGenerateWeekPlan = {
+                        viewModel.generatePlanForSelectedWeek { status ->
                             if (status == PlanStatus.INFEASIBLE) {
                                 navigateToMainTab(Routes.SUMMARY)
                             }
                         }
                     },
+                    onGoToCurrentWeek = viewModel::goToCurrentWeek,
                     onGoToProfileSetup = { navController.navigate(Routes.PROFILE_SETUP) },
                     onGoToSummary = { navigateToMainTab(Routes.SUMMARY) }
                 )
+              }
             }
 
             composable(Routes.CART) {
                 BackHandler { navigateToMainTab(Routes.MENU) }
+              WeekScopedScreen(uiState = uiState, viewModel = viewModel) {
                 CartScreen(
                     uiState = uiState,
+                    isPastWeek = viewModel.isSelectedWeekPast(),
+                    canPlanNextWeek = viewModel.canPlanNextWeek(),
+                    onGenerateWeekPlan = { viewModel.generatePlanForSelectedWeek() },
+                    onGoToCurrentWeek = viewModel::goToCurrentWeek,
+                    onPlanNextWeek = {
+                        viewModel.generatePlanForNextWeek { status ->
+                            navigateToMainTab(if (status == PlanStatus.FEASIBLE) Routes.MENU else Routes.SUMMARY)
+                        }
+                    },
                     onRefreshPrices = viewModel::refreshCartPrices,
                     onGoToProfileSetup = { navController.navigate(Routes.PROFILE_SETUP) },
                     onGoToSummary = { navigateToMainTab(Routes.SUMMARY) },
@@ -307,18 +322,23 @@ fun AppNavHost(viewModel: DietViewModel) {
                     onReopenReplan = viewModel::reopenReplanProposal,
                     onSetPurchased = viewModel::setPlanPurchased
                 )
+              }
             }
 
             composable(Routes.SUMMARY) {
                 BackHandler { navigateToMainTab(Routes.MENU) }
+              WeekScopedScreen(uiState = uiState, viewModel = viewModel) {
                 SummaryScreen(
                     uiState = uiState,
                     onEditParameters = { navController.navigate(Routes.PROFILE_SETUP) },
                     onOpenWarningDish = { item ->
                         navController.navigate(Routes.dishDetail(item.id))
                     },
-                    onRetryGenerate = { viewModel.generatePlanForCurrentWeek() }
+                    onRetryGenerate = { viewModel.generatePlanForSelectedWeek() },
+                    isPastWeek = viewModel.isSelectedWeekPast(),
+                    onGoToCurrentWeek = viewModel::goToCurrentWeek
                 )
+              }
             }
 
             composable(Routes.PROFILE) {
@@ -369,9 +389,11 @@ fun AppNavHost(viewModel: DietViewModel) {
                         snackbarHostState = dishDetailSnackbarHostState,
                         estimateRecipeCost = viewModel::estimateRecipeCostUah,
                         onBack = { navController.popBackStack() },
-                        swapLockedReason = if (activePlan.purchasedAt != null) {
-                            "Зніміть позначку «Я купив(ла)», щоб змінити меню"
-                        } else null,
+                        swapLockedReason = when {
+                            viewModel.isSelectedWeekPast() -> "Минулий тиждень доступний лише для перегляду"
+                            activePlan.purchasedAt != null -> "Зніміть позначку «Я купив(ла)», щоб змінити меню"
+                            else -> null
+                        },
                         onPreviewSwap = viewModel::previewMealSwap,
                         onConfirmSwap = { planId, id, newRecipeId ->
                             viewModel.confirmMealSwap(planId, id, newRecipeId) {
@@ -403,5 +425,59 @@ fun AppNavHost(viewModel: DietViewModel) {
                 }
             }
         )
+    }
+}
+
+/**
+ * Обгортка вкладок «Меню», «Кошик» і «Підсумок»: зверху спільна тижнева смуга (вибраний тиждень у DietViewModel),
+ * нижче екран. Відступ під статус-бар бере на себе обгортка, тож власний відступ екрана стає нульовим.
+ */
+@Composable
+private fun WeekScopedScreen(
+    uiState: DietUiState,
+    viewModel: DietViewModel,
+    content: @Composable () -> Unit
+) {
+    if (uiState.profile == null) {
+        content()
+        return
+    }
+    val week = parseIsoDateOrNull(uiState.selectedWeekStart) ?: viewModel.currentWeekStart()
+    val current = viewModel.currentWeekStart()
+    val plan = uiState.activePlan
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DietColors.AppBackground)
+            .statusBarsPadding()
+    ) {
+        PlanWeekStrip(
+            weekStart = week,
+            caption = when {
+                week.isBefore(current) -> "Минулий тиждень: лише перегляд"
+                week == current -> "Поточний тиждень"
+                week == current.plusWeeks(1) -> "Наступний тиждень"
+                else -> "Через тиждень"
+            },
+            canGoPrev = week.isAfter(viewModel.minWeekStart()),
+            canGoNext = week.isBefore(viewModel.maxWeekStart()),
+            isSwitching = uiState.isSwitchingPlan,
+            onPrev = { viewModel.shiftWeek(-1) },
+            onNext = { viewModel.shiftWeek(1) },
+            onGoToCurrentWeek = viewModel::goToCurrentWeek,
+            canDeletePlan = plan?.id != null,
+            planPurchased = plan?.purchasedAt != null,
+            onDeletePlan = viewModel::deleteSelectedWeekPlan,
+            modifier = Modifier
+                .padding(horizontal = 18.dp)
+                .padding(top = 10.dp)
+        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            content()
+        }
     }
 }

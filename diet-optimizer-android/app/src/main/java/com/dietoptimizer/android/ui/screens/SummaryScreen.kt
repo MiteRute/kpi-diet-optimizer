@@ -35,10 +35,39 @@ fun SummaryScreen(
     uiState: DietUiState,
     onEditParameters: () -> Unit,
     onOpenWarningDish: (MealPlanItemResponse) -> Unit,
-    onRetryGenerate: () -> Unit = {}
+    onRetryGenerate: () -> Unit = {},
+    isPastWeek: Boolean = false,
+    onGoToCurrentWeek: () -> Unit = {}
 ) {
     val plan = uiState.activePlan
     val profile = uiState.profile
+
+    if (plan == null && profile != null && uiState.isSwitchingPlan) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = DietColors.PrimaryGreen)
+        }
+        return
+    }
+
+    if (plan == null && profile != null) {
+        EmptyPlanStateCard(
+            icon = Icons.Rounded.BarChart,
+            title = "Підсумку ще немає",
+            subtitle = if (isPastWeek) "На цей минулий тиждень плану немає." else "На цей тиждень меню ще немає.",
+            buttonText = when {
+                isPastWeek -> "До поточного тижня"
+                uiState.isGeneratingPlan -> "Генерація плану..."
+                else -> "Скласти меню на цей тиждень"
+            },
+            onButtonClick = {
+                when {
+                    isPastWeek -> onGoToCurrentWeek()
+                    !uiState.isGeneratingPlan -> onRetryGenerate()
+                }
+            }
+        )
+        return
+    }
 
     if (plan == null) {
         EmptyPlanStateCard(

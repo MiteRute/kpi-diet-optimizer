@@ -358,15 +358,16 @@ class MealPlanServiceTest {
     @Test
     @DisplayName("Normalizes requested date to Monday and replaces only plans of the same week (incl. legacy mid-week plans)")
     void shouldNormalizeToMondayAndReplaceOnlySameWeekPlans() {
-        LocalDate monday = LocalDate.of(2026, 11, 30);
+        // Наступний тиждень відносно сьогодні: минулі тижні вже не приймаються (PlanWeek.isAllowedStart)
+        LocalDate monday = PlanWeek.mondayOf(LocalDate.now(PlanWeek.PLAN_ZONE)).plusWeeks(1);
         MealPlan mondayPlan = MealPlan.builder()
                 .id(30L).user(user).startDate(monday).status(PlanStatus.FEASIBLE)
                 .createdAt(monday.atTime(9, 0)).build();
         MealPlan legacySundayPlan = MealPlan.builder()
-                .id(31L).user(user).startDate(LocalDate.of(2026, 12, 6)).status(PlanStatus.FEASIBLE)
-                .createdAt(LocalDate.of(2026, 12, 6).atTime(14, 0)).build();
+                .id(31L).user(user).startDate(monday.plusDays(6)).status(PlanStatus.FEASIBLE)
+                .createdAt(monday.plusDays(6).atTime(14, 0)).build();
         MealPlan nextWeekPlan = MealPlan.builder()
-                .id(32L).user(user).startDate(LocalDate.of(2026, 12, 7)).status(PlanStatus.FEASIBLE)
+                .id(32L).user(user).startDate(monday.plusDays(7)).status(PlanStatus.FEASIBLE)
                 .createdAt(monday.atTime(10, 0)).build();
 
         when(userRepository.findById(1L)).thenReturn(Optional.of(user));
@@ -395,8 +396,8 @@ class MealPlanServiceTest {
             return p;
         });
 
-        // Wednesday of the week 30.11..06.12 -> plan starts on Monday 30.11
-        MealPlanResponse response = mealPlanService.generatePlan(1L, LocalDate.of(2026, 12, 2));
+        // Середа тижня -> план починається з понеділка
+        MealPlanResponse response = mealPlanService.generatePlan(1L, monday.plusDays(2));
 
         assertThat(response.startDate()).isEqualTo(monday);
         @SuppressWarnings("unchecked")
@@ -405,6 +406,63 @@ class MealPlanServiceTest {
         assertThat(deletedCaptor.getValue())
                 .extracting(MealPlan::getId)
                 .containsExactlyInAnyOrder(30L, 31L);
+    }
+
+    @Test
+    @DisplayName("Week range: a past week and more than two weeks ahead are refused with 400 before the solver runs")
+    void generateRefusesWeeksOutOfRange() {
+        LocalDate currentMonday = PlanWeek.mondayOf(LocalDate.now(PlanWeek.PLAN_ZONE));
+        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+
+        for (LocalDate requested : List.of(currentMonday.minusDays(1), currentMonday.plusWeeks(3))) {
+            assertThatThrownBy(() -> mealPlanService.generatePlan(1L, requested))
+                    .isInstanceOfSatisfying(ApiException.class, e -> {
+                        assertThat(e.getStatus().value()).isEqualTo(400);
+                        assertThat(e.getCode()).isEqualTo(MealPlanService.ERROR_CODE_WEEK_OUT_OF_RANGE);
+                        assertThat(e.getExtra()).containsEntry("maxStartDate", currentMonday.plusWeeks(2).toString());
+                    });
+        }
+        verify(solver, never()).solve(any());
+    }
+
+    @Test
+    @DisplayName("Week range: the current week (any day) and two weeks ahead are accepted and normalized to Monday")
+    void generateAcceptsCurrentAndTwoWeeksAhead() {
+        LocalDate currentMonday = PlanWeek.mondayOf(LocalDate.now(PlanWeek.PLAN_ZONE));
+        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(profileRepository.findByUserId(1L)).thenReturn(Optional.of(profile));
+        when(productRepository.findAllByOrderByIdAsc()).thenReturn(List.of(oats));
+        when(recipeRepository.findAllWithIngredients()).thenReturn(List.of(breakfastRecipe));
+        when(pantryItemRepository.findByUserIdOrderByProductNameAsc(1L)).thenReturn(List.of());
+        when(mealPlanRepository.findByUserIdOrderByCreatedAtDesc(1L)).thenReturn(List.of());
+        when(solver.solve(any())).thenReturn(new DietOptimizationResult(
+                PlanStatus.INFEASIBLE, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, 0,
+                List.of(), List.of(), List.of(), null));
+
+        assertThat(mealPlanService.generatePlan(1L, currentMonday.plusDays(6)).startDate()).isEqualTo(currentMonday);
+        assertThat(mealPlanService.generatePlan(1L, currentMonday.plusWeeks(2).plusDays(3)).startDate())
+                .isEqualTo(currentMonday.plusWeeks(2));
+        verify(solver, times(2)).solve(any());
+    }
+
+    @Test
+    @DisplayName("Plan by week: purchased plan wins over a newer one; a week without plans is empty")
+    void planForWeekPrefersPurchased() {
+        LocalDate monday = PlanWeek.mondayOf(LocalDate.now(PlanWeek.PLAN_ZONE)).plusWeeks(1);
+        MealPlan newer = MealPlan.builder().id(41L).user(user).startDate(monday).status(PlanStatus.FEASIBLE)
+                .createdAt(LocalDateTime.now()).build();
+        MealPlan purchased = MealPlan.builder().id(40L).user(user).startDate(monday).status(PlanStatus.FEASIBLE)
+                .purchasedAt(LocalDateTime.now().minusDays(1)).createdAt(LocalDateTime.now().minusDays(2)).build();
+        MealPlan otherWeek = MealPlan.builder().id(39L).user(user).startDate(monday.minusWeeks(1)).status(PlanStatus.FEASIBLE)
+                .createdAt(LocalDateTime.now()).build();
+        when(mealPlanRepository.findByUserIdAndStatusNotOrderByCreatedAtDesc(1L, PlanStatus.INFEASIBLE))
+                .thenReturn(List.of(newer, otherWeek, purchased));
+        lenient().when(profileRepository.findByUserId(1L)).thenReturn(Optional.of(profile));
+
+        assertThat(mealPlanService.getPlanForWeek(1L, monday.plusDays(4))).get()
+                .extracting(MealPlanResponse::id).isEqualTo(40L);
+        assertThat(mealPlanService.getPlanForWeek(1L, monday.plusWeeks(1))).isEmpty();
     }
 
     /** Запаси й журнал у пам'яті: репозиторії-моки поводяться як JPA (ті самі об'єкти, id при збереженні). */

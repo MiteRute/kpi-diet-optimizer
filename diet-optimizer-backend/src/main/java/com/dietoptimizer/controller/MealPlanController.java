@@ -7,10 +7,13 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.LocalDate;
 import java.util.List;
 
 @RestController
@@ -34,6 +37,17 @@ public class MealPlanController {
     @Operation(summary = "List current user's saved meal plans")
     public List<MealPlanSummaryResponse> listPlans(@AuthenticationPrincipal UserPrincipal principal) {
         return mealPlanService.listPlans(principal.getId());
+    }
+
+    @GetMapping("/by-week")
+    @Operation(summary = "Plan of the week containing startDate (purchased first, else newest); 204 if the week has no plan")
+    public ResponseEntity<MealPlanResponse> getPlanForWeek(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate
+    ) {
+        return mealPlanService.getPlanForWeek(principal.getId(), startDate)
+                .map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.noContent().build());
     }
 
     @GetMapping("/{id}")

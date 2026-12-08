@@ -71,6 +71,10 @@ interface DietApiService {
     @GET("api/plans")
     suspend fun getPlans(): List<MealPlanSummaryResponse>
 
+    /** План тижня (204 = на тиждень плану немає). */
+    @GET("api/plans/by-week")
+    suspend fun getPlanForWeek(@Query("startDate") startDate: String): Response<MealPlanResponse>
+
     @GET("api/plans/{id}")
     suspend fun getPlan(@Path("id") id: Long): MealPlanResponse
 

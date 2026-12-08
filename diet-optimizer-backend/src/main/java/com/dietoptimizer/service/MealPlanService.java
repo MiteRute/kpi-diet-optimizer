@@ -103,6 +103,8 @@ public class MealPlanService {
 
     /** Код відмови: план позначено «Я купив(ла)», меню змінювати не можна. */
     public static final String ERROR_CODE_PLAN_PURCHASED = "PLAN_PURCHASED";
+    /** Код відмови: тиждень у минулому або далі ніж на два тижні вперед. */
+    public static final String ERROR_CODE_WEEK_OUT_OF_RANGE = "WEEK_OUT_OF_RANGE";
     public static final String PLAN_PURCHASED_MESSAGE = "Зніміть позначку «Я купив(ла)», щоб змінити меню";
 
     /** Тиждень, позначений «Я купив(ла)», не перескладається: спершу треба зняти позначку (409). */
@@ -127,7 +129,16 @@ public class MealPlanService {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Користувача не знайдено"));
         // Plan week is always Monday..Sunday (PlanWeek): requested date -> its Monday, no date -> default rule
-        LocalDate startDate = PlanWeek.resolveStart(requestedStartDate, LocalDate.now(PlanWeek.PLAN_ZONE));
+        LocalDate today = LocalDate.now(PlanWeek.PLAN_ZONE);
+        LocalDate startDate = PlanWeek.resolveStart(requestedStartDate, today);
+        if (!PlanWeek.isAllowedStart(startDate, today)) {
+            // Минулі тижні лише для перегляду; далі ніж на два тижні вперед ціни й запаси ще невідомі
+            throw new ApiException(HttpStatus.BAD_REQUEST, ERROR_CODE_WEEK_OUT_OF_RANGE,
+                    "Меню можна скласти на поточний тиждень або до двох тижнів уперед",
+                    Map.of("startDate", startDate.toString(),
+                            "minStartDate", PlanWeek.minStart(today).toString(),
+                            "maxStartDate", PlanWeek.maxStart(today).toString()));
+        }
         // Перевіряємо до решателя: куплений тиждень не перескладається
         mealPlanRepository.findByUserIdOrderByCreatedAtDesc(userId).stream()
                 .filter(existing -> existing.getPurchasedAt() != null
@@ -278,6 +289,22 @@ public class MealPlanService {
     public MealPlanResponse getPlan(Long userId, Long planId) {
         MealPlan plan = getOwnedPlan(userId, planId);
         return toPlanResponse(plan, null);
+    }
+
+    /**
+     * План тижня, до якого належить дата: спершу позначений «Я купив(ла)», інакше найновіший.
+     * Порожньо, якщо на тиждень плану немає (Android показує «Скласти меню на цю неділю»).
+     */
+    @Transactional(readOnly = true)
+    public Optional<MealPlanResponse> getPlanForWeek(Long userId, LocalDate anyDayOfWeek) {
+        LocalDate monday = PlanWeek.mondayOf(anyDayOfWeek);
+        List<MealPlan> weekPlans = mealPlanRepository.findByUserIdAndStatusNotOrderByCreatedAtDesc(userId, PlanStatus.INFEASIBLE)
+                .stream()
+                .filter(p -> PlanWeek.sameWeek(p.getStartDate(), monday))
+                .toList();
+        return weekPlans.stream().filter(p -> p.getPurchasedAt() != null).findFirst()
+                .or(() -> weekPlans.stream().findFirst())
+                .map(p -> toPlanResponse(p, null));
     }
 
     @Transactional(readOnly = true)

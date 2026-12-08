@@ -38,6 +38,24 @@ public final class PlanWeek {
         return requested != null ? mondayOf(requested) : defaultStart(today);
     }
 
+    /** На скільки тижнів уперед можна скласти план (від понеділка поточного тижня). */
+    public static final int MAX_WEEKS_AHEAD = 2;
+
+    /** Найраніший понеділок для нового плану: поточний тиждень. */
+    public static LocalDate minStart(LocalDate today) {
+        return mondayOf(today);
+    }
+
+    /** Найпізніший понеділок для нового плану: поточний тиждень + {@value #MAX_WEEKS_AHEAD}. */
+    public static LocalDate maxStart(LocalDate today) {
+        return mondayOf(today).plusWeeks(MAX_WEEKS_AHEAD);
+    }
+
+    /** Чи можна скласти план на тиждень з цим понеділком: не в минулому і не далі двох тижнів уперед. */
+    public static boolean isAllowedStart(LocalDate monday, LocalDate today) {
+        return !monday.isBefore(minStart(today)) && !monday.isAfter(maxStart(today));
+    }
+
     /** Чи належить план із заданою датою початку до тижня, що починається з monday (у т. ч. старі плани не з понеділка). */
     public static boolean sameWeek(LocalDate planStart, LocalDate monday) {
         return planStart != null && mondayOf(planStart).equals(monday);

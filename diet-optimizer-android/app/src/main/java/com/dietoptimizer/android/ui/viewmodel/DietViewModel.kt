@@ -119,8 +119,11 @@ data class DietUiState(
     val recipes: List<RecipeResponse> = emptyList(),
     val pantry: List<PantryItemResponse> = emptyList(),
 
+    /** План вибраного тижня (null: на тиждень плану немає). */
     val activePlan: MealPlanResponse? = null,
     val planHistory: List<MealPlanSummaryResponse> = emptyList(),
+    /** Понеділок вибраного тижня (ISO); спільний для «Меню», «Кошика» і «Підсумку». */
+    val selectedWeekStart: String? = null,
     val selectedDayOfWeek: Int = 1,
 
     val swapPreview: SwapPreviewResponse? = null,
@@ -523,8 +526,9 @@ class DietViewModel(
             if (!_uiState.value.isLoggedIn) return@launch
 
             val plans = plansRes.getOrDefault(emptyList())
+            val initialWeek = initialWeekFor(plans)
             val latestPlanRes = if (plans.isNotEmpty()) {
-                repository.getPlan(plans.first().id)
+                repository.getPlanForWeek(initialWeek.toString())
             } else {
                 null
             }
@@ -550,6 +554,8 @@ class DietViewModel(
                     pantry = pantryRes.getOrDefault(state.pantry),
                     planHistory = plans,
                     activePlan = latestPlan,
+                    selectedWeekStart = initialWeek.toString(),
+                    selectedDayOfWeek = initialDayFor(initialWeek.toString()),
                     errorMessage = profileRes.exceptionOrNull()?.message
                 )
             }
@@ -600,33 +606,47 @@ class DietViewModel(
             val savedProfile = profileUpdate.getOrThrow()
             _uiState.update { it.copy(profile = savedProfile, profileDraft = ProfileDraft.fromResponse(savedProfile)) }
 
-            requestPlanGeneration(onResult = onResult)
+            requestPlanGeneration(startDate = generationWeekOrNull(), onResult = onResult)
         }
     }
 
-    fun generatePlanForCurrentWeek(onResult: ((PlanStatus) -> Unit)? = null) {
+    /** «Скласти меню на цей тиждень»: план на вибраний тиждень (минулий тиждень: тиждень за замовчуванням). */
+    fun generatePlanForSelectedWeek(onResult: ((PlanStatus) -> Unit)? = null) {
+        generatePlanForWeek(generationWeekOrNull(), onResult)
+    }
+
+    /** Банер після «Я купив(ла)»: «Скласти меню на наступний тиждень». */
+    fun generatePlanForNextWeek(onResult: ((PlanStatus) -> Unit)? = null) {
+        val next = selectedWeek().plusWeeks(1)
+        if (next.isAfter(maxWeekStart())) return
+        generatePlanForWeek(next.toString(), onResult)
+    }
+
+    private fun generatePlanForWeek(startDate: String?, onResult: ((PlanStatus) -> Unit)?) {
         if (_uiState.value.isGeneratingPlan) return
         viewModelScope.launch {
             _uiState.update { it.copy(isGeneratingPlan = true, errorMessage = null, lastRefreshPricesResponse = null) }
-            requestPlanGeneration { status -> onResult?.invoke(status) }
+            requestPlanGeneration(startDate) { status -> onResult?.invoke(status) }
         }
     }
 
     /**
-     * Спільна генерація плану для «Скласти меню» в профілі та банера в меню. Дату не передаємо:
-     * сервер сам обирає тиждень (понеділок–неділя; у суботу й неділю — наступний тиждень).
-     * Після успіху активним стає саме щойно створений план, тож меню, кошик і підсумок показують його тиждень.
+     * Спільна генерація плану. [startDate] (понеділок, ISO) задає тиждень; null: сервер обирає тиждень сам
+     * (у суботу й неділю наступний). Після успіху вибраним стає тиждень нового плану, тож меню, кошик
+     * і підсумок показують саме його.
      */
-    private suspend fun requestPlanGeneration(onResult: (PlanStatus) -> Unit) {
-        repository.generatePlan()
+    private suspend fun requestPlanGeneration(startDate: String? = null, onResult: (PlanStatus) -> Unit) {
+        repository.generatePlan(startDate)
             .onSuccess { plan ->
                 val history = repository.getPlans().getOrDefault(_uiState.value.planHistory)
                 if (!_uiState.value.isLoggedIn) return@onSuccess
+                val planWeek = parseIsoDateOrNull(plan.startDate)?.let(::mondayOf)
                 _uiState.update {
                     it.copy(
                         isGeneratingPlan = false,
                         activePlan = plan,
                         planHistory = history,
+                        selectedWeekStart = planWeek?.toString() ?: it.selectedWeekStart,
                         selectedDayOfWeek = initialDayFor(plan.startDate),
                         infoMessage = if (plan.status == PlanStatus.FEASIBLE) {
                             "План харчування на ${formatPlanDateRange(plan.startDate)} успішно складено"
@@ -655,36 +675,90 @@ class DietViewModel(
         _uiState.update { it.copy(purchasedPlanNotice = null) }
     }
 
-    /** День плану, який показати першим: сьогоднішній, якщо план його охоплює, інакше понеділок. */
-    private fun initialDayFor(startDateIso: String?): Int {
-        val start = parseIsoDateOrNull(startDateIso) ?: return 1
-        val diff = java.time.temporal.ChronoUnit.DAYS.between(start, LocalDate.now()).toInt() + 1
-        return if (diff in 1..7) diff else 1
+    // ==================== Вибраний тиждень ====================
+
+    private fun mondayOf(date: LocalDate): LocalDate =
+        date.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
+
+    /** Понеділок поточного тижня. */
+    fun currentWeekStart(): LocalDate = mondayOf(LocalDate.now())
+
+    /** Найпізніший тиждень для нового плану (дзеркало PlanWeek.maxStart на бекенді). */
+    fun maxWeekStart(): LocalDate = currentWeekStart().plusWeeks(MAX_WEEKS_AHEAD)
+
+    /** Найраніший тиждень, до якого можна гортати назад: найстаріший збережений план або поточний тиждень. */
+    fun minWeekStart(): LocalDate {
+        val earliest = _uiState.value.planHistory
+            .mapNotNull { parseIsoDateOrNull(it.startDate) }
+            .minOrNull()
+            ?.let(::mondayOf)
+        val current = currentWeekStart()
+        return if (earliest != null && earliest.isBefore(current)) earliest else current
     }
 
-    fun selectDay(dayOfWeek: Int) {
-        _uiState.update { it.copy(selectedDayOfWeek = dayOfWeek.coerceIn(1, 7)) }
+    private fun selectedWeek(): LocalDate =
+        parseIsoDateOrNull(_uiState.value.selectedWeekStart) ?: currentWeekStart()
+
+    /** Тиждень для генерації: вибраний, якщо він не в минулому; інакше вирішує сервер. */
+    private fun generationWeekOrNull(): String? {
+        val week = selectedWeek()
+        return if (week.isBefore(currentWeekStart()) || week.isAfter(maxWeekStart())) null else week.toString()
     }
 
-    fun openHistoryPlan(planId: Long, dayOfWeek: Int = 1, onOpened: () -> Unit = {}) {
-        val targetDay = dayOfWeek.coerceIn(1, 7)
-        if (_uiState.value.activePlan?.id == planId) {
-            _uiState.update { it.copy(selectedDayOfWeek = targetDay) }
-            onOpened()
-            return
+    /** Початковий тиждень: поточний, якщо на нього є план; інакше наступний з планом; інакше тиждень за замовчуванням. */
+    private fun initialWeekFor(plans: List<MealPlanSummaryResponse>): LocalDate {
+        val weeksWithPlans = plans.filter { it.status != PlanStatus.INFEASIBLE }
+            .mapNotNull { parseIsoDateOrNull(it.startDate)?.let(::mondayOf) }
+            .toSet()
+        val current = currentWeekStart()
+        return when {
+            current in weeksWithPlans -> current
+            current.plusWeeks(1) in weeksWithPlans -> current.plusWeeks(1)
+            else -> com.dietoptimizer.android.ui.components.defaultPlanWeekStart(LocalDate.now())
         }
+    }
+
+    /** Стрілки тижневої смуги: назад до найстарішого плану, вперед до поточного + 2 тижні. */
+    fun shiftWeek(deltaWeeks: Int) {
+        val target = selectedWeek().plusWeeks(deltaWeeks.toLong())
+        if (target.isBefore(minWeekStart()) || target.isAfter(maxWeekStart())) return
+        selectWeek(target)
+    }
+
+    fun isSelectedWeekPast(): Boolean = selectedWeek().isBefore(currentWeekStart())
+
+    /** Банер «Скласти меню на наступний тиждень»: план вибраного тижня куплено, а наступний тиждень ще без плану. */
+    fun canPlanNextWeek(): Boolean {
+        val state = _uiState.value
+        if (state.activePlan?.purchasedAt == null) return false
+        val next = selectedWeek().plusWeeks(1)
+        if (next.isBefore(currentWeekStart()) || next.isAfter(maxWeekStart())) return false
+        return state.planHistory.none { summary ->
+            summary.status != PlanStatus.INFEASIBLE && parseIsoDateOrNull(summary.startDate)?.let(::mondayOf) == next
+        }
+    }
+
+    fun goToCurrentWeek() {
+        if (selectedWeek() != currentWeekStart()) selectWeek(currentWeekStart())
+    }
+
+    /** Робить тиждень вибраним і завантажує його план (або порожній стан, якщо плану немає). */
+    fun selectWeek(monday: LocalDate, dayOfWeek: Int? = null, onOpened: () -> Unit = {}) {
+        val week = mondayOf(monday)
         planSwitchJob?.cancel()
+        _uiState.update {
+            it.copy(selectedWeekStart = week.toString(), isSwitchingPlan = true, errorMessage = null,
+                lastRefreshPricesResponse = null)
+        }
         planSwitchJob = viewModelScope.launch {
-            _uiState.update { it.copy(isSwitchingPlan = true, errorMessage = null) }
-            repository.getPlan(planId)
+            repository.getPlanForWeek(week.toString())
                 .onSuccess { plan ->
                     if (!_uiState.value.isLoggedIn) return@onSuccess
                     _uiState.update {
                         it.copy(
                             isSwitchingPlan = false,
                             activePlan = plan,
-                            selectedDayOfWeek = targetDay,
-                            lastRefreshPricesResponse = null
+                            selectedDayOfWeek = (dayOfWeek ?: initialDayFor(week.toString())).coerceIn(1, 7)
                         )
                     }
                     onOpened()
@@ -697,23 +771,55 @@ class DietViewModel(
         }
     }
 
+    /** Меню ⋮ біля тижневої смуги: видалити план вибраного тижня (куплений спершу повертає запаси на бекенді). */
+    fun deleteSelectedWeekPlan() {
+        val planId = _uiState.value.activePlan?.id ?: return
+        deleteHistoryPlan(planId)
+    }
+
+    /** День плану, який показати першим: сьогоднішній, якщо план його охоплює, інакше понеділок. */
+    private fun initialDayFor(startDateIso: String?): Int {
+        val start = parseIsoDateOrNull(startDateIso) ?: return 1
+        val diff = java.time.temporal.ChronoUnit.DAYS.between(start, LocalDate.now()).toInt() + 1
+        return if (diff in 1..7) diff else 1
+    }
+
+    fun selectDay(dayOfWeek: Int) {
+        _uiState.update { it.copy(selectedDayOfWeek = dayOfWeek.coerceIn(1, 7)) }
+    }
+
+    /** Відкрити збережений план з історії: його тиждень стає вибраним. */
+    fun openHistoryPlan(planId: Long, dayOfWeek: Int = 1, onOpened: () -> Unit = {}) {
+        val summary = _uiState.value.planHistory.find { it.id == planId }
+        val week = parseIsoDateOrNull(summary?.startDate)?.let(::mondayOf)
+        if (week != null) {
+            selectWeek(week, dayOfWeek, onOpened)
+        } else {
+            onOpened()
+        }
+    }
+
     fun deleteHistoryPlan(planId: Long) {
         viewModelScope.launch {
             repository.deletePlan(planId)
                 .onSuccess {
-                    val remaining = _uiState.value.planHistory.filterNot { it.id == planId }
+                    if (!_uiState.value.isLoggedIn) return@onSuccess
+                    val remaining = repository.getPlans().getOrDefault(_uiState.value.planHistory.filterNot { it.id == planId })
+                    // Видалення купленого плану повертає запаси на бекенді: перечитуємо їх
+                    val pantry = repository.getPantry().getOrDefault(_uiState.value.pantry)
                     val deletingActive = _uiState.value.activePlan?.id == planId
                     val newActive = if (deletingActive) {
-                        remaining.firstOrNull()?.let { repository.getPlan(it.id).getOrNull() }
+                        repository.getPlanForWeek(selectedWeek().toString()).getOrNull()
                     } else {
                         _uiState.value.activePlan
                     }
-                    if (!_uiState.value.isLoggedIn) return@onSuccess
                     _uiState.update {
                         it.copy(
                             planHistory = remaining,
+                            pantry = pantry,
                             activePlan = newActive,
-                            selectedDayOfWeek = if (deletingActive) 1 else it.selectedDayOfWeek,
+                            lastRefreshPricesResponse = null,
+                            selectedDayOfWeek = if (deletingActive) initialDayFor(it.selectedWeekStart) else it.selectedDayOfWeek,
                             infoMessage = "План видалено"
                         )
                     }
@@ -968,6 +1074,8 @@ class DietViewModel(
 
     companion object {
         private const val SESSION_EXPIRED_MESSAGE = "Сесія закінчилася. Увійдіть ще раз"
+        /** На скільки тижнів уперед можна скласти план (як PlanWeek.MAX_WEEKS_AHEAD на бекенді). */
+        const val MAX_WEEKS_AHEAD = 2L
     }
 
     class Factory(private val repository: DietRepository) : ViewModelProvider.Factory {

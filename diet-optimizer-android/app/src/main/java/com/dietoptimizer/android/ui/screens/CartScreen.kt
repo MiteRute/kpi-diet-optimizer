@@ -34,6 +34,13 @@ import com.dietoptimizer.android.ui.viewmodel.DietUiState
 @Composable
 fun CartScreen(
     uiState: DietUiState,
+    /** Вибраний тиждень минув: лише перегляд («Оновити ціни» і «Я купив(ла)» недоступні). */
+    isPastWeek: Boolean = false,
+    /** План куплено, а наступний тиждень ще без плану: банер «Скласти меню на наступний тиждень». */
+    canPlanNextWeek: Boolean = false,
+    onGenerateWeekPlan: () -> Unit = {},
+    onGoToCurrentWeek: () -> Unit = {},
+    onPlanNextWeek: () -> Unit = {},
     onRefreshPrices: (Long) -> Unit,
     onGoToProfileSetup: () -> Unit,
     onGoToSummary: () -> Unit,
@@ -51,6 +58,37 @@ fun CartScreen(
             subtitle = "Останній розрахунок не зміг задовольнити всі обмеження одночасно. Перегляньте діагностику або оновіть параметри профілю.",
             onViewDiagnostics = onGoToSummary,
             onSetupClick = onGoToProfileSetup
+        )
+        return
+    }
+
+    if (plan == null && profile != null && uiState.isSwitchingPlan) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = DietColors.PrimaryGreen)
+        }
+        return
+    }
+
+    if (plan == null && profile != null) {
+        EmptyPlanStateCard(
+            icon = Icons.Rounded.ShoppingCart,
+            title = "Кошик порожній",
+            subtitle = if (isPastWeek) {
+                "На цей минулий тиждень плану немає."
+            } else {
+                "На цей тиждень меню ще немає. Складіть його, щоб отримати список покупок з урахуванням упаковок і запасів."
+            },
+            buttonText = when {
+                isPastWeek -> "До поточного тижня"
+                uiState.isGeneratingPlan -> "Генерація плану..."
+                else -> "Скласти меню на цей тиждень"
+            },
+            onButtonClick = {
+                when {
+                    isPastWeek -> onGoToCurrentWeek()
+                    !uiState.isGeneratingPlan -> onGenerateWeekPlan()
+                }
+            }
         )
         return
     }
@@ -148,7 +186,7 @@ fun CartScreen(
                     color = DietColors.TextSecondary
                 )
             }
-            if (staleCount == 0) {
+            if (staleCount == 0 && !isPastWeek) {
                 OutlinedButton(
                     onClick = { onRefreshPrices(plan.id) },
                     enabled = !uiState.isRefreshingPrices && !uiState.isReplanning,
@@ -180,8 +218,37 @@ fun CartScreen(
             contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            if (canPlanNextWeek) {
+                item {
+                    DietCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        containerColor = DietColors.SoftGreenBg,
+                        borderColor = DietColors.SoftGreenBorder
+                    ) {
+                        Text(
+                            text = "Покупки на цей тиждень зроблено",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = DietColors.PrimaryGreen
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Залишки вже в «Домашніх запасах», тож наступне меню їх врахує.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = DietColors.TextSecondary
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        PrimaryGreenButton(
+                            text = "Скласти меню на наступний тиждень",
+                            loading = uiState.isGeneratingPlan,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = onPlanNextWeek
+                        )
+                    }
+                }
+            }
+
             // Top amber stale-price banner
-            if (staleCount > 0) {
+            if (staleCount > 0 && !isPastWeek) {
                 item {
                     StatusBannerCard(
                         title = "Ціни на $staleCount ${productWordForm(staleCount)} не оновлювалися понад 7 днів",
@@ -378,7 +445,7 @@ fun CartScreen(
                         Checkbox(
                             checked = isPurchased,
                             onCheckedChange = { checked -> onSetPurchased(plan.id, checked) },
-                            enabled = !uiState.isSettingPurchased,
+                            enabled = !uiState.isSettingPurchased && !isPastWeek,
                             colors = CheckboxDefaults.colors(checkedColor = DietColors.PrimaryGreen)
                         )
                         Column(modifier = Modifier.weight(1f)) {

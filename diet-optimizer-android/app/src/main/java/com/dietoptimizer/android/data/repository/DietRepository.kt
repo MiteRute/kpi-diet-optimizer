@@ -246,6 +246,13 @@ class DietRepository(
 
     suspend fun getPlan(id: Long): Result<MealPlanResponse> = safeCall { api.getPlan(id) }
 
+    /** План тижня з понеділком [startDate] (ISO); null, якщо на тиждень плану немає. */
+    suspend fun getPlanForWeek(startDate: String): Result<MealPlanResponse?> = safeCall {
+        val response = api.getPlanForWeek(startDate)
+        if (!response.isSuccessful) throw retrofit2.HttpException(response)
+        if (response.code() == 204) null else response.body()
+    }
+
     suspend fun deletePlan(id: Long): Result<Unit> = safeCall {
         val response = api.deletePlan(id)
         if (!response.isSuccessful) {
