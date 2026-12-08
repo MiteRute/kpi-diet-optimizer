@@ -989,7 +989,7 @@ private fun Step2BudgetAndPrepContent(
         }
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(1200, 1800, 2500, 3500).forEach { preset ->
+            listOf(1800, 2500, 3000, 3500).forEach { preset ->
                 SelectableDietChip(
                     text = "$preset ₴",
                     selected = draft.maxWeeklyBudgetUah == preset,
@@ -1008,6 +1008,13 @@ private fun Step2BudgetAndPrepContent(
                 )
             }
         }
+        Spacer(Modifier.height(8.dp))
+        // Замір на цінах магазину (experiments/budget_sweep_user1_odesa_v23.md): від 2800 ₴ — базовий ліміт повторів 10/10
+        Text(
+            text = "Від ~2800 ₴ — без компромісів у різноманітності",
+            style = MaterialTheme.typography.labelMedium,
+            color = DietColors.TextSecondary
+        )
     }
 
     // 2. Optimization priorities (1..5): scale the solver's objective weights on the backend
