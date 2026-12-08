@@ -89,7 +89,7 @@ Swap preview / confirm and price refresh do not re-run CP-SAT; for each product 
 ## 7. Core REST Endpoints
 - `POST /api/auth/register`, `POST /api/auth/login`
 - `GET /api/profile`, `PUT /api/profile`
-- `GET /api/pantry`, `PUT /api/pantry`
+- `GET /api/pantry`, `PUT /api/pantry`, `DELETE /api/pantry/{productId}` (one row, logged as `MANUAL`), `DELETE /api/pantry`. Rows carry `addedAt`, `expiresAt` and `expired`. Shelf life counts from `added_at`: SHORT 3 days, MEDIUM 14 days, LONG no limit (`PantryShelfLife`; no category: perishable = SHORT, else LONG). Expired rows stay in the list but are ignored by generation and swap preview/confirm (price refresh keeps the stored `pantry_used_g`). A manual increase of a row sets `added_at` to now; a decrease keeps it. «Я купив(ла)» writes off an expired row of a product before adding fresh leftovers (`EXPIRED`, a plan movement, so unmarking restores it).
 - `GET /api/products`, `GET /api/recipes`
 - `POST /api/plans/generate` — `{ "startDate"?, "replacePurchased"? }`; runs CP-SAT solver, saves plan & cart if feasible, or returns infeasibility diagnostics. If the week has a plan marked «Я купив(ла)» and `replacePurchased` is not `true` → 409 `PLAN_PURCHASED`
 - `GET /api/plans`, `GET /api/plans/{id}`, `DELETE /api/plans/{id}`

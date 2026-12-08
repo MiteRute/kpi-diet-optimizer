@@ -19,6 +19,8 @@ public class PantryMovement {
     public static final String PLAN_LEFTOVER = "PLAN_LEFTOVER";
     public static final String PLAN_REVERT = "PLAN_REVERT";
     public static final String MANUAL = "MANUAL";
+    /** Прострочений запас списано при позначці «Я купив(ла)» (рух плану, відкат його повертає). */
+    public static final String EXPIRED = "EXPIRED";
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

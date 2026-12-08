@@ -83,10 +83,7 @@ public class MealPlanService {
     }
 
     private static ShelfLifeCategory effectiveShelfLife(Product product) {
-        if (product.getShelfLifeCategory() != null) {
-            return product.getShelfLifeCategory();
-        }
-        return Boolean.TRUE.equals(product.getIsPerishable()) ? ShelfLifeCategory.SHORT : ShelfLifeCategory.LONG;
+        return PantryShelfLife.category(product);
     }
 
     private final MealPlanRepository mealPlanRepository;
@@ -147,7 +144,11 @@ public class MealPlanService {
         }
         OfferCatalog offerCatalog = loadOffers(products);
         List<Recipe> recipes = recipeRepository.findAllWithIngredients();
-        List<PantryItem> pantryItems = pantryItemRepository.findByUserIdOrderByProductNameAsc(userId);
+        // Прострочені запаси (PantryShelfLife) у розрахунок не йдуть
+        LocalDateTime pantryNow = LocalDateTime.now();
+        List<PantryItem> pantryItems = pantryItemRepository.findByUserIdOrderByProductNameAsc(userId).stream()
+                .filter(pi -> !PantryShelfLife.isExpired(pi, pantryNow))
+                .toList();
 
         Map<Long, Product> productById = products.stream()
                 .collect(Collectors.toMap(Product::getId, Function.identity()));
@@ -716,6 +717,12 @@ public class MealPlanService {
             Product prod = cartItem.getProduct();
             int used = cartItem.getPantryUsedG() != null ? cartItem.getPantryUsedG() : 0;
             PantryItem row = pantryByProductId.get(prod.getId());
+            if (row != null && row.getQuantityG() > 0 && PantryShelfLife.isExpired(row, now)) {
+                // Прострочене план не використовував; списуємо його, щоб свіжі залишки не «оновили» старий запас.
+                // Рух належить плану, тож зняття позначки поверне запис як був
+                movements.add(planMovement(userId, plan, prod, -row.getQuantityG(), PantryMovement.EXPIRED, row.getAddedAt()));
+                row.setQuantityG(0);
+            }
             if (used > 0 && row != null && row.getQuantityG() > 0) {
                 int take = Math.min(used, row.getQuantityG());
                 movements.add(planMovement(userId, plan, prod, -take, PantryMovement.PLAN_USED, row.getAddedAt()));
@@ -847,8 +854,11 @@ public class MealPlanService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "План харчування не знайдено"));
     }
 
+    /** Придатні домашні запаси: прострочені записи не враховуються. */
     private Map<Long, Integer> loadPantryMap(Long userId) {
+        LocalDateTime now = LocalDateTime.now();
         return pantryItemRepository.findByUserIdOrderByProductNameAsc(userId).stream()
+                .filter(pi -> !PantryShelfLife.isExpired(pi, now))
                 .collect(Collectors.toMap(pi -> pi.getProduct().getId(), PantryItem::getQuantityG, Integer::sum));
     }
 
@@ -1066,9 +1076,7 @@ public class MealPlanService {
         List<Product> products = productRepository.findAllByOrderByIdAsc();
         OfferCatalog offerCatalog = loadOffers(products);
         List<Recipe> recipes = recipeRepository.findAllWithIngredients();
-        Map<Long, Integer> pantryMap = pantryItemRepository.findByUserIdOrderByProductNameAsc(userId).stream()
-                .collect(Collectors.toMap(pi -> pi.getProduct().getId(), PantryItem::getQuantityG, Integer::sum));
-        return buildSolverInput(profile, products, offerCatalog, recipes, pantryMap);
+        return buildSolverInput(profile, products, offerCatalog, recipes, loadPantryMap(userId));
     }
 
     private static void logSolverInput(Long userId, DietOptimizationInput input, int pantryItemCount) {

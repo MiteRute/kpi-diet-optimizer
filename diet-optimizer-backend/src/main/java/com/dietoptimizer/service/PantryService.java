@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDateTime;
 import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -88,6 +89,10 @@ public class PantryService {
                 toSave.add(created);
             } else if (!existing.getQuantityG().equals(entry.getValue())) {
                 movements.add(manual(userId, existing.getProduct(), entry.getValue() - existing.getQuantityG(), existing));
+                if (entry.getValue() > existing.getQuantityG()) {
+                    // Користувач докупив продукт: термін придатності рахуємо від сьогодні
+                    existing.setAddedAt(LocalDateTime.now());
+                }
                 existing.setQuantityG(entry.getValue());
                 toSave.add(existing);
             }
@@ -101,6 +106,21 @@ public class PantryService {
         return pantryItemRepository.findByUserIdOrderByProductNameAsc(userId).stream()
                 .map(this::toResponse)
                 .toList();
+    }
+
+    /** Видаляє один запис запасів (наприклад, прострочений) і пише рух MANUAL у журнал. */
+    @Transactional
+    public List<PantryItemResponse> deleteItem(Long userId, Long productId) {
+        PantryItem item = pantryItemRepository.findByUserIdOrderByProductNameAsc(userId).stream()
+                .filter(pi -> pi.getProduct().getId().equals(productId))
+                .findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Запису в домашніх запасах не знайдено"));
+        if (item.getQuantityG() > 0) {
+            movementRepository.save(manual(userId, item.getProduct(), -item.getQuantityG(), item));
+        }
+        pantryItemRepository.delete(item);
+        pantryItemRepository.flush();
+        return getPantry(userId);
     }
 
     @Transactional
@@ -130,7 +150,10 @@ public class PantryService {
                 p.getId(),
                 p.getName(),
                 p.getPackageSizeG(),
-                item.getQuantityG()
+                item.getQuantityG(),
+                item.getAddedAt(),
+                PantryShelfLife.expiresAt(p, item.getAddedAt()),
+                PantryShelfLife.isExpired(item, LocalDateTime.now())
         );
     }
 }

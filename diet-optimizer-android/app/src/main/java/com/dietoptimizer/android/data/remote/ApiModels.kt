@@ -151,7 +151,13 @@ data class PantryItemResponse(
     val productId: Long,
     val productName: String,
     val packageSizeG: Int,
-    val quantityG: Int
+    val quantityG: Int,
+    /** ISO дата-час додавання; від неї рахується термін придатності. */
+    val addedAt: String? = null,
+    /** ISO дата-час, коли запас стає непридатним; null = без терміну. */
+    val expiresAt: String? = null,
+    /** Термін минув: у розрахунку меню не враховується. */
+    val expired: Boolean = false
 )
 
 // ==================== Catalog ====================

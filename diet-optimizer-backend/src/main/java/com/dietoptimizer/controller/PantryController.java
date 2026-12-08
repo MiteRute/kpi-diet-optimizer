@@ -37,6 +37,15 @@ public class PantryController {
         return pantryService.updatePantry(principal.getId(), request);
     }
 
+    @DeleteMapping("/{productId}")
+    @Operation(summary = "Delete one home pantry item (e.g. an expired one); returns the pantry")
+    public List<PantryItemResponse> deleteItem(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long productId
+    ) {
+        return pantryService.deleteItem(principal.getId(), productId);
+    }
+
     @DeleteMapping
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @Operation(summary = "Clear all home pantry items for current user")

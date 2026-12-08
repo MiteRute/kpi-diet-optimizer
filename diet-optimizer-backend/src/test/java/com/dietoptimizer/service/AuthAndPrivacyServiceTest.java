@@ -432,7 +432,7 @@ class AuthAndPrivacyServiceTest {
                 3L, 77L, 2000, 110, 160, 55, 80, 180, 260,
                 new BigDecimal("1800.00"), 30, 3, Set.of(), Set.of(6L), 3, 3, 3, 3
         );
-        List<PantryItemResponse> pantry = List.of(new PantryItemResponse(1L, 14L, "Вівсяні пластівці", 800, 400));
+        List<PantryItemResponse> pantry = List.of(new PantryItemResponse(1L, 14L, "Вівсяні пластівці", 800, 400, null, null, false));
 
         when(userRepository.findById(77L)).thenReturn(Optional.of(user));
         when(profileRepository.findByUserId(77L)).thenReturn(Optional.of(profileEntity));

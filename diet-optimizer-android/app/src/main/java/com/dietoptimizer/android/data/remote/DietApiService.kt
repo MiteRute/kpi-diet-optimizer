@@ -52,6 +52,9 @@ interface DietApiService {
     @DELETE("api/pantry")
     suspend fun clearPantry(): Response<Unit>
 
+    @DELETE("api/pantry/{productId}")
+    suspend fun deletePantryItem(@Path("productId") productId: Long): List<PantryItemResponse>
+
     @GET("api/products")
     suspend fun getProducts(@Query("q") query: String? = null): List<ProductResponse>
 

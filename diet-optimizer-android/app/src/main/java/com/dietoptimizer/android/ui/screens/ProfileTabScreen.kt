@@ -38,6 +38,7 @@ fun ProfileTabScreen(
     uiState: DietUiState,
     onEditProfile: () -> Unit,
     onSavePantry: (List<PantryItemRequest>) -> Unit,
+    onDeletePantryItem: (Long) -> Unit,
     onClearPantry: () -> Unit,
     onDeleteAccount: (password: String?, confirmationText: String?, onSuccess: () -> Unit) -> Unit,
     onClearDeleteAccountError: () -> Unit,
@@ -247,12 +248,7 @@ fun ProfileTabScreen(
                                         editingPantryProductId = pantryItem.productId
                                         editingGramsText = pantryItem.quantityG.toString()
                                     },
-                                    onDelete = {
-                                        val updated = uiState.pantry
-                                            .filterNot { it.productId == pantryItem.productId }
-                                            .map { PantryItemRequest(it.productId, it.quantityG) }
-                                        onSavePantry(updated)
-                                    }
+                                    onDelete = { onDeletePantryItem(pantryItem.productId) }
                                 )
                                 if (idx < visibleShortTerm.lastIndex) {
                                     HorizontalDivider(color = DietColors.CardBorder)
@@ -273,12 +269,7 @@ fun ProfileTabScreen(
                                         editingPantryProductId = pantryItem.productId
                                         editingGramsText = pantryItem.quantityG.toString()
                                     },
-                                    onDelete = {
-                                        val updated = uiState.pantry
-                                            .filterNot { it.productId == pantryItem.productId }
-                                            .map { PantryItemRequest(it.productId, it.quantityG) }
-                                        onSavePantry(updated)
-                                    }
+                                    onDelete = { onDeletePantryItem(pantryItem.productId) }
                                 )
                                 if (idx < visibleLongTerm.lastIndex) {
                                     HorizontalDivider(color = DietColors.CardBorder)
@@ -612,11 +603,25 @@ private fun PantryItemRow(
                 color = DietColors.TextPrimary,
                 fontSize = 14.sp
             )
+            val expiresLabel = pantryItem.expiresAt?.take(10)?.let { iso ->
+                runCatching { java.time.LocalDate.parse(iso).format(java.time.format.DateTimeFormatter.ofPattern("dd.MM")) }.getOrNull()
+            }
             Text(
-                text = "$formattedQty у наявності",
+                text = when {
+                    pantryItem.expired -> "$formattedQty · Термін минув"
+                    expiresLabel != null -> "$formattedQty у наявності · до $expiresLabel"
+                    else -> "$formattedQty у наявності"
+                },
                 style = MaterialTheme.typography.labelMedium,
-                color = DietColors.PrimaryGreen
+                color = if (pantryItem.expired) DietColors.ErrorText else DietColors.PrimaryGreen
             )
+            if (pantryItem.expired) {
+                Text(
+                    text = "Не враховується в меню. Видаліть запис; свіжий продукт додайте заново.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = DietColors.TextSecondary
+                )
+            }
         }
         IconButton(
             onClick = onEdit,

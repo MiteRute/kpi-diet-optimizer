@@ -748,6 +748,25 @@ class DietViewModel(
         }
     }
 
+    /** Видаляє один запис запасів (зокрема прострочений); бекенд пише рух у журнал. */
+    fun deletePantryItem(productId: Long) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingPantry = true, errorMessage = null) }
+            repository.deletePantryItem(productId)
+                .onSuccess { updated ->
+                    if (!_uiState.value.isLoggedIn) return@onSuccess
+                    _uiState.update {
+                        it.copy(isSavingPantry = false, pantry = updated, infoMessage = "Запис видалено із запасів")
+                    }
+                }
+                .onFailure { err ->
+                    handleAuthenticatedFailure(err) { msg ->
+                        _uiState.update { it.copy(isSavingPantry = false, errorMessage = msg) }
+                    }
+                }
+        }
+    }
+
     fun clearSwapPreview() {
         _uiState.update { it.copy(swapPreview = null, pendingSwapRecipeId = null) }
     }

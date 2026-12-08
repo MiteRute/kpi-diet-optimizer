@@ -215,6 +215,10 @@ class DietRepository(
         api.updatePantry(PantryUpdateRequest(items))
     }
 
+    suspend fun deletePantryItem(productId: Long): Result<List<PantryItemResponse>> = safeCall {
+        api.deletePantryItem(productId)
+    }
+
     suspend fun clearPantry(): Result<Unit> = safeCall {
         val response = api.clearPantry()
         if (!response.isSuccessful) {

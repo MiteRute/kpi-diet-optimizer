@@ -26,6 +26,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import com.dietoptimizer.optimization.DietOptimizationInput;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -506,6 +507,58 @@ class MealPlanServiceTest {
                 PantryMovement.PLAN_USED);
         assertThat(journal.stream().mapToInt(PantryMovement::getDeltaG).sum()).isZero();
         assertThat(journal).allSatisfy(m -> assertThat(m.getPlanId()).isEqualTo(55L));
+    }
+
+    @Test
+    @DisplayName("Generation ignores expired pantry: MEDIUM after 14 days and SHORT after 3 days; LONG never expires")
+    void generateIgnoresExpiredPantry() {
+        LocalDateTime now = LocalDateTime.now();
+        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(profileRepository.findByUserId(1L)).thenReturn(Optional.of(profile));
+        when(productRepository.findAllByOrderByIdAsc()).thenReturn(List.of(oats, eggs, chicken));
+        when(recipeRepository.findAllWithIngredients()).thenReturn(List.of(breakfastRecipe));
+        when(mealPlanRepository.findByUserIdOrderByCreatedAtDesc(1L)).thenReturn(List.of());
+        when(pantryItemRepository.findByUserIdOrderByProductNameAsc(1L)).thenReturn(List.of(
+                PantryItem.builder().id(1L).user(user).product(oats).quantityG(100).addedAt(now.minusYears(2)).build(),
+                PantryItem.builder().id(2L).user(user).product(eggs).quantityG(120).addedAt(now.minusDays(15)).build(),
+                PantryItem.builder().id(3L).user(user).product(chicken).quantityG(50).addedAt(now.minusDays(2)).build(),
+                PantryItem.builder().id(4L).user(user).product(chicken).quantityG(0).addedAt(now.minusDays(9)).build()
+        ));
+        when(solver.solve(any())).thenReturn(new DietOptimizationResult(
+                PlanStatus.INFEASIBLE, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, 0,
+                List.of(), List.of(), List.of(), null));
+
+        mealPlanService.generatePlan(1L, null);
+
+        ArgumentCaptor<DietOptimizationInput> input = ArgumentCaptor.forClass(DietOptimizationInput.class);
+        verify(solver).solve(input.capture());
+        assertThat(input.getValue().pantryGramsByProductId()).containsOnly(Map.entry(14L, 100), Map.entry(1L, 50));
+    }
+
+    @Test
+    @DisplayName("Purchase writes off an expired pantry row before adding fresh leftovers; unmarking restores it")
+    void purchaseWritesOffExpiredRowAndRevertRestoresIt() {
+        LocalDateTime oldDate = LocalDateTime.now().minusDays(20);
+        fakePantryStore(List.of(
+                PantryItem.builder().id(100L).user(user).product(eggs).quantityG(30).addedAt(oldDate).build()));
+        MealPlan plan = leftoverPlan();
+        plan.getCartItems().removeIf(ci -> !ci.getProduct().getId().equals(6L));
+        when(mealPlanRepository.findByIdAndUserId(55L, 1L)).thenReturn(Optional.of(plan));
+
+        mealPlanService.setPurchased(1L, 55L, true);
+        assertThat(pantryRow(6L)).get().satisfies(pi -> {
+            assertThat(pi.getQuantityG()).isEqualTo(180);
+            assertThat(pi.getAddedAt()).isAfter(oldDate.plusDays(19));
+        });
+        assertThat(journal).extracting(PantryMovement::getReason)
+                .containsExactly(PantryMovement.EXPIRED, PantryMovement.PLAN_LEFTOVER);
+
+        mealPlanService.setPurchased(1L, 55L, false);
+        assertThat(pantryRow(6L)).get().satisfies(pi -> {
+            assertThat(pi.getQuantityG()).isEqualTo(30);
+            assertThat(pi.getAddedAt()).isEqualTo(oldDate);
+        });
     }
 
     @Test

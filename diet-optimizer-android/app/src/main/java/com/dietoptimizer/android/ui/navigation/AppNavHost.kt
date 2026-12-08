@@ -327,6 +327,7 @@ fun AppNavHost(viewModel: DietViewModel) {
                     uiState = uiState,
                     onEditProfile = { navController.navigate(Routes.PROFILE_SETUP) },
                     onSavePantry = viewModel::savePantry,
+                    onDeletePantryItem = viewModel::deletePantryItem,
                     onClearPantry = viewModel::clearPantry,
                     onDeleteAccount = { password, confirmationText, onSuccess ->
                         viewModel.deleteAccount(password, confirmationText) {
