@@ -65,7 +65,9 @@ fun SummaryScreen(
                     isPastWeek -> onGoToCurrentWeek()
                     !uiState.isGeneratingPlan -> onRetryGenerate()
                 }
-            }
+            },
+            footnote = if (isPastWeek) null else generationParamsLine(profile),
+            onFootnoteClick = onEditParameters
         )
         return
     }

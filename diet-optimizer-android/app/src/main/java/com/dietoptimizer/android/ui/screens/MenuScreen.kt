@@ -88,7 +88,9 @@ fun MenuScreen(
                 title = "На цей тиждень меню ще немає",
                 subtitle = "Складемо меню на 7 днів з урахуванням бюджету, КБЖВ і домашніх запасів.",
                 buttonText = if (uiState.isGeneratingPlan) "Генерація плану..." else "Скласти меню на цей тиждень",
-                onButtonClick = { if (!uiState.isGeneratingPlan) onGenerateWeekPlan() }
+                onButtonClick = { if (!uiState.isGeneratingPlan) onGenerateWeekPlan() },
+                footnote = generationParamsLine(profile),
+                onFootnoteClick = onGoToProfileSetup
             )
         }
         return

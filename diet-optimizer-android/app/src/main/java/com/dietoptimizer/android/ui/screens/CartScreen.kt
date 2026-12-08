@@ -92,7 +92,9 @@ fun CartScreen(
                     isPastWeek -> onGoToCurrentWeek()
                     !uiState.isGeneratingPlan -> onGenerateWeekPlan()
                 }
-            }
+            },
+            footnote = if (isPastWeek) null else generationParamsLine(profile),
+            onFootnoteClick = onGoToProfileSetup
         )
         return
     }

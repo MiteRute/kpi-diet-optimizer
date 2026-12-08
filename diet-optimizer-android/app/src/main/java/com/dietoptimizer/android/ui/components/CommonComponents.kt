@@ -412,6 +412,14 @@ fun PrioritySliderItem(
     }
 }
 
+/** «Бюджет 3000 ₴ · пріоритети 3/4/2/5, змінити в профілі» (вартість / КБЖВ / час / різноманітність). */
+fun generationParamsLine(profile: com.dietoptimizer.android.data.remote.ProfileResponse?): String? {
+    profile ?: return null
+    return "Бюджет ${formatInt(profile.maxWeeklyBudgetUah.roundToInt())} ₴ · пріоритети " +
+        "${profile.priorityCost}/${profile.priorityMacros}/${profile.priorityTime}/${profile.priorityVariety}, " +
+        "змінити в профілі"
+}
+
 @Composable
 fun EmptyPlanStateCard(
     icon: ImageVector,
@@ -421,7 +429,10 @@ fun EmptyPlanStateCard(
     onButtonClick: () -> Unit,
     modifier: Modifier = Modifier,
     /** Заголовок екрана: показується разом із тижневою смугою над карткою. */
-    screenTitle: String? = null
+    screenTitle: String? = null,
+    /** Рядок під кнопкою (поточні параметри генерації); натиск відкриває [onFootnoteClick]. */
+    footnote: String? = null,
+    onFootnoteClick: (() -> Unit)? = null
 ) {
     Column(
         modifier = modifier
@@ -468,6 +479,20 @@ fun EmptyPlanStateCard(
                     modifier = Modifier.fillMaxWidth(),
                     onClick = onButtonClick
                 )
+                if (footnote != null) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = footnote,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = DietColors.TextSecondary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .then(if (onFootnoteClick != null) Modifier.clickable(onClick = onFootnoteClick) else Modifier)
+                            .padding(vertical = 4.dp)
+                    )
+                }
             }
         }
     }
