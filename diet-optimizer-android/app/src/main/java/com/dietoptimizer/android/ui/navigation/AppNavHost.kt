@@ -28,6 +28,7 @@ import androidx.navigation.navArgument
 import com.dietoptimizer.android.data.remote.PlanStatus
 import com.dietoptimizer.android.ui.components.DietSnackbarHost
 import com.dietoptimizer.android.ui.components.PlanGeneratingDialog
+import com.dietoptimizer.android.ui.components.LocalWeekStrip
 import com.dietoptimizer.android.ui.components.PlanWeekStrip
 import com.dietoptimizer.android.ui.components.parseIsoDateOrNull
 import com.dietoptimizer.android.ui.viewmodel.DietUiState
@@ -429,8 +430,8 @@ fun AppNavHost(viewModel: DietViewModel) {
 }
 
 /**
- * Обгортка вкладок «Меню», «Кошик» і «Підсумок»: зверху спільна тижнева смуга (вибраний тиждень у DietViewModel),
- * нижче екран. Відступ під статус-бар бере на себе обгортка, тож власний відступ екрана стає нульовим.
+ * Обгортка вкладок «Меню», «Кошик» і «Підсумок»: передає екрану спільну тижневу смугу (вибраний тиждень
+ * у DietViewModel), а екран ставить її під свій заголовок ([WeekStripSlot]).
  */
 @Composable
 private fun WeekScopedScreen(
@@ -445,12 +446,7 @@ private fun WeekScopedScreen(
     val week = parseIsoDateOrNull(uiState.selectedWeekStart) ?: viewModel.currentWeekStart()
     val current = viewModel.currentWeekStart()
     val plan = uiState.activePlan
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(DietColors.AppBackground)
-            .statusBarsPadding()
-    ) {
+    val strip: @Composable () -> Unit = {
         PlanWeekStrip(
             weekStart = week,
             caption = when {
@@ -467,17 +463,10 @@ private fun WeekScopedScreen(
             onGoToCurrentWeek = viewModel::goToCurrentWeek,
             canDeletePlan = plan?.id != null,
             planPurchased = plan?.purchasedAt != null,
-            onDeletePlan = viewModel::deleteSelectedWeekPlan,
-            modifier = Modifier
-                .padding(horizontal = 18.dp)
-                .padding(top = 10.dp)
+            onDeletePlan = viewModel::deleteSelectedWeekPlan
         )
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-        ) {
-            content()
-        }
+    }
+    CompositionLocalProvider(LocalWeekStrip provides strip) {
+        content()
     }
 }

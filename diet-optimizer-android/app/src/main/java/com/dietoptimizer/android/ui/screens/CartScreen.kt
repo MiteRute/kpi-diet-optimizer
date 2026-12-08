@@ -54,6 +54,7 @@ fun CartScreen(
 
     if (plan?.status == PlanStatus.INFEASIBLE) {
         InfeasiblePlanStateCard(
+            screenTitle = "Кошик покупок",
             title = "Кошик не сформовано",
             subtitle = "Останній розрахунок не зміг задовольнити всі обмеження одночасно. Перегляньте діагностику або оновіть параметри профілю.",
             onViewDiagnostics = onGoToSummary,
@@ -71,6 +72,7 @@ fun CartScreen(
 
     if (plan == null && profile != null) {
         EmptyPlanStateCard(
+            screenTitle = "Кошик покупок",
             icon = Icons.Rounded.ShoppingCart,
             title = "Кошик порожній",
             subtitle = if (isPastWeek) {
@@ -95,6 +97,7 @@ fun CartScreen(
 
     if (plan == null || plan.status != PlanStatus.FEASIBLE || plan.id == null) {
         EmptyPlanStateCard(
+            screenTitle = "Кошик покупок",
             icon = Icons.Rounded.ShoppingCart,
             title = "Кошик порожній",
             subtitle = "Складіть план на 7 днів, щоб отримати список покупок з урахуванням упаковок і запасів.",
@@ -212,6 +215,12 @@ fun CartScreen(
                 }
             }
         }
+
+        WeekStripSlot(
+            modifier = Modifier
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 8.dp)
+        )
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),

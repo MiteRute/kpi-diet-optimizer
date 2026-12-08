@@ -73,6 +73,7 @@ fun MenuScreen(
     if (plan == null && profile != null && !uiState.isSwitchingPlan) {
         if (isPastWeek) {
             EmptyPlanStateCard(
+                screenTitle = "Меню на тиждень",
                 icon = Icons.Rounded.CalendarMonth,
                 title = "На цей тиждень плану немає",
                 subtitle = "Минулі тижні доступні лише для перегляду.",
@@ -81,6 +82,7 @@ fun MenuScreen(
             )
         } else {
             EmptyPlanStateCard(
+                screenTitle = "Меню на тиждень",
                 icon = Icons.Rounded.CalendarMonth,
                 title = "На цей тиждень меню ще немає",
                 subtitle = "Складемо меню на 7 днів з урахуванням бюджету, КБЖВ і домашніх запасів.",
@@ -105,6 +107,7 @@ fun MenuScreen(
 
     if (plan == null) {
         EmptyPlanStateCard(
+            screenTitle = "Меню на тиждень",
             icon = Icons.Rounded.CalendarMonth,
             title = "Ще немає активного меню",
             subtitle = "Налаштуйте калорії, КБЖВ, тижневий бюджет та згенеруйте оптимальний план харчування на 7 днів.",
@@ -116,6 +119,7 @@ fun MenuScreen(
 
     if (plan.status == PlanStatus.INFEASIBLE) {
         InfeasiblePlanStateCard(
+            screenTitle = "Меню на тиждень",
             title = "План не вдалося скласти",
             subtitle = "Останній розрахунок не зміг задовольнити всі обмеження одночасно. Перегляньте діагностику або оновіть параметри профілю.",
             onViewDiagnostics = onGoToSummary,
@@ -195,6 +199,12 @@ fun MenuScreen(
                 verticalPadding = 4.dp
             )
         }
+
+        WeekStripSlot(
+            modifier = Modifier
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 8.dp)
+        )
 
         // Pinned 7 Day Pills (synced with HorizontalPager; horizontal swipe switches saved weeks)
         Row(

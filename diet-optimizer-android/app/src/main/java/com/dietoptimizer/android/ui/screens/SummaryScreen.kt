@@ -51,6 +51,7 @@ fun SummaryScreen(
 
     if (plan == null && profile != null) {
         EmptyPlanStateCard(
+            screenTitle = "Підсумок плану",
             icon = Icons.Rounded.BarChart,
             title = "Підсумку ще немає",
             subtitle = if (isPastWeek) "На цей минулий тиждень плану немає." else "На цей тиждень меню ще немає.",
@@ -71,6 +72,7 @@ fun SummaryScreen(
 
     if (plan == null) {
         EmptyPlanStateCard(
+            screenTitle = "Підсумок плану",
             icon = Icons.Rounded.BarChart,
             title = "Немає результатів оптимізації",
             subtitle = "Налаштуйте профіль та натисніть «Скласти меню», щоб побачити підсумок або діагностику.",
@@ -118,6 +120,12 @@ private fun FeasibleSummaryContent(
             text = "Підсумок плану",
             style = MaterialTheme.typography.headlineMedium,
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
+        )
+
+        WeekStripSlot(
+            modifier = Modifier
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 8.dp)
         )
 
         LazyColumn(
@@ -421,6 +429,12 @@ private fun InfeasibleSummaryContent(
             text = "Діагностика плану",
             style = MaterialTheme.typography.headlineMedium,
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
+        )
+
+        WeekStripSlot(
+            modifier = Modifier
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 8.dp)
         )
 
         LazyColumn(

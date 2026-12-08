@@ -419,17 +419,25 @@ fun EmptyPlanStateCard(
     subtitle: String,
     buttonText: String,
     onButtonClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Заголовок екрана: показується разом із тижневою смугою над карткою. */
+    screenTitle: String? = null
 ) {
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(DietColors.AppBackground)
             .statusBarsPadding()
+    ) {
+      WeekScreenHeader(screenTitle)
+      Column(
+        modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth()
             .padding(24.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
-    ) {
+      ) {
         DietCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -463,6 +471,7 @@ fun EmptyPlanStateCard(
             }
         }
     }
+      }
 }
 
 @Composable
@@ -471,17 +480,25 @@ fun InfeasiblePlanStateCard(
     subtitle: String,
     onViewDiagnostics: () -> Unit,
     onSetupClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Заголовок екрана: показується разом із тижневою смугою над карткою. */
+    screenTitle: String? = null
 ) {
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(DietColors.AppBackground)
             .statusBarsPadding()
+    ) {
+      WeekScreenHeader(screenTitle)
+      Column(
+        modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth()
             .padding(24.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
-    ) {
+      ) {
         DietCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -522,6 +539,7 @@ fun InfeasiblePlanStateCard(
             }
         }
     }
+      }
 }
 
 @Composable

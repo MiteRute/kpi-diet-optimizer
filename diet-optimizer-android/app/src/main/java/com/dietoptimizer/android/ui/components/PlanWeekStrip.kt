@@ -10,6 +10,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -21,6 +22,34 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
 private val WEEK_STRIP_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM")
+
+/**
+ * Тижнева смуга поточного екрана. Обгортка вкладок «Меню», «Кошик», «Підсумок» передає її сюди,
+ * а кожен екран ставить [WeekStripSlot] під свій заголовок. Поза цими вкладками null.
+ */
+val LocalWeekStrip = staticCompositionLocalOf<(@Composable () -> Unit)?> { null }
+
+/** Місце тижневої смуги під заголовком екрана (нічого, якщо смуги немає). */
+@Composable
+fun WeekStripSlot(modifier: Modifier = Modifier) {
+    val strip = LocalWeekStrip.current ?: return
+    Box(modifier = modifier.fillMaxWidth()) { strip() }
+}
+
+/** Заголовок екрана й тижнева смуга під ним для порожнього стану (план тижня відсутній або недопустимий). */
+@Composable
+fun WeekScreenHeader(title: String?) {
+    if (LocalWeekStrip.current == null || title == null) return
+    Text(
+        text = title,
+        style = MaterialTheme.typography.headlineMedium,
+        fontSize = 20.sp,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+    )
+    WeekStripSlot(modifier = Modifier.padding(horizontal = 18.dp).padding(bottom = 8.dp))
+}
 
 /** «08.12 - 14.12» для тижня з понеділком [weekStart]. */
 fun formatWeekStrip(weekStart: LocalDate): String =
