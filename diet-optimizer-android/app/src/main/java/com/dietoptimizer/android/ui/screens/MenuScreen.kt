@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -275,6 +276,14 @@ fun MenuScreen(
                 .fillMaxWidth()
                 .weight(1f)
         ) { page ->
+            // Кожен день має свій список; при зміні дня або тижня він повертається на початок,
+            // щоб картка дня не лишалася обрізаною
+            val dayListState = rememberLazyListState()
+            LaunchedEffect(pagerState.currentPage, uiState.selectedWeekStart, plan.id) {
+                if (pagerState.currentPage == page && dayListState.firstVisibleItemIndex + dayListState.firstVisibleItemScrollOffset > 0) {
+                    dayListState.scrollToItem(0)
+                }
+            }
             val dayOfWeek = page + 1
             val dayItems = plan.items
                 .filter { it.dayOfWeek == dayOfWeek }
@@ -288,6 +297,7 @@ fun MenuScreen(
             val dayFiber = daySummary?.fiberG ?: dayItems.sumOf { it.fiberG }
 
             LazyColumn(
+                state = dayListState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)

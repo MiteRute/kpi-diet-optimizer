@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.clickable
@@ -222,7 +224,13 @@ fun CartScreen(
                 .padding(bottom = 8.dp)
         )
 
+        // Новий тиждень або новий план: список кошика з початку
+        val cartListState = rememberLazyListState()
+        LaunchedEffect(uiState.selectedWeekStart, plan.id) {
+            cartListState.scrollToItem(0)
+        }
         LazyColumn(
+            state = cartListState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
