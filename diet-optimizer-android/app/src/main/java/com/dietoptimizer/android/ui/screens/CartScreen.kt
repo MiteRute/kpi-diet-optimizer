@@ -84,15 +84,19 @@ fun CartScreen(
             else -> item.packagesToBuy
         }
     }
-    val perishableLeftover = cartItems
-        .filter { it.effectiveShelfLife() == ShelfLifeCategory.SHORT }
-        .sumOf { it.leftoverG }
+    val perishableItems = cartItems.filter { it.leftoverG > 0 && it.effectiveShelfLife() == ShelfLifeCategory.SHORT }
+    val perishableLeftover = perishableItems.sumOf { it.leftoverG }
     val carryOverItems = cartItems.filter {
         it.leftoverG > 0 && it.effectiveShelfLife() != ShelfLifeCategory.SHORT
     }
+    val homeLeftover = carryOverItems.sumOf { it.leftoverG }
+    val totalLeftover = cartItems.sumOf { it.leftoverG.coerceAtLeast(0) }
     val overBudget = plan.totalCostUah > budgetLimit
-    // «Вартість спожитого»: куплені грами, які з'їдаються за меню, за середньою ціною грама купленого
+    // Разом до сплати = вартість спожитого + «Залишиться вдома» (MEDIUM/LONG) + «Ризик втрат» (SHORT):
+    // кожна позиція ділиться за середньою ціною грама купленого на з'їдене за меню і залишок
     val consumedCost = cartItems.sumOf { it.consumedCostUah() }
+    val homeCost = carryOverItems.sumOf { it.leftoverCostUah() }
+    val wasteRiskCost = perishableItems.sumOf { it.leftoverCostUah() }
     val pantryByProductId = uiState.pantry.associate { it.productId to it.quantityG }
 
     uiState.pendingReplanProposal?.takeIf { it.planId == plan.id }?.let { proposal ->
@@ -301,8 +305,8 @@ fun CartScreen(
                                 .fillMaxHeight()
                         )
                         DarkHeroStatTile(
-                            label = "Залишки",
-                            value = "$perishableLeftover\u00A0г",
+                            label = "Після тижня",
+                            value = "$totalLeftover\u00A0г",
                             labelMaxLines = 1,
                             modifier = Modifier
                                 .weight(1f)
@@ -328,7 +332,36 @@ fun CartScreen(
                         )
                     }
                     Text(
-                        text = "Лише грами, що використовуються в меню; решта (${formatPrice((plan.totalCostUah - consumedCost).coerceAtLeast(0.0))}) лишається вдома",
+                        text = "Грами, що йдуть у страви меню",
+                        color = DietColors.DarkForestMutedText,
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp
+                    )
+                    if (homeLeftover > 0) {
+                        Spacer(Modifier.height(8.dp))
+                        HeroCostRow(
+                            label = "Залишиться вдома",
+                            value = "${formatPrice(homeCost)} · $homeLeftover г",
+                            color = Color.White
+                        )
+                    }
+                    if (perishableLeftover > 0) {
+                        Spacer(Modifier.height(8.dp))
+                        HeroCostRow(
+                            label = "Ризик втрат",
+                            value = formatPrice(wasteRiskCost),
+                            color = DietColors.WarningBorder
+                        )
+                        Text(
+                            text = "Швидкопсувні залишки: $perishableLeftover г",
+                            color = DietColors.WarningBorder,
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "Спожите + вдома + ризик втрат = разом до сплати",
                         color = DietColors.DarkForestMutedText,
                         fontSize = 11.sp,
                         lineHeight = 14.sp
@@ -395,7 +428,7 @@ fun CartScreen(
                         borderColor = if (alreadyCarriedOver) DietColors.CardBorder else DietColors.SoftGreenBorder
                     ) {
                         Text(
-                            text = "Залишки на наступний тиждень (${carryOverItems.size} поз.)",
+                            text = "Залишиться вдома: ${formatPrice(homeCost)} · $homeLeftover г (${carryOverItems.size} поз.)",
                             style = MaterialTheme.typography.titleMedium,
                             color = if (alreadyCarriedOver) DietColors.TextSecondary else DietColors.PrimaryGreen
                         )
@@ -648,6 +681,22 @@ private fun productWordForm(count: Int): String = when {
  * Вартість грамів, які з'їдаються за меню: куплені грами × частка, що піде в страви
  * ((потрібно − із запасів) / куплено), за середньою ціною грама купленого.
  */
+@Composable
+private fun HeroCostRow(label: String, value: String, color: Color) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(text = label, color = if (color == Color.White) DietColors.DarkForestMutedText else color, fontSize = 13.sp)
+        Text(text = value, color = color, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/** Вартість залишку позиції (MEDIUM/LONG — «вдома», SHORT — «ризик втрат»): решта після спожитого. */
+private fun ShoppingCartItemResponse.leftoverCostUah(): Double =
+    (totalCostUah - consumedCostUah()).coerceAtLeast(0.0)
+
 private fun ShoppingCartItemResponse.consumedCostUah(): Double {
     val bought = purchasedG ?: offers.sumOf { it.packageSizeG * it.packagesToBuy }
     if (bought <= 0 || totalCostUah <= 0.0) return 0.0
