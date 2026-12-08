@@ -22,7 +22,12 @@ public record SwapPreviewResponse(
         Integer perishableLeftoverGrams,
         Integer perishableLeftoverDeltaGrams,
         boolean exceedsBudget,
-        List<ShoppingCartItemResponse> projectedCart
+        List<ShoppingCartItemResponse> projectedCart,
+        /**
+         * Наслідки заміни, які порушують межі плану (заміна все одно дозволена): CALORIES_DAY_OUT_OF_RANGE,
+         * COOK_TIME_EXCEEDED (з хвилинами), VARIETY_EXCEEDED («страва буде 7 разів на тиждень, ліміт 2»).
+         */
+        List<PlanWarningDto> violations
 ) {
     public record DailyMacrosDto(
             BigDecimal calories,

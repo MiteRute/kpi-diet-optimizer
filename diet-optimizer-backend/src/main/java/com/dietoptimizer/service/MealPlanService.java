@@ -339,6 +339,27 @@ public class MealPlanService {
                 .sorted(CART_ITEM_RESPONSE_COMPARATOR)
                 .toList();
 
+        List<PlanWarningDto> violations = new ArrayList<>();
+        if (profile != null) {
+            PlanChecks.dayCalories(day, newDayMacros.calories().doubleValue(), profile.getTargetCalories())
+                    .ifPresent(violations::add);
+            int newDayCookTime = plan.getItems().stream()
+                    .filter(i -> i.getDayOfWeek() == day)
+                    .mapToInt(i -> (i.getId() != null && i.getId().equals(targetItem.getId()) ? newRecipe : i.getRecipe())
+                            .getCookTimeMin())
+                    .sum();
+            PlanChecks.dayCookTime(day, newDayCookTime, profile.getMaxCookTimeMin()).ifPresent(violations::add);
+            if (!newRecipe.getId().equals(currentRecipe.getId())) {
+                long newRecipeCount = plan.getItems().stream()
+                        .filter(i -> i.getId() == null || !i.getId().equals(targetItem.getId()))
+                        .filter(i -> i.getRecipe().getId().equals(newRecipe.getId()))
+                        .count() + 1;
+                int limit = PlanChecks.repeatLimit(profile.getPriorityVariety(), deserializeWarnings(plan.getWarningsJson()));
+                PlanChecks.recipeRepeats(newRecipe.getId(), newRecipe.getName(), (int) newRecipeCount, limit)
+                        .ifPresent(violations::add);
+            }
+        }
+
         return new SwapPreviewResponse(
                 targetItem.getId(),
                 day,
@@ -358,7 +379,8 @@ public class MealPlanService {
                 projectedCart.perishableLeftoverG(),
                 perishableDelta,
                 exceedsBudget,
-                projectedCartResponses
+                projectedCartResponses,
+                violations
         );
     }
 
@@ -397,7 +419,20 @@ public class MealPlanService {
             cookTimeByDay.merge(item.getDayOfWeek(), r.getCookTimeMin(), Integer::sum);
         }
 
+        List<PlanWarningDto> previousWarnings = deserializeWarnings(plan.getWarningsJson());
+        // План складено з послабленим лімітом повторів — це лишається правдою й після заміни
+        previousWarnings.stream().filter(w -> "VARIETY_RELAXED".equals(w.code())).forEach(warnings::add);
         if (profile != null) {
+            Map<Long, Integer> repeats = new LinkedHashMap<>();
+            Map<Long, String> recipeNames = new HashMap<>();
+            for (MealPlanItem item : plan.getItems()) {
+                repeats.merge(item.getRecipe().getId(), 1, Integer::sum);
+                recipeNames.put(item.getRecipe().getId(), item.getRecipe().getName());
+            }
+            warnings.addAll(PlanChecks.varietyExceeded(recipeNames, repeats,
+                    PlanChecks.repeatLimit(profile.getPriorityVariety(), previousWarnings)));
+            PlanChecks.weeklyCalories(totalCal.doubleValue() / DAYS, profile.getTargetCalories())
+                    .ifPresent(warnings::add);
             for (Map.Entry<Integer, Integer> dayEntry : cookTimeByDay.entrySet()) {
                 if (dayEntry.getValue() > profile.getMaxCookTimeMin()) {
                     warnings.add(new PlanWarningDto(

@@ -399,7 +399,9 @@ data class SwapPreviewResponse(
     val perishableLeftoverGrams: Int = 0,
     val perishableLeftoverDeltaGrams: Int = 0,
     val exceedsBudget: Boolean,
-    val projectedCart: List<ShoppingCartItemResponse> = emptyList()
+    val projectedCart: List<ShoppingCartItemResponse> = emptyList(),
+    /** Порушення меж плану після заміни (ккал дня ±8 %, час готування, ліміт повторів); заміна дозволена. */
+    val violations: List<PlanWarningDto> = emptyList()
 )
 
 data class RefreshPricesResponse(

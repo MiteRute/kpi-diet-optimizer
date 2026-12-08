@@ -771,4 +771,67 @@ class MealPlanServiceTest {
         verify(mealPlanRepository).deleteAll(List.of(plan));
         verify(solver, times(1)).solve(any());
     }
+
+    /** День 1 — «Курка з рисом» (обід, 45 хв), дні 2–7 — «Вівсянка»; пріоритет різноманітності 5 → ліміт 2. */
+    private MealPlan mixedPlan(Recipe chickenRecipe) {
+        MealPlan plan = oatsPlan();
+        plan.getItems().get(0).setRecipe(chickenRecipe);
+        return plan;
+    }
+
+    private Recipe chickenRecipe() {
+        Recipe r = Recipe.builder()
+                .id(2L).name("Курка з рисом").mealType(MealType.BREAKFAST).prepType(PrepType.FROM_SCRATCH)
+                .cookTimeMin(45).portionWeightG(300).tagsRaw("")
+                .ingredients(new ArrayList<>())
+                .build();
+        r.getIngredients().add(RecipeIngredient.builder().id(2L).recipe(r).product(chicken).amountG(300).build());
+        return r;
+    }
+
+    @Test
+    @DisplayName("Swap preview lists violations: day kcal outside ±8 %, cook time over the limit, repeats over the limit")
+    void swapPreviewListsViolations() {
+        profile.setPriorityVariety(5);
+        Recipe chickenRecipe = chickenRecipe();
+        MealPlan plan = mixedPlan(chickenRecipe);
+        when(mealPlanRepository.findByIdAndUserId(20L, 1L)).thenReturn(Optional.of(plan));
+        when(mealPlanItemRepository.findByIdAndPlanId(102L, 20L)).thenReturn(Optional.of(plan.getItems().get(1)));
+        when(recipeRepository.findByIdWithIngredients(1L)).thenReturn(Optional.of(breakfastRecipe));
+        when(recipeRepository.findByIdWithIngredients(2L)).thenReturn(Optional.of(chickenRecipe));
+        when(profileRepository.findByUserId(1L)).thenReturn(Optional.of(profile));
+
+        // День 2: «Вівсянка» → «Курка з рисом»: 45 хв при ліміті 30, 339 ккал при цілі 2000
+        var toChicken = mealPlanService.previewSwap(1L, 20L, 102L, 2L);
+        assertThat(toChicken.violations()).extracting(w -> w.code())
+                .containsExactly("CALORIES_DAY_OUT_OF_RANGE", "COOK_TIME_EXCEEDED");
+        assertThat(toChicken.violations().get(1).message())
+                .isEqualTo("День 2: час готування 45 хв перевищує ліміт 30 хв/день на 15 хв.");
+
+        // День 1: «Курка з рисом» → «Вівсянка»: вівсянка буде 7 разів при ліміті 2
+        when(mealPlanItemRepository.findByIdAndPlanId(101L, 20L)).thenReturn(Optional.of(plan.getItems().get(0)));
+        var toOats = mealPlanService.previewSwap(1L, 20L, 101L, 1L);
+        assertThat(toOats.violations()).extracting(w -> w.message())
+                .contains("Страва «Вівсянка» буде 7 разів на тиждень, ліміт 2.");
+    }
+
+    @Test
+    @DisplayName("Confirmed swap: summary gets VARIETY_EXCEEDED and CALORIES_OUT_OF_RANGE warnings")
+    void confirmSwapAddsSummaryWarnings() {
+        profile.setPriorityVariety(5);
+        Recipe chickenRecipe = chickenRecipe();
+        MealPlan plan = mixedPlan(chickenRecipe);
+        when(mealPlanRepository.findByIdAndUserId(20L, 1L)).thenReturn(Optional.of(plan));
+        when(mealPlanItemRepository.findByIdAndPlanId(101L, 20L)).thenReturn(Optional.of(plan.getItems().get(0)));
+        when(recipeRepository.findByIdWithIngredients(1L)).thenReturn(Optional.of(breakfastRecipe));
+        when(profileRepository.findByUserId(1L)).thenReturn(Optional.of(profile));
+        when(mealPlanRepository.save(any(MealPlan.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        var response = mealPlanService.confirmSwap(1L, 20L, 101L, 1L);
+
+        assertThat(response.warnings()).extracting(w -> w.code())
+                .contains("VARIETY_EXCEEDED", "CALORIES_OUT_OF_RANGE");
+        assertThat(response.warnings()).extracting(w -> w.message())
+                .contains("Після замін страва «Вівсянка» — 7 разів на тиждень, ліміт 2.");
+    }
 }

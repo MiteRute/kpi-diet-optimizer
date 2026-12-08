@@ -455,6 +455,16 @@ private fun SwapConsequencesDialog(
                             fontSize = 13.sp
                         )
                     }
+                    // Порушення меж плану: показуємо, але «Підтвердити» лишається доступною
+                    preview.violations.forEach { violation ->
+                        Text(
+                            text = "• ${violation.message}",
+                            color = DietColors.ErrorText,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            lineHeight = 17.sp
+                        )
+                    }
 
                     TextButton(
                         onClick = onChooseAnother,
