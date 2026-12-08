@@ -4,9 +4,11 @@ import com.dietoptimizer.dto.pantry.PantryItemRequest;
 import com.dietoptimizer.dto.pantry.PantryItemResponse;
 import com.dietoptimizer.dto.pantry.PantryUpdateRequest;
 import com.dietoptimizer.model.PantryItem;
+import com.dietoptimizer.model.PantryMovement;
 import com.dietoptimizer.model.Product;
 import com.dietoptimizer.model.User;
 import com.dietoptimizer.repository.PantryItemRepository;
+import com.dietoptimizer.repository.PantryMovementRepository;
 import com.dietoptimizer.repository.ProductRepository;
 import com.dietoptimizer.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
@@ -26,6 +28,7 @@ public class PantryService {
     private final PantryItemRepository pantryItemRepository;
     private final ProductRepository productRepository;
     private final UserRepository userRepository;
+    private final PantryMovementRepository movementRepository;
 
     @Transactional(readOnly = true)
     public List<PantryItemResponse> getPantry(Long userId) {
@@ -58,18 +61,42 @@ public class PantryService {
             }
         }
 
-        pantryItemRepository.deleteByUserId(userId);
-        pantryItemRepository.flush();
-
-        List<PantryItem> newItems = new ArrayList<>();
-        for (Map.Entry<Long, Integer> entry : quantityByProductId.entrySet()) {
-            newItems.add(PantryItem.builder()
-                    .user(user)
-                    .product(productsById.get(entry.getKey()))
-                    .quantityG(entry.getValue())
-                    .build());
+        // Оновлюємо записи на місці, щоб не втратити added_at (від нього рахується термін придатності);
+        // кожна ручна зміна записується в журнал рухом MANUAL
+        Map<Long, PantryItem> existingByProductId = new LinkedHashMap<>();
+        for (PantryItem item : pantryItemRepository.findByUserIdOrderByProductNameAsc(userId)) {
+            existingByProductId.put(item.getProduct().getId(), item);
         }
-        pantryItemRepository.saveAll(newItems);
+        List<PantryMovement> movements = new ArrayList<>();
+        List<PantryItem> toDelete = new ArrayList<>();
+        for (PantryItem existing : existingByProductId.values()) {
+            if (!quantityByProductId.containsKey(existing.getProduct().getId())) {
+                movements.add(manual(userId, existing.getProduct(), -existing.getQuantityG(), existing));
+                toDelete.add(existing);
+            }
+        }
+        List<PantryItem> toSave = new ArrayList<>();
+        for (Map.Entry<Long, Integer> entry : quantityByProductId.entrySet()) {
+            PantryItem existing = existingByProductId.get(entry.getKey());
+            if (existing == null) {
+                PantryItem created = PantryItem.builder()
+                        .user(user)
+                        .product(productsById.get(entry.getKey()))
+                        .quantityG(entry.getValue())
+                        .build();
+                movements.add(manual(userId, created.getProduct(), entry.getValue(), null));
+                toSave.add(created);
+            } else if (!existing.getQuantityG().equals(entry.getValue())) {
+                movements.add(manual(userId, existing.getProduct(), entry.getValue() - existing.getQuantityG(), existing));
+                existing.setQuantityG(entry.getValue());
+                toSave.add(existing);
+            }
+        }
+        pantryItemRepository.deleteAll(toDelete);
+        pantryItemRepository.flush();
+        pantryItemRepository.saveAll(toSave);
+        movements.removeIf(m -> m.getDeltaG() == 0);
+        movementRepository.saveAll(movements);
 
         return pantryItemRepository.findByUserIdOrderByProductNameAsc(userId).stream()
                 .map(this::toResponse)
@@ -78,7 +105,22 @@ public class PantryService {
 
     @Transactional
     public void clearPantry(Long userId) {
+        List<PantryMovement> movements = pantryItemRepository.findByUserIdOrderByProductNameAsc(userId).stream()
+                .filter(item -> item.getQuantityG() > 0)
+                .map(item -> manual(userId, item.getProduct(), -item.getQuantityG(), item))
+                .toList();
         pantryItemRepository.deleteByUserId(userId);
+        movementRepository.saveAll(movements);
+    }
+
+    private static PantryMovement manual(Long userId, Product product, int deltaG, PantryItem before) {
+        return PantryMovement.builder()
+                .userId(userId)
+                .product(product)
+                .deltaG(deltaG)
+                .reason(PantryMovement.MANUAL)
+                .addedAtBefore(before != null ? before.getAddedAt() : null)
+                .build();
     }
 
     private PantryItemResponse toResponse(PantryItem item) {

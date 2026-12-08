@@ -56,6 +56,7 @@ class MealPlanServiceTest {
     @Mock private PriceProvider priceProvider;
     @Mock private ProductOfferRepository productOfferRepository;
     @Mock private ProductOfferSyncService offerSyncService;
+    @Mock private PantryMovementRepository pantryMovementRepository;
 
     private CatalogService catalogService;
     private MealPlanService mealPlanService;
@@ -503,7 +504,7 @@ class MealPlanServiceTest {
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("50 000");
 
-        PantryService pantryService = new PantryService(pantryItemRepository, productRepository, userRepository);
+        PantryService pantryService = new PantryService(pantryItemRepository, productRepository, userRepository, pantryMovementRepository);
         pantryService.clearPantry(1L);
         verify(pantryItemRepository).deleteByUserId(1L);
     }
