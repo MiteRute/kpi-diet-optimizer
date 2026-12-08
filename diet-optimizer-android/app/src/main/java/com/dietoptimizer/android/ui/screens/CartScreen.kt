@@ -35,7 +35,6 @@ import com.dietoptimizer.android.ui.viewmodel.DietUiState
 fun CartScreen(
     uiState: DietUiState,
     onRefreshPrices: (Long) -> Unit,
-    onCarryOverLeftovers: (Long) -> Unit,
     onGoToProfileSetup: () -> Unit,
     onGoToSummary: () -> Unit,
     onAcceptReplan: () -> Unit = {},
@@ -421,75 +420,29 @@ fun CartScreen(
 
             if (carryOverItems.isNotEmpty()) {
                 item {
-                    val alreadyCarriedOver = plan.leftoversCarriedOver
                     DietCard(
                         modifier = Modifier.fillMaxWidth(),
-                        containerColor = if (alreadyCarriedOver) DietColors.CardSurface else DietColors.SoftGreenBg,
-                        borderColor = if (alreadyCarriedOver) DietColors.CardBorder else DietColors.SoftGreenBorder
+                        containerColor = if (isPurchased) DietColors.CardSurface else DietColors.SoftGreenBg,
+                        borderColor = if (isPurchased) DietColors.CardBorder else DietColors.SoftGreenBorder
                     ) {
                         Text(
-                            text = "Залишиться вдома: ${formatPrice(homeCost)} · $homeLeftover г (${carryOverItems.size} поз.)",
+                            text = "Залишиться вдома: ${formatPrice(homeCost)} · $homeLeftover г (${carryOverItems.size} поз.)",
                             style = MaterialTheme.typography.titleMedium,
-                            color = if (alreadyCarriedOver) DietColors.TextSecondary else DietColors.PrimaryGreen
+                            color = if (isPurchased) DietColors.TextSecondary else DietColors.PrimaryGreen
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = if (alreadyCarriedOver) {
-                                "Залишки середнього та тривалого зберігання з цього плану вже додано до ваших «Домашніх запасів»."
+                            text = if (isPurchased) {
+                                "Залишки середнього та тривалого зберігання вже додано до «Домашніх запасів», " +
+                                    "а використані запаси списано. Зніміть позначку «Я купив(ла)», щоб повернути запаси як були."
                             } else {
-                                "Продукти середнього та тривалого зберігання можна перенести в «Домашні запаси» для наступного плану."
+                                "Після позначки «Я купив(ла)» ці залишки автоматично додадуться до «Домашніх запасів», " +
+                                    "а грами «з запасів» буде списано."
                             },
                             style = MaterialTheme.typography.labelMedium,
                             color = DietColors.TextSecondary,
                             lineHeight = 17.sp
                         )
-                        Spacer(Modifier.height(12.dp))
-                        OutlinedButton(
-                            onClick = { onCarryOverLeftovers(plan.id) },
-                            enabled = !alreadyCarriedOver && !uiState.isCarryingOverLeftovers,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                if (alreadyCarriedOver) DietColors.CardBorder else DietColors.PrimaryGreen
-                            ),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = if (alreadyCarriedOver) DietColors.AppBackground else DietColors.CardSurface,
-                                contentColor = DietColors.PrimaryGreen,
-                                disabledContainerColor = DietColors.AppBackground,
-                                disabledContentColor = DietColors.TextSecondary
-                            ),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
-                        ) {
-                            if (uiState.isCarryingOverLeftovers) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = DietColors.PrimaryGreen
-                                )
-                                Spacer(Modifier.width(8.dp))
-                            } else if (!alreadyCarriedOver) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Inventory2,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                            }
-                            Text(
-                                text = when {
-                                    alreadyCarriedOver -> "Залишки вже перенесено ✓"
-                                    uiState.isCarryingOverLeftovers -> "Перенесення..."
-                                    else -> "Перенести залишки в домашні запаси"
-                                },
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp,
-                                textAlign = TextAlign.Center,
-                                maxLines = 2
-                            )
-                        }
                     }
                 }
             }

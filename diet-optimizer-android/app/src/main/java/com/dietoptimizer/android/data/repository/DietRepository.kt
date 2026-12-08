@@ -272,10 +272,6 @@ class DietRepository(
         api.setPurchased(planId, PurchasedRequest(purchased))
     }
 
-    suspend fun carryOverLeftovers(planId: Long): Result<CarryOverLeftoversResponse> = safeCall {
-        api.carryOverLeftovers(planId)
-    }
-
     private suspend fun <T> safeCall(
         handleUnauthorized: Boolean = true,
         block: suspend () -> T

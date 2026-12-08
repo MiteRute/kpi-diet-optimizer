@@ -96,7 +96,4 @@ interface DietApiService {
 
     @PUT("api/plans/{id}/purchased")
     suspend fun setPurchased(@Path("id") planId: Long, @Body request: PurchasedRequest): MealPlanResponse
-
-    @POST("api/plans/{id}/carry-over-leftovers")
-    suspend fun carryOverLeftovers(@Path("id") planId: Long): CarryOverLeftoversResponse
 }

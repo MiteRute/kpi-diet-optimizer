@@ -21,7 +21,6 @@ public record MealPlanResponse(
         BigDecimal avgDailyTefKcal,
         BigDecimal avgDailyEffectiveKcal,
         Integer totalCookTimeMin,
-        boolean leftoversCarriedOver,
         List<PlanWarningDto> warnings,
         InfeasibilityReportDto infeasibilityReport,
         List<MealPlanItemResponse> items,

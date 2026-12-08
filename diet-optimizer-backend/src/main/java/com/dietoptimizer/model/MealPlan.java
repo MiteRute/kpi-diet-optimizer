@@ -55,9 +55,8 @@ public class MealPlan {
     @Column(name = "warnings_json", columnDefinition = "TEXT")
     private String warningsJson;
 
-    @Column(name = "leftovers_carried_over", nullable = false)
-    @Builder.Default
-    private Boolean leftoversCarriedOver = false;
+    // Колонка leftovers_carried_over лишається в БД (стовпці не видаляємо), але код її не використовує:
+    // перенесення залишків тепер робить позначка «Я купив(ла)» через журнал pantry_movements.
 
     @Column(name = "budget_limit_uah", precision = 10, scale = 2)
     private BigDecimal budgetLimitUah;

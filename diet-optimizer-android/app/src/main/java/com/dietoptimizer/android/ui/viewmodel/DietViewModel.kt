@@ -107,7 +107,6 @@ data class DietUiState(
     val isSwapping: Boolean = false,
     val isPreviewLoading: Boolean = false,
     val isSavingPantry: Boolean = false,
-    val isCarryingOverLeftovers: Boolean = false,
     val isDeletingAccount: Boolean = false,
     val deleteAccountError: String? = null,
 
@@ -904,22 +903,23 @@ class DietViewModel(
         }
     }
 
-    /** Позначка «Я купив(ла)»: після неї «Оновити ціни» лише показує поточні ціни. */
+    /** Позначка «Я купив(ла)»: бекенд оновлює запаси за журналом, тож після відповіді перечитуємо їх. */
     fun setPlanPurchased(planId: Long, purchased: Boolean) {
         viewModelScope.launch {
             _uiState.update { it.copy(isSettingPurchased = true, errorMessage = null) }
             repository.setPurchased(planId, purchased)
                 .onSuccess { plan ->
                     if (!_uiState.value.isLoggedIn) return@onSuccess
+                    repository.getPantry().onSuccess { pantry -> _uiState.update { it.copy(pantry = pantry) } }
                     _uiState.update {
                         it.copy(
                             isSettingPurchased = false,
                             activePlan = plan,
                             lastRefreshPricesResponse = null,
                             infoMessage = if (purchased) {
-                                "Кошик позначено як куплений: «Оновити ціни» більше не змінює меню й кошик"
+                                "Кошик позначено як куплений: запаси оновлено, «Оновити ціни» більше не змінює меню й кошик"
                             } else {
-                                "Позначку «Я купив(ла)» знято"
+                                "Позначку «Я купив(ла)» знято, запаси повернуто"
                             }
                         )
                     }
@@ -950,38 +950,6 @@ class DietViewModel(
                 .onFailure { err ->
                     handleAuthenticatedFailure(err) { msg ->
                         _uiState.update { it.copy(isSavingPantry = false, errorMessage = msg) }
-                    }
-                }
-        }
-    }
-
-    fun carryOverLeftovers(planId: Long) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isCarryingOverLeftovers = true, errorMessage = null) }
-            repository.carryOverLeftovers(planId)
-                .onSuccess { resp ->
-                    if (!_uiState.value.isLoggedIn) return@onSuccess
-                    val message = when {
-                        resp.alreadyCarriedOver -> "Залишки цього плану вже перенесено в домашні запаси"
-                        resp.carriedItemsCount > 0 ->
-                            "Перенесено залишки (${resp.carriedItemsCount} поз., ${resp.totalCarriedGrams}\u00A0г) у домашні запаси"
-                        else -> "Немає залишків для перенесення у домашні запаси"
-                    }
-                    _uiState.update { state ->
-                        val updatedActivePlan = state.activePlan?.let { active ->
-                            if (active.id == planId) active.copy(leftoversCarriedOver = true) else active
-                        }
-                        state.copy(
-                            isCarryingOverLeftovers = false,
-                            activePlan = updatedActivePlan,
-                            pantry = resp.pantry,
-                            infoMessage = message
-                        )
-                    }
-                }
-                .onFailure { err ->
-                    handleAuthenticatedFailure(err) { msg ->
-                        _uiState.update { it.copy(isCarryingOverLeftovers = false, errorMessage = msg) }
                     }
                 }
         }

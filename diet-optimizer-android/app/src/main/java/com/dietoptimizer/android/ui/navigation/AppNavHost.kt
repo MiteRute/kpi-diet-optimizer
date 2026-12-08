@@ -300,7 +300,6 @@ fun AppNavHost(viewModel: DietViewModel) {
                 CartScreen(
                     uiState = uiState,
                     onRefreshPrices = viewModel::refreshCartPrices,
-                    onCarryOverLeftovers = viewModel::carryOverLeftovers,
                     onGoToProfileSetup = { navController.navigate(Routes.PROFILE_SETUP) },
                     onGoToSummary = { navigateToMainTab(Routes.SUMMARY) },
                     onAcceptReplan = viewModel::acceptReplan,

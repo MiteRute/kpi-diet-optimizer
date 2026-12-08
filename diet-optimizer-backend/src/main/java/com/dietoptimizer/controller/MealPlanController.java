@@ -97,21 +97,12 @@ public class MealPlanController {
     }
 
     @PutMapping("/{id}/purchased")
-    @Operation(summary = "Mark the plan's cart as purchased (refresh then updates displayed prices only) or unmark it")
+    @Operation(summary = "Mark the plan as purchased: pantry gets -pantryUsedG and +MEDIUM/LONG leftovers via the journal; unmarking reverts it")
     public MealPlanResponse setPurchased(
             @AuthenticationPrincipal UserPrincipal principal,
             @PathVariable Long id,
             @RequestBody PurchasedRequest request
     ) {
         return mealPlanService.setPurchased(principal.getId(), id, request.purchased());
-    }
-
-    @PostMapping("/{id}/carry-over-leftovers")
-    @Operation(summary = "Carry over MEDIUM/LONG shelf-life cart leftovers (>0g) into the user's home pantry")
-    public CarryOverLeftoversResponse carryOverLeftovers(
-            @AuthenticationPrincipal UserPrincipal principal,
-            @PathVariable Long id
-    ) {
-        return mealPlanService.carryOverLeftovers(principal.getId(), id);
     }
 }

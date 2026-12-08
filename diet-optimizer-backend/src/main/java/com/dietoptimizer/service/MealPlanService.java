@@ -1,7 +1,6 @@
 package com.dietoptimizer.service;
 
 import com.dietoptimizer.config.ApiException;
-import com.dietoptimizer.dto.pantry.PantryItemResponse;
 import com.dietoptimizer.dto.plan.*;
 import com.dietoptimizer.dto.plan.SwapPreviewResponse.DailyMacrosDto;
 import com.dietoptimizer.model.*;
@@ -103,6 +102,7 @@ public class MealPlanService {
     private final ObjectMapper objectMapper;
     private final ProductOfferRepository productOfferRepository;
     private final ProductOfferSyncService offerSyncService;
+    private final PantryMovementRepository pantryMovementRepository;
 
     /** Код відмови: тиждень позначено «Я купив(ла)», а заміну плану явно не підтверджено. */
     public static final String ERROR_CODE_PLAN_PURCHASED = "PLAN_PURCHASED";
@@ -182,7 +182,6 @@ public class MealPlanService {
                     BigDecimal.ZERO,
                     BigDecimal.ZERO,
                     0,
-                    false,
                     List.of(),
                     result.infeasibilityReport(),
                     List.of(),
@@ -216,7 +215,6 @@ public class MealPlanService {
                 .avgCarbs(result.avgCarbs())
                 .totalCookTimeMin(result.totalCookTimeMin())
                 .status(PlanStatus.FEASIBLE)
-                .leftoversCarriedOver(false)
                 .warningsJson(serializeWarnings(result.warnings()))
                 .build();
 
@@ -297,6 +295,10 @@ public class MealPlanService {
     @Transactional
     public void deletePlan(Long userId, Long planId) {
         MealPlan plan = getOwnedPlan(userId, planId);
+        if (plan.getPurchasedAt() != null) {
+            // Спершу повертаємо запаси за журналом, щоб видалення плану не лишило списаних грамів
+            revertPurchaseFromPantry(userId, plan);
+        }
         mealPlanRepository.delete(plan);
     }
 
@@ -686,110 +688,165 @@ public class MealPlanService {
         return doGeneratePlan(userId, plan.getStartDate(), false, false);
     }
 
-    /** Позначка «Я купив(ла)»: після неї «Оновити ціни» лише показує поточні ціни. */
+    /**
+     * Позначка «Я купив(ла)» в одній транзакції змінює домашні запаси і пише кожну зміну в журнал
+     * pantry_movements: списує грами «з запасів» цього плану (PLAN_USED) і додає залишки MEDIUM/LONG
+     * (PLAN_LEFTOVER). Зняття позначки застосовує зворотні рухи (PLAN_REVERT), тож грами повертаються точно.
+     */
     @Transactional
     public MealPlanResponse setPurchased(Long userId, Long planId, boolean purchased) {
         MealPlan plan = getOwnedPlan(userId, planId);
         if (purchased && plan.getPurchasedAt() == null) {
+            applyPurchaseToPantry(userId, plan);
             plan.setPurchasedAt(LocalDateTime.now());
-        } else if (!purchased) {
+        } else if (!purchased && plan.getPurchasedAt() != null) {
+            revertPurchaseFromPantry(userId, plan);
             plan.setPurchasedAt(null);
         }
         mealPlanRepository.save(plan);
         return toPlanResponse(plan, null);
     }
 
-    @Transactional
-    public CarryOverLeftoversResponse carryOverLeftovers(Long userId, Long planId) {
-        MealPlan plan = getOwnedPlan(userId, planId);
-
-        if (Boolean.TRUE.equals(plan.getLeftoversCarriedOver())) {
-            List<PantryItemResponse> currentPantry = pantryItemRepository.findByUserIdOrderByProductNameAsc(userId).stream()
-                    .map(pi -> new PantryItemResponse(
-                            pi.getId(),
-                            pi.getProduct().getId(),
-                            pi.getProduct().getName(),
-                            pi.getProduct().getPackageSizeG(),
-                            pi.getQuantityG()
-                    ))
-                    .toList();
-            return new CarryOverLeftoversResponse(
-                    plan.getId(),
-                    true,
-                    0,
-                    0,
-                    currentPantry
-            );
-        }
-
+    private void applyPurchaseToPantry(Long userId, MealPlan plan) {
         User user = plan.getUser() != null
                 ? plan.getUser()
                 : userRepository.findById(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Користувача не знайдено"));
-
-        List<PantryItem> existingPantry = pantryItemRepository.findByUserIdOrderByProductNameAsc(userId);
         Map<Long, PantryItem> pantryByProductId = new LinkedHashMap<>();
-        for (PantryItem pi : existingPantry) {
+        for (PantryItem pi : pantryItemRepository.findByUserIdOrderByProductNameAsc(userId)) {
             pantryByProductId.put(pi.getProduct().getId(), pi);
         }
-
-        int carriedItemsCount = 0;
-        int totalCarriedGrams = 0;
-        List<PantryItem> toSave = new ArrayList<>();
+        LocalDateTime now = LocalDateTime.now();
+        List<PantryMovement> movements = new ArrayList<>();
 
         for (ShoppingCartItem cartItem : plan.getCartItems()) {
-            int leftover = cartItem.getLeftoverG() != null ? cartItem.getLeftoverG() : 0;
-            if (leftover <= 0) {
-                continue;
-            }
             Product prod = cartItem.getProduct();
-            ShelfLifeCategory shelfLife = effectiveShelfLife(prod);
-            if (shelfLife != ShelfLifeCategory.MEDIUM && shelfLife != ShelfLifeCategory.LONG) {
-                continue;
+            int used = cartItem.getPantryUsedG() != null ? cartItem.getPantryUsedG() : 0;
+            PantryItem row = pantryByProductId.get(prod.getId());
+            if (used > 0 && row != null && row.getQuantityG() > 0) {
+                int take = Math.min(used, row.getQuantityG());
+                movements.add(planMovement(userId, plan, prod, -take, PantryMovement.PLAN_USED, row.getAddedAt()));
+                row.setQuantityG(row.getQuantityG() - take);
             }
 
-            PantryItem existing = pantryByProductId.get(prod.getId());
-            if (existing != null) {
-                existing.setQuantityG(existing.getQuantityG() + leftover);
-                toSave.add(existing);
-            } else {
-                PantryItem created = PantryItem.builder()
-                        .user(user)
-                        .product(prod)
-                        .quantityG(leftover)
-                        .build();
-                pantryByProductId.put(prod.getId(), created);
-                toSave.add(created);
+            int leftover = cartItem.getLeftoverG() != null ? cartItem.getLeftoverG() : 0;
+            ShelfLifeCategory shelfLife = effectiveShelfLife(prod);
+            if (leftover > 0 && (shelfLife == ShelfLifeCategory.MEDIUM || shelfLife == ShelfLifeCategory.LONG)) {
+                if (row == null) {
+                    row = PantryItem.builder().user(user).product(prod).quantityG(0).addedAt(now).build();
+                    pantryByProductId.put(prod.getId(), row);
+                    movements.add(planMovement(userId, plan, prod, leftover, PantryMovement.PLAN_LEFTOVER, null));
+                } else {
+                    movements.add(planMovement(userId, plan, prod, leftover, PantryMovement.PLAN_LEFTOVER, row.getAddedAt()));
+                }
+                row.setQuantityG(row.getQuantityG() + leftover);
+                row.setAddedAt(now);
             }
-            carriedItemsCount++;
-            totalCarriedGrams += leftover;
+        }
+        persistPantryRows(pantryByProductId.values());
+        pantryMovementRepository.saveAll(movements);
+    }
+
+    /**
+     * Застосовує до запасів рухи плану з протилежним знаком. Чиста сума рухів плану за продуктом
+     * дорівнює тому, що додала остання покупка; added_at повертається до значення перед першим рухом.
+     * Якщо користувач уже вручну зменшив запас, кількість не опускається нижче нуля.
+     */
+    private void revertPurchaseFromPantry(Long userId, MealPlan plan) {
+        List<PantryMovement> planMovements = pantryMovementRepository.findByPlanIdOrderByIdAsc(plan.getId());
+        if (planMovements.isEmpty()) {
+            return;
+        }
+        int lastRevert = -1;
+        for (int i = 0; i < planMovements.size(); i++) {
+            if (PantryMovement.PLAN_REVERT.equals(planMovements.get(i).getReason())) {
+                lastRevert = i;
+            }
+        }
+        Map<Long, Integer> netByProduct = new LinkedHashMap<>();
+        Map<Long, LocalDateTime> addedAtBefore = new HashMap<>();
+        Map<Long, Boolean> rowExistedBefore = new HashMap<>();
+        Map<Long, Product> productById = new HashMap<>();
+        for (int i = lastRevert + 1; i < planMovements.size(); i++) {
+            PantryMovement m = planMovements.get(i);
+            Long productId = m.getProduct().getId();
+            productById.putIfAbsent(productId, m.getProduct());
+            netByProduct.merge(productId, m.getDeltaG(), Integer::sum);
+            if (!rowExistedBefore.containsKey(productId)) {
+                rowExistedBefore.put(productId, m.getAddedAtBefore() != null);
+                addedAtBefore.put(productId, m.getAddedAtBefore());
+            }
+        }
+        if (netByProduct.isEmpty()) {
+            return;
         }
 
+        User user = plan.getUser() != null ? plan.getUser() : userRepository.findById(userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Користувача не знайдено"));
+        Map<Long, PantryItem> pantryByProductId = new LinkedHashMap<>();
+        for (PantryItem pi : pantryItemRepository.findByUserIdOrderByProductNameAsc(userId)) {
+            pantryByProductId.put(pi.getProduct().getId(), pi);
+        }
+        List<PantryMovement> movements = new ArrayList<>();
+        for (Map.Entry<Long, Integer> e : netByProduct.entrySet()) {
+            Long productId = e.getKey();
+            int net = e.getValue();
+            PantryItem row = pantryByProductId.get(productId);
+            int current = row != null ? row.getQuantityG() : 0;
+            int target = Math.max(0, current - net);
+            int delta = target - current;
+            if (delta == 0 && row == null) {
+                continue;
+            }
+            if (row == null) {
+                row = PantryItem.builder().user(user).product(productById.get(productId)).quantityG(0).build();
+                pantryByProductId.put(productId, row);
+            }
+            if (delta != 0) {
+                movements.add(planMovement(userId, plan, productById.get(productId), delta,
+                        PantryMovement.PLAN_REVERT, row.getAddedAt()));
+            }
+            row.setQuantityG(target);
+            if (Boolean.TRUE.equals(rowExistedBefore.get(productId)) && addedAtBefore.get(productId) != null) {
+                row.setAddedAt(addedAtBefore.get(productId));
+            }
+        }
+        persistPantryRows(pantryByProductId.values());
+        pantryMovementRepository.saveAll(movements);
+    }
+
+    /** Зберігає змінені рядки запасів; рядок з нулем грамів видаляється. */
+    private void persistPantryRows(Collection<PantryItem> rows) {
+        List<PantryItem> toSave = new ArrayList<>();
+        List<PantryItem> toDelete = new ArrayList<>();
+        for (PantryItem row : rows) {
+            if (row.getQuantityG() <= 0) {
+                if (row.getId() != null) {
+                    toDelete.add(row);
+                }
+            } else {
+                toSave.add(row);
+            }
+        }
+        if (!toDelete.isEmpty()) {
+            pantryItemRepository.deleteAll(toDelete);
+        }
         if (!toSave.isEmpty()) {
             pantryItemRepository.saveAll(toSave);
-            pantryItemRepository.flush();
         }
+        pantryItemRepository.flush();
+    }
 
-        plan.setLeftoversCarriedOver(true);
-        mealPlanRepository.save(plan);
-
-        List<PantryItemResponse> updatedPantry = pantryItemRepository.findByUserIdOrderByProductNameAsc(userId).stream()
-                .map(pi -> new PantryItemResponse(
-                        pi.getId(),
-                        pi.getProduct().getId(),
-                        pi.getProduct().getName(),
-                        pi.getProduct().getPackageSizeG(),
-                        pi.getQuantityG()
-                ))
-                .toList();
-
-        return new CarryOverLeftoversResponse(
-                plan.getId(),
-                false,
-                carriedItemsCount,
-                totalCarriedGrams,
-                updatedPantry
-        );
+    private static PantryMovement planMovement(Long userId, MealPlan plan, Product product, int deltaG,
+                                               String reason, LocalDateTime addedAtBefore) {
+        return PantryMovement.builder()
+                .userId(userId)
+                .planId(plan.getId())
+                .product(product)
+                .deltaG(deltaG)
+                .reason(reason)
+                .addedAtBefore(addedAtBefore)
+                .build();
     }
 
     private MealPlan getOwnedPlan(Long userId, Long planId) {
@@ -1247,7 +1304,6 @@ public class MealPlanService {
                 avgDailyTefKcal,
                 avgDailyEffectiveKcal,
                 plan.getTotalCookTimeMin(),
-                Boolean.TRUE.equals(plan.getLeftoversCarriedOver()),
                 deserializeWarnings(plan.getWarningsJson()),
                 infeasibilityReport,
                 itemResponses,

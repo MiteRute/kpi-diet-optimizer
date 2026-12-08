@@ -259,14 +259,6 @@ data class MealPlanDayResponse(
     val fiberG: Double = 0.0
 )
 
-data class CarryOverLeftoversResponse(
-    val planId: Long,
-    val alreadyCarriedOver: Boolean = false,
-    val carriedItemsCount: Int = 0,
-    val totalCarriedGrams: Int = 0,
-    val pantry: List<PantryItemResponse> = emptyList()
-)
-
 /** Конкретний товар магазину в рядку кошика; offerId = null — упаковка каталогу. */
 data class CartOfferLineResponse(
     val offerId: Long? = null,
@@ -352,7 +344,6 @@ data class MealPlanResponse(
     val avgDailyTefKcal: Double = 0.0,
     val avgDailyEffectiveKcal: Double = 0.0,
     val totalCookTimeMin: Int,
-    val leftoversCarriedOver: Boolean = false,
     val warnings: List<PlanWarningDto> = emptyList(),
     val infeasibilityReport: InfeasibilityReportDto? = null,
     val items: List<MealPlanItemResponse> = emptyList(),

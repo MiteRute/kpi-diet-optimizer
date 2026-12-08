@@ -1,7 +1,6 @@
 package com.dietoptimizer.service;
 
 import com.dietoptimizer.config.ApiException;
-import com.dietoptimizer.dto.plan.CarryOverLeftoversResponse;
 import com.dietoptimizer.dto.plan.CartOfferLineResponse;
 import com.dietoptimizer.dto.plan.ShoppingCartItemResponse;
 import com.dietoptimizer.dto.plan.InfeasibilityReportDto;
@@ -84,7 +83,8 @@ class MealPlanServiceTest {
                 catalogService,
                 new ObjectMapper(),
                 productOfferRepository,
-                offerSyncService
+                offerSyncService,
+                pantryMovementRepository
         );
 
         user = User.builder().id(1L).email("test@kpi.ua").passwordHash("hash").build();
@@ -406,78 +406,140 @@ class MealPlanServiceTest {
                 .containsExactlyInAnyOrder(30L, 31L);
     }
 
-    @Test
-    @DisplayName("Carries over only MEDIUM and LONG shelf-life leftovers (>0g) into home pantry, adding to existing quantities")
-    void shouldCarryOverOnlyMediumAndLongLeftoversToPantry() {
+    /** Запаси й журнал у пам'яті: репозиторії-моки поводяться як JPA (ті самі об'єкти, id при збереженні). */
+    private List<PantryItem> pantryRows;
+    private List<PantryMovement> journal;
+
+    private void fakePantryStore(List<PantryItem> initial) {
+        pantryRows = new ArrayList<>(initial);
+        journal = new ArrayList<>();
+        long[] nextId = {500L};
+        lenient().when(pantryItemRepository.findByUserIdOrderByProductNameAsc(1L))
+                .thenAnswer(inv -> new ArrayList<>(pantryRows));
+        lenient().when(pantryItemRepository.saveAll(any())).thenAnswer(inv -> {
+            Iterable<PantryItem> rows = inv.getArgument(0);
+            for (PantryItem row : rows) {
+                if (row.getId() == null) {
+                    row.setId(nextId[0]++);
+                }
+                if (!pantryRows.contains(row)) {
+                    pantryRows.add(row);
+                }
+            }
+            return rows;
+        });
+        lenient().doAnswer(inv -> {
+            Iterable<PantryItem> rows = inv.getArgument(0);
+            rows.forEach(pantryRows::remove);
+            return null;
+        }).when(pantryItemRepository).deleteAll(any());
+        lenient().when(pantryMovementRepository.saveAll(any())).thenAnswer(inv -> {
+            Iterable<PantryMovement> moves = inv.getArgument(0);
+            moves.forEach(journal::add);
+            return moves;
+        });
+        lenient().when(pantryMovementRepository.findByPlanIdOrderByIdAsc(any())).thenAnswer(inv -> {
+            Long planId = inv.getArgument(0);
+            return journal.stream().filter(m -> planId.equals(m.getPlanId())).toList();
+        });
+    }
+
+    private Optional<PantryItem> pantryRow(Long productId) {
+        return pantryRows.stream().filter(pi -> pi.getProduct().getId().equals(productId)).findFirst();
+    }
+
+    private MealPlan leftoverPlan() {
         MealPlan plan = MealPlan.builder()
                 .id(55L).user(user).startDate(LocalDate.now()).status(PlanStatus.FEASIBLE)
                 .cartItems(new ArrayList<>())
                 .build();
-
-        // LONG with 250g leftover (already have 100g in pantry -> becomes 350g)
+        // LONG: 80 г із запасів, залишок 250 г
         plan.getCartItems().add(ShoppingCartItem.builder()
-                .id(1L).plan(plan).product(oats).packagesToBuy(1).totalNeededG(550).pantryUsedG(0).leftoverG(250)
+                .id(1L).plan(plan).product(oats).packagesToBuy(1).totalNeededG(550).pantryUsedG(80).leftoverG(250)
                 .totalCostUah(new BigDecimal("39.90")).build());
-        // MEDIUM with 180g leftover (new in pantry -> created with 180g)
+        // MEDIUM: залишок 180 г, у запасах ще немає
         plan.getCartItems().add(ShoppingCartItem.builder()
                 .id(2L).plan(plan).product(eggs).packagesToBuy(1).totalNeededG(420).pantryUsedG(0).leftoverG(180)
                 .totalCostUah(new BigDecimal("64.90")).build());
-        // SHORT with 120g leftover (must be SKIPPED)
+        // SHORT: увесь запас 50 г використано, залишок 120 г не переноситься
         plan.getCartItems().add(ShoppingCartItem.builder()
-                .id(3L).plan(plan).product(chicken).packagesToBuy(1).totalNeededG(580).pantryUsedG(0).leftoverG(120)
+                .id(3L).plan(plan).product(chicken).packagesToBuy(1).totalNeededG(580).pantryUsedG(50).leftoverG(120)
                 .totalCostUah(new BigDecimal("139.00")).build());
+        return plan;
+    }
 
-        PantryItem existingOats = PantryItem.builder().id(100L).user(user).product(oats).quantityG(100).build();
-        List<PantryItem> updatedAfterSave = List.of(
-                PantryItem.builder().id(100L).user(user).product(oats).quantityG(350).build(),
-                PantryItem.builder().id(101L).user(user).product(eggs).quantityG(180).build()
-        );
-
+    @Test
+    @DisplayName("«Я купив(ла)» writes off pantry grams and adds MEDIUM/LONG leftovers; unmarking returns grams and dates exactly")
+    void purchaseAndRevertMovePantryExactly() {
+        LocalDateTime oatsAdded = LocalDateTime.of(2026, 11, 1, 9, 0);
+        LocalDateTime chickenAdded = LocalDateTime.of(2026, 12, 6, 18, 0);
+        fakePantryStore(List.of(
+                PantryItem.builder().id(100L).user(user).product(oats).quantityG(100).addedAt(oatsAdded).build(),
+                PantryItem.builder().id(101L).user(user).product(chicken).quantityG(50).addedAt(chickenAdded).build()
+        ));
+        MealPlan plan = leftoverPlan();
         when(mealPlanRepository.findByIdAndUserId(55L, 1L)).thenReturn(Optional.of(plan));
-        when(pantryItemRepository.findByUserIdOrderByProductNameAsc(1L))
-                .thenReturn(List.of(existingOats))
-                .thenReturn(updatedAfterSave);
 
-        CarryOverLeftoversResponse response = mealPlanService.carryOverLeftovers(1L, 55L);
+        for (int cycle = 0; cycle < 2; cycle++) {
+            mealPlanService.setPurchased(1L, 55L, true);
 
-        assertThat(response.planId()).isEqualTo(55L);
-        assertThat(response.alreadyCarriedOver()).isFalse();
-        assertThat(response.carriedItemsCount()).isEqualTo(2);
-        assertThat(response.totalCarriedGrams()).isEqualTo(430);
-        assertThat(response.pantry()).hasSize(2);
-        assertThat(plan.getLeftoversCarriedOver()).isTrue();
-        verify(mealPlanRepository).save(plan);
+            assertThat(pantryRow(14L)).get().extracting(PantryItem::getQuantityG).isEqualTo(270);
+            assertThat(pantryRow(6L)).get().extracting(PantryItem::getQuantityG).isEqualTo(180);
+            assertThat(pantryRow(1L)).isEmpty();
 
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<List<PantryItem>> savedCaptor = ArgumentCaptor.forClass(List.class);
-        verify(pantryItemRepository).saveAll(savedCaptor.capture());
-        List<PantryItem> savedItems = savedCaptor.getValue();
-        assertThat(savedItems).hasSize(2);
-        assertThat(savedItems)
-                .anySatisfy(pi -> {
-                    assertThat(pi.getProduct().getId()).isEqualTo(14L);
-                    assertThat(pi.getQuantityG()).isEqualTo(350);
-                })
-                .anySatisfy(pi -> {
-                    assertThat(pi.getProduct().getId()).isEqualTo(6L);
-                    assertThat(pi.getQuantityG()).isEqualTo(180);
-                })
-                .noneMatch(pi -> pi.getProduct().getId().equals(1L));
+            mealPlanService.setPurchased(1L, 55L, false);
 
-        // Second call must be strictly idempotent: no duplicate additions to pantry
-        reset(pantryItemRepository, mealPlanRepository);
+            assertThat(pantryRows).hasSize(2);
+            assertThat(pantryRow(14L)).get().satisfies(pi -> {
+                assertThat(pi.getQuantityG()).isEqualTo(100);
+                assertThat(pi.getAddedAt()).isEqualTo(oatsAdded);
+            });
+            assertThat(pantryRow(1L)).get().satisfies(pi -> {
+                assertThat(pi.getQuantityG()).isEqualTo(50);
+                assertThat(pi.getAddedAt()).isEqualTo(chickenAdded);
+            });
+            assertThat(pantryRow(6L)).isEmpty();
+        }
+
+        assertThat(journal).extracting(PantryMovement::getReason).containsSequence(
+                PantryMovement.PLAN_USED, PantryMovement.PLAN_LEFTOVER, PantryMovement.PLAN_LEFTOVER,
+                PantryMovement.PLAN_USED);
+        assertThat(journal.stream().mapToInt(PantryMovement::getDeltaG).sum()).isZero();
+        assertThat(journal).allSatisfy(m -> assertThat(m.getPlanId()).isEqualTo(55L));
+    }
+
+    @Test
+    @DisplayName("Unmarking never drives pantry below zero when the user already used the leftovers")
+    void revertClampsAtZero() {
+        fakePantryStore(List.of());
+        MealPlan plan = leftoverPlan();
+        plan.getCartItems().removeIf(ci -> !ci.getProduct().getId().equals(6L));
         when(mealPlanRepository.findByIdAndUserId(55L, 1L)).thenReturn(Optional.of(plan));
-        when(pantryItemRepository.findByUserIdOrderByProductNameAsc(1L)).thenReturn(updatedAfterSave);
 
-        CarryOverLeftoversResponse secondResponse = mealPlanService.carryOverLeftovers(1L, 55L);
+        mealPlanService.setPurchased(1L, 55L, true);
+        pantryRow(6L).orElseThrow().setQuantityG(100);
+        mealPlanService.setPurchased(1L, 55L, false);
 
-        assertThat(secondResponse.planId()).isEqualTo(55L);
-        assertThat(secondResponse.alreadyCarriedOver()).isTrue();
-        assertThat(secondResponse.carriedItemsCount()).isEqualTo(0);
-        assertThat(secondResponse.totalCarriedGrams()).isEqualTo(0);
-        assertThat(secondResponse.pantry()).hasSize(2);
-        verify(pantryItemRepository, never()).saveAll(any());
-        verify(mealPlanRepository, never()).save(any());
+        assertThat(pantryRow(6L)).isEmpty();
+        assertThat(journal).extracting(PantryMovement::getDeltaG).containsExactly(180, -100);
+    }
+
+    @Test
+    @DisplayName("Deleting a purchased plan reverts its pantry movements first")
+    void deletePurchasedPlanRevertsPantry() {
+        fakePantryStore(List.of(
+                PantryItem.builder().id(100L).user(user).product(oats).quantityG(100).build()));
+        MealPlan plan = leftoverPlan();
+        when(mealPlanRepository.findByIdAndUserId(55L, 1L)).thenReturn(Optional.of(plan));
+
+        mealPlanService.setPurchased(1L, 55L, true);
+        mealPlanService.deletePlan(1L, 55L);
+
+        assertThat(pantryRows).singleElement().satisfies(pi -> {
+            assertThat(pi.getProduct().getId()).isEqualTo(14L);
+            assertThat(pi.getQuantityG()).isEqualTo(100);
+        });
+        verify(mealPlanRepository).delete(plan);
     }
 
     @Test
