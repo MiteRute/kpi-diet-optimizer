@@ -1216,6 +1216,56 @@ public class MealPlanService {
         }
     }
 
+    /**
+     * Попередження плану за поточними даними (перераховуються при кожному відкритті, це дешево: лише меню плану
+     * і профіль). Час готування за днями і середня калорійність тижня перевіряються наново за PlanChecks
+     * з поточним профілем; BUDGET_EXCEEDED зникає, якщо кошик уже в межах бюджету, і з'являється, якщо ні.
+     * VARIETY_* і STALE_PRICE лишаються як збережені: повтори залежать від ефективного ліміту на момент
+     * складання, а застарілість цін від останнього оновлення цін.
+     */
+    static List<PlanWarningDto> currentWarnings(List<PlanWarningDto> stored, List<MealPlanItemResponse> items,
+                                                BigDecimal avgCalories, BigDecimal totalCostUah,
+                                                BigDecimal budgetLimitUah, NutritionProfile profile) {
+        if (profile == null || items.isEmpty()) {
+            return stored;
+        }
+        List<PlanWarningDto> result = new ArrayList<>();
+        PlanWarningDto storedBudget = null;
+        for (PlanWarningDto w : stored) {
+            switch (w.code()) {
+                case "COOK_TIME_EXCEEDED", "CALORIES_OUT_OF_RANGE", "CALORIES_DAY_OUT_OF_RANGE" -> { }
+                case "BUDGET_EXCEEDED" -> storedBudget = w;
+                default -> result.add(w);
+            }
+        }
+        Integer cookLimit = profile.getMaxCookTimeMin();
+        if (cookLimit != null && cookLimit > 0) {
+            Map<Integer, Integer> cookTimeByDay = new TreeMap<>();
+            for (MealPlanItemResponse item : items) {
+                cookTimeByDay.merge(item.dayOfWeek(), item.cookTimeMin() != null ? item.cookTimeMin() : 0, Integer::sum);
+            }
+            Map<Integer, Integer> overByDay = new TreeMap<>();
+            cookTimeByDay.forEach((day, minutes) -> {
+                if (minutes > cookLimit) {
+                    overByDay.put(day, minutes);
+                }
+            });
+            if (!overByDay.isEmpty()) {
+                result.add(DietOptimizationSolver.buildGroupedCookTimeWarning(overByDay, cookLimit));
+            }
+        }
+        if (avgCalories != null) {
+            PlanChecks.weeklyCalories(avgCalories.doubleValue(), profile.getTargetCalories()).ifPresent(result::add);
+        }
+        if (budgetLimitUah != null && totalCostUah != null && totalCostUah.compareTo(budgetLimitUah) > 0) {
+            result.add(storedBudget != null ? storedBudget : new PlanWarningDto("BUDGET_EXCEEDED",
+                    String.format("Вартість кошика (%s ₴) перевищує тижневий бюджет (%s ₴).",
+                            totalCostUah.setScale(2, RoundingMode.HALF_UP), budgetLimitUah.setScale(2, RoundingMode.HALF_UP)),
+                    null, null, null));
+        }
+        return result;
+    }
+
     private MealPlanResponse toPlanResponse(MealPlan plan, InfeasibilityReportDto infeasibilityReport) {
         List<MealPlanItemResponse> itemResponses = plan.getItems().stream()
                 .map(item -> {
@@ -1311,12 +1361,15 @@ public class MealPlanService {
                 .sorted(CART_ITEM_RESPONSE_COMPARATOR)
                 .toList();
 
+        NutritionProfile currentProfile = plan.getUser() != null && plan.getUser().getId() != null
+                ? profileRepository.findByUserId(plan.getUser().getId()).orElse(null)
+                : null;
         BigDecimal budgetLimitUah = plan.getBudgetLimitUah();
-        if (budgetLimitUah == null && plan.getUser() != null && plan.getUser().getId() != null) {
-            budgetLimitUah = profileRepository.findByUserId(plan.getUser().getId())
-                    .map(NutritionProfile::getMaxWeeklyBudgetUah)
-                    .orElse(null);
+        if (budgetLimitUah == null && currentProfile != null) {
+            budgetLimitUah = currentProfile.getMaxWeeklyBudgetUah();
         }
+        List<PlanWarningDto> warnings = currentWarnings(deserializeWarnings(plan.getWarningsJson()), itemResponses,
+                avgCalories, plan.getTotalCostUah(), budgetLimitUah, currentProfile);
 
         return new MealPlanResponse(
                 plan.getId(),
@@ -1332,7 +1385,7 @@ public class MealPlanService {
                 avgDailyTefKcal,
                 avgDailyEffectiveKcal,
                 plan.getTotalCookTimeMin(),
-                deserializeWarnings(plan.getWarningsJson()),
+                warnings,
                 infeasibilityReport,
                 itemResponses,
                 dayResponses,
