@@ -77,6 +77,8 @@ private fun FeasibleSummaryContent(
     onEditParameters: () -> Unit,
     onOpenWarningDish: (MealPlanItemResponse) -> Unit
 ) {
+    // Попередження про час одним блоком («дні 1, 4, 5, 7») — і для старих планів з окремим на кожен день
+    val warnings = groupCookTimeWarnings(plan.warnings)
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -96,7 +98,7 @@ private fun FeasibleSummaryContent(
         ) {
             // Soft-green banner «План складено»; with any warning — yellow «План складено з обмеженнями»
             item {
-                if (plan.warnings.isEmpty()) {
+                if (warnings.isEmpty()) {
                     StatusBannerCard(
                         title = "План складено",
                         subtitle = "Оптимізовано на 7 днів з урахуванням бюджету, упаковок та КБЖВ",
@@ -108,7 +110,7 @@ private fun FeasibleSummaryContent(
                 } else {
                     StatusBannerCard(
                         title = "План складено з обмеженнями",
-                        subtitle = plan.warnings.map { warningTitle(it.code) }.distinct().joinToString(" · "),
+                        subtitle = warnings.map { warningTitle(it.code) }.distinct().joinToString(" · "),
                         icon = Icons.Rounded.WarningAmber,
                         backgroundColor = DietColors.WarningBg,
                         borderColor = DietColors.WarningBorder,
@@ -233,11 +235,11 @@ private fun FeasibleSummaryContent(
             }
 
             // Warnings section
-            if (plan.warnings.isNotEmpty()) {
+            if (warnings.isNotEmpty()) {
                 item {
-                    Text(text = "Попередження (${plan.warnings.size})", style = MaterialTheme.typography.titleMedium)
+                    Text(text = "Попередження (${warnings.size})", style = MaterialTheme.typography.titleMedium)
                 }
-                items(plan.warnings) { warning ->
+                items(warnings) { warning ->
                     WarningItemCard(
                         warning = warning,
                         plan = plan,
@@ -276,6 +278,22 @@ private fun LightMacroTile(
         Spacer(Modifier.height(4.dp))
         Text(text = value, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = accent)
     }
+}
+
+/**
+ * Кілька COOK_TIME_EXCEEDED з окремими днями (старі плани) → одне: «Час готування перевищує ліміт: дні 1, 4, 5, 7».
+ * Нові плани вже приходять з одним згрупованим попередженням.
+ */
+internal fun groupCookTimeWarnings(warnings: List<PlanWarningDto>): List<PlanWarningDto> {
+    val perDay = warnings.filter { it.code == "COOK_TIME_EXCEEDED" && it.dayOfWeek != null }
+    if (perDay.size <= 1) return warnings
+    val days = perDay.mapNotNull { it.dayOfWeek }.distinct().sorted()
+    val grouped = PlanWarningDto(
+        code = "COOK_TIME_EXCEEDED",
+        message = "Час готування перевищує ліміт: дні ${days.joinToString(", ")}."
+    )
+    val firstIndex = warnings.indexOf(perDay.first())
+    return warnings.filterNot { it in perDay }.toMutableList().apply { add(firstIndex.coerceAtMost(size), grouped) }
 }
 
 /** Читабельний заголовок попередження замість коду. */

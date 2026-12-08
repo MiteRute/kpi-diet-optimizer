@@ -1051,6 +1051,7 @@ public class DietOptimizationSolver {
         BigDecimal totalCarbs = BigDecimal.ZERO;
         BigDecimal totalFiber = BigDecimal.ZERO;
         int totalCookTime = 0;
+        Map<Integer, Integer> cookTimeOverByDay = new TreeMap<>();
 
         for (int d = 0; d < DAYS; d++) {
             int dayCookTime = 0;
@@ -1078,15 +1079,11 @@ public class DietOptimizationSolver {
                 }
             }
             if (dayCookTime > input.maxCookTimeMin()) {
-                warnings.add(new PlanWarningDto(
-                        "COOK_TIME_EXCEEDED",
-                        String.format("День %d: сумарний час готування %d хв перевищує денний ліміт (%d хв/день).",
-                                d + 1, dayCookTime, input.maxCookTimeMin()),
-                        d + 1,
-                        null,
-                        null
-                ));
+                cookTimeOverByDay.put(d + 1, dayCookTime);
             }
+        }
+        if (!cookTimeOverByDay.isEmpty()) {
+            warnings.add(buildGroupedCookTimeWarning(cookTimeOverByDay, input.maxCookTimeMin()));
         }
 
         Map<Long, Integer> pantryMap = input.pantryGramsByProductId() == null ? Map.of() : input.pantryGramsByProductId();
@@ -1451,6 +1448,20 @@ public class DietOptimizationSolver {
         if (input.pantryGramsByProductId() == null || input.pantryGramsByProductId().isEmpty()) {
             suggestions.add("Додайте наявні вдома продукти в розділ «Домашні запаси», щоб зменшити вартість кошика.");
         }
+    }
+
+    /**
+     * Одне попередження про час на весь тиждень замість окремого на кожен день:
+     * «Час готування перевищує ліміт 45 хв/день: дні 1, 4, 5, 7 (62, 50, 55, 48 хв).»
+     * {@code dayOfWeek} задано лише коли день один.
+     */
+    public static PlanWarningDto buildGroupedCookTimeWarning(Map<Integer, Integer> minutesByDay, int limitMin) {
+        List<Integer> days = new ArrayList<>(new TreeMap<>(minutesByDay).keySet());
+        String dayList = days.stream().map(String::valueOf).collect(Collectors.joining(", "));
+        String minutes = days.stream().map(d -> String.valueOf(minutesByDay.get(d))).collect(Collectors.joining(", "));
+        String msg = String.format("Час готування перевищує ліміт %d хв/день: %s %s (%s хв).",
+                limitMin, days.size() == 1 ? "день" : "дні", dayList, minutes);
+        return new PlanWarningDto("COOK_TIME_EXCEEDED", msg, days.size() == 1 ? days.get(0) : null, null, null);
     }
 
     public static PlanWarningDto buildConsolidatedStalePriceWarning(List<String> staleProductNames) {

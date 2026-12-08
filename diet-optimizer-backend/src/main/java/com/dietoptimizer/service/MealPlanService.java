@@ -433,17 +433,16 @@ public class MealPlanService {
                     PlanChecks.repeatLimit(profile.getPriorityVariety(), previousWarnings)));
             PlanChecks.weeklyCalories(totalCal.doubleValue() / DAYS, profile.getTargetCalories())
                     .ifPresent(warnings::add);
-            for (Map.Entry<Integer, Integer> dayEntry : cookTimeByDay.entrySet()) {
-                if (dayEntry.getValue() > profile.getMaxCookTimeMin()) {
-                    warnings.add(new PlanWarningDto(
-                            "COOK_TIME_EXCEEDED",
-                            String.format("День %d: сумарний час готування %d хв перевищує денний ліміт (%d хв/день).",
-                                    dayEntry.getKey(), dayEntry.getValue(), profile.getMaxCookTimeMin()),
-                            dayEntry.getKey(),
-                            null,
-                            null
-                    ));
+            Map<Integer, Integer> cookTimeOverByDay = new TreeMap<>();
+            cookTimeByDay.forEach((day, minutes) -> {
+                if (minutes > profile.getMaxCookTimeMin()) {
+                    cookTimeOverByDay.put(day, minutes);
                 }
+            });
+            if (!cookTimeOverByDay.isEmpty()) {
+                // Одне попередження на тиждень: «… дні 1, 4, 5, 7 (62, 50, 55, 48 хв)»
+                warnings.add(DietOptimizationSolver.buildGroupedCookTimeWarning(
+                        cookTimeOverByDay, profile.getMaxCookTimeMin()));
             }
         }
 

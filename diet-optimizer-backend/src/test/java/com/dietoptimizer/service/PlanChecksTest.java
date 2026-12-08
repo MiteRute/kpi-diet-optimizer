@@ -48,4 +48,19 @@ class PlanChecksTest {
                 .extracting(PlanWarningDto::message)
                 .containsExactly("Після замін страва «Вівсянка» — 4 рази на тиждень, ліміт 2.");
     }
+
+    @Test
+    @DisplayName("Cook-time warnings of all days are grouped into one: «дні 1, 4, 5, 7»")
+    void groupedCookTime() {
+        PlanWarningDto w = com.dietoptimizer.optimization.DietOptimizationSolver.buildGroupedCookTimeWarning(
+                Map.of(7, 48, 1, 62, 5, 55, 4, 50), 45);
+        assertThat(w.code()).isEqualTo("COOK_TIME_EXCEEDED");
+        assertThat(w.message()).isEqualTo("Час готування перевищує ліміт 45 хв/день: дні 1, 4, 5, 7 (62, 50, 55, 48 хв).");
+        assertThat(w.dayOfWeek()).isNull();
+
+        PlanWarningDto single = com.dietoptimizer.optimization.DietOptimizationSolver.buildGroupedCookTimeWarning(
+                Map.of(3, 50), 45);
+        assertThat(single.message()).isEqualTo("Час готування перевищує ліміт 45 хв/день: день 3 (50 хв).");
+        assertThat(single.dayOfWeek()).isEqualTo(3);
+    }
 }
