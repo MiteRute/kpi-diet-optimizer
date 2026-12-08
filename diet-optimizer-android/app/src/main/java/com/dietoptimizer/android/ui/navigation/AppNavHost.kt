@@ -368,6 +368,9 @@ fun AppNavHost(viewModel: DietViewModel) {
                         snackbarHostState = dishDetailSnackbarHostState,
                         estimateRecipeCost = viewModel::estimateRecipeCostUah,
                         onBack = { navController.popBackStack() },
+                        swapLockedReason = if (activePlan.purchasedAt != null) {
+                            "Зніміть позначку «Я купив(ла)», щоб змінити меню"
+                        } else null,
                         onPreviewSwap = viewModel::previewMealSwap,
                         onConfirmSwap = { planId, id, newRecipeId ->
                             viewModel.confirmMealSwap(planId, id, newRecipeId) {
@@ -387,25 +390,15 @@ fun AppNavHost(viewModel: DietViewModel) {
         PlanGeneratingDialog()
     }
 
-    uiState.purchasedReplaceQuestion?.let { question ->
+    uiState.purchasedPlanNotice?.let { notice ->
         AlertDialog(
-            onDismissRequest = viewModel::cancelReplacePurchasedPlan,
+            onDismissRequest = viewModel::dismissPurchasedPlanNotice,
             containerColor = DietColors.CardSurface,
-            title = { Text(question, style = MaterialTheme.typography.titleLarge) },
-            text = {
-                Text(
-                    text = "Новий план замінить меню й кошик, які ви вже купили. Позначку «Я купив(ла)» буде знято.",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            },
+            title = { Text("Тиждень уже куплено", style = MaterialTheme.typography.titleLarge) },
+            text = { Text(text = notice, style = MaterialTheme.typography.bodyMedium) },
             confirmButton = {
-                TextButton(onClick = viewModel::confirmReplacePurchasedPlan) {
-                    Text("Замінити", color = DietColors.ErrorText, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = viewModel::cancelReplacePurchasedPlan) {
-                    Text("Залишити", color = DietColors.TextSecondary)
+                TextButton(onClick = viewModel::dismissPurchasedPlanNotice) {
+                    Text("Зрозуміло", color = DietColors.PrimaryGreen, fontWeight = FontWeight.Bold)
                 }
             }
         )

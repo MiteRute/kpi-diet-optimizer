@@ -49,7 +49,9 @@ fun DishDetailScreen(
     onBack: () -> Unit,
     onPreviewSwap: (Long, Long, Long) -> Unit,
     onConfirmSwap: (Long, Long, Long) -> Unit,
-    onClearPreview: () -> Unit
+    onClearPreview: () -> Unit,
+    /** Не null: заміна страви недоступна (куплений план), текст пояснює чому. */
+    swapLockedReason: String? = null
 ) {
     var showSwapSheet by remember { mutableStateOf(false) }
 
@@ -98,10 +100,18 @@ fun DishDetailScreen(
                 color = DietColors.CardSurface,
                 border = BorderStroke(1.dp, DietColors.CardBorder)
             ) {
+              Column(modifier = Modifier.navigationBarsPadding()) {
+                if (swapLockedReason != null) {
+                    Text(
+                        text = swapLockedReason,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = DietColors.TextSecondary,
+                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp)
+                    )
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .navigationBarsPadding()
                         .padding(horizontal = 20.dp, vertical = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -115,9 +125,11 @@ fun DishDetailScreen(
                         text = if (uiState.isPreviewLoading) "Розрахунок..." else "Замінити страву",
                         loading = uiState.isPreviewLoading,
                         modifier = Modifier.weight(0.58f),
+                        enabled = swapLockedReason == null,
                         onClick = { showSwapSheet = true }
                     )
                 }
+              }
             }
         }
     ) { innerPadding ->

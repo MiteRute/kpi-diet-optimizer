@@ -104,46 +104,40 @@ public class MealPlanService {
     private final ProductOfferSyncService offerSyncService;
     private final PantryMovementRepository pantryMovementRepository;
 
-    /** Код відмови: тиждень позначено «Я купив(ла)», а заміну плану явно не підтверджено. */
+    /** Код відмови: план позначено «Я купив(ла)», меню змінювати не можна. */
     public static final String ERROR_CODE_PLAN_PURCHASED = "PLAN_PURCHASED";
+    public static final String PLAN_PURCHASED_MESSAGE = "Зніміть позначку «Я купив(ла)», щоб змінити меню";
 
+    /** Тиждень, позначений «Я купив(ла)», не перескладається: спершу треба зняти позначку (409). */
     @Transactional
     public MealPlanResponse generatePlan(Long userId, LocalDate requestedStartDate) {
-        return generatePlan(userId, requestedStartDate, false);
+        return doGeneratePlan(userId, requestedStartDate, true);
     }
 
-    /**
-     * @param replacePurchased true — користувач підтвердив заміну плану тижня, позначеного «Я купив(ла)»;
-     *                         без підтвердження такий тиждень не замінюється (409 {@value #ERROR_CODE_PLAN_PURCHASED})
-     */
-    @Transactional
-    public MealPlanResponse generatePlan(Long userId, LocalDate requestedStartDate, boolean replacePurchased) {
-        return doGeneratePlan(userId, requestedStartDate, true, replacePurchased);
+    /** Заміна страв і перескладання купленого плану заборонені: запаси вже змінено за цим меню. */
+    private static void requireNotPurchased(MealPlan plan) {
+        if (plan.getPurchasedAt() != null) {
+            throw new ApiException(HttpStatus.CONFLICT, ERROR_CODE_PLAN_PURCHASED, PLAN_PURCHASED_MESSAGE,
+                    Map.of("planId", plan.getId(), "startDate", String.valueOf(plan.getStartDate())));
+        }
     }
 
     /**
      * @param syncOffers false — не синхронізувати пропозиції (перерахунок після «Оновити ціни»
      *                   іде на щойно оновлених пропозиціях)
      */
-    private MealPlanResponse doGeneratePlan(Long userId, LocalDate requestedStartDate, boolean syncOffers,
-                                            boolean replacePurchased) {
+    private MealPlanResponse doGeneratePlan(Long userId, LocalDate requestedStartDate, boolean syncOffers) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Користувача не знайдено"));
         // Plan week is always Monday..Sunday (PlanWeek): requested date -> its Monday, no date -> default rule
         LocalDate startDate = PlanWeek.resolveStart(requestedStartDate, LocalDate.now(PlanWeek.PLAN_ZONE));
-        if (!replacePurchased) {
-            // Перевіряємо до решателя: куплений тиждень не замінюється мовчки
-            Optional<MealPlan> purchased = mealPlanRepository.findByUserIdOrderByCreatedAtDesc(userId).stream()
-                    .filter(existing -> existing.getPurchasedAt() != null
-                            && existing.getStatus() != PlanStatus.INFEASIBLE
-                            && PlanWeek.sameWeek(existing.getStartDate(), startDate))
-                    .findFirst();
-            if (purchased.isPresent()) {
-                throw new ApiException(HttpStatus.CONFLICT, ERROR_CODE_PLAN_PURCHASED,
-                        "Тиждень позначено як куплений. Замінити план?",
-                        Map.of("planId", purchased.get().getId(), "startDate", startDate.toString()));
-            }
-        }
+        // Перевіряємо до решателя: куплений тиждень не перескладається
+        mealPlanRepository.findByUserIdOrderByCreatedAtDesc(userId).stream()
+                .filter(existing -> existing.getPurchasedAt() != null
+                        && existing.getStatus() != PlanStatus.INFEASIBLE
+                        && PlanWeek.sameWeek(existing.getStartDate(), startDate))
+                .findFirst()
+                .ifPresent(MealPlanService::requireNotPurchased);
         NutritionProfile profile = profileRepository.findByUserId(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Спочатку необхідно налаштувати профіль харчування"));
 
@@ -305,6 +299,7 @@ public class MealPlanService {
     @Transactional(readOnly = true)
     public SwapPreviewResponse previewSwap(Long userId, Long planId, Long itemId, Long newRecipeId) {
         MealPlan plan = getOwnedPlan(userId, planId);
+        requireNotPurchased(plan);
         MealPlanItem targetItem = mealPlanItemRepository.findByIdAndPlanId(itemId, plan.getId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Позицію плану харчування не знайдено"));
         Recipe newRecipe = recipeRepository.findByIdWithIngredients(newRecipeId)
@@ -389,6 +384,7 @@ public class MealPlanService {
     @Transactional
     public MealPlanResponse confirmSwap(Long userId, Long planId, Long itemId, Long newRecipeId) {
         MealPlan plan = getOwnedPlan(userId, planId);
+        requireNotPurchased(plan);
         MealPlanItem targetItem = mealPlanItemRepository.findByIdAndPlanId(itemId, plan.getId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Позицію плану харчування не знайдено"));
         Recipe newRecipe = recipeRepository.findByIdWithIngredients(newRecipeId)
@@ -679,13 +675,10 @@ public class MealPlanService {
     @Transactional
     public MealPlanResponse replanWeek(Long userId, Long planId) {
         MealPlan plan = getOwnedPlan(userId, planId);
-        if (plan.getPurchasedAt() != null) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "План позначено як куплений — меню не перераховується. Зніміть позначку «Я купив(ла)».");
-        }
+        requireNotPurchased(plan);
         log.info("Replan week [plan={}] confirmed by the user", plan.getId());
         // Сам план не куплений (перевірено вище); інший куплений план того ж тижня однаково захищений
-        return doGeneratePlan(userId, plan.getStartDate(), false, false);
+        return doGeneratePlan(userId, plan.getStartDate(), false);
     }
 
     /**

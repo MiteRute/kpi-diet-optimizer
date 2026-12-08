@@ -131,7 +131,7 @@ data class DietUiState(
     val isReplanning: Boolean = false,
     val isSettingPurchased: Boolean = false,
     /** Сервер відмовив замінити куплений тиждень — діалог «Тиждень позначено як куплений. Замінити план?». */
-    val purchasedReplaceQuestion: String? = null
+    val purchasedPlanNotice: String? = null
 )
 
 class DietViewModel(
@@ -617,8 +617,8 @@ class DietViewModel(
      * сервер сам обирає тиждень (понеділок–неділя; у суботу й неділю — наступний тиждень).
      * Після успіху активним стає саме щойно створений план, тож меню, кошик і підсумок показують його тиждень.
      */
-    private suspend fun requestPlanGeneration(replacePurchased: Boolean = false, onResult: (PlanStatus) -> Unit) {
-        repository.generatePlan(replacePurchased = replacePurchased)
+    private suspend fun requestPlanGeneration(onResult: (PlanStatus) -> Unit) {
+        repository.generatePlan()
             .onSuccess { plan ->
                 val history = repository.getPlans().getOrDefault(_uiState.value.planHistory)
                 if (!_uiState.value.isLoggedIn) return@onSuccess
@@ -637,10 +637,9 @@ class DietViewModel(
             }
             .onFailure { err ->
                 if (err is PlanPurchasedException) {
-                    // Куплений тиждень не замінюємо мовчки: питаємо користувача
-                    pendingReplaceOnResult = onResult
+                    // Куплений тиждень не перескладається: пояснюємо, як змінити меню
                     _uiState.update {
-                        it.copy(isGeneratingPlan = false, purchasedReplaceQuestion = err.message)
+                        it.copy(isGeneratingPlan = false, purchasedPlanNotice = err.message)
                     }
                     return@onFailure
                 }
@@ -652,29 +651,8 @@ class DietViewModel(
             }
     }
 
-    /** Колбек генерації, яка чекає підтвердження заміни купленого тижня. */
-    private var pendingReplaceOnResult: ((PlanStatus) -> Unit)? = null
-
-    /** «Тиждень позначено як куплений. Замінити план?» → «Замінити». */
-    fun confirmReplacePurchasedPlan() {
-        val onResult = pendingReplaceOnResult ?: {}
-        pendingReplaceOnResult = null
-        if (_uiState.value.isGeneratingPlan) return
-        viewModelScope.launch {
-            _uiState.update {
-                it.copy(purchasedReplaceQuestion = null, isGeneratingPlan = true, errorMessage = null,
-                    lastRefreshPricesResponse = null)
-            }
-            requestPlanGeneration(replacePurchased = true, onResult = onResult)
-        }
-    }
-
-    /** «Залишити»: куплений план лишається без змін. */
-    fun cancelReplacePurchasedPlan() {
-        pendingReplaceOnResult = null
-        _uiState.update {
-            it.copy(purchasedReplaceQuestion = null, infoMessage = "Куплений план залишено без змін")
-        }
+    fun dismissPurchasedPlanNotice() {
+        _uiState.update { it.copy(purchasedPlanNotice = null) }
     }
 
     /** День плану, який показати першим: сьогоднішній, якщо план його охоплює, інакше понеділок. */

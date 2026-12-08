@@ -22,13 +22,12 @@ public class MealPlanController {
     private final MealPlanService mealPlanService;
 
     @PostMapping("/generate")
-    @Operation(summary = "Generate an optimized 7-day meal plan via CP-SAT; a week marked purchased is replaced only with replacePurchased=true (else 409 PLAN_PURCHASED)")
+    @Operation(summary = "Generate an optimized 7-day meal plan via CP-SAT; a week marked purchased is refused with 409 PLAN_PURCHASED")
     public MealPlanResponse generatePlan(
             @AuthenticationPrincipal UserPrincipal principal,
             @RequestBody(required = false) GeneratePlanRequest request
     ) {
-        return mealPlanService.generatePlan(principal.getId(), request != null ? request.startDate() : null,
-                request != null && Boolean.TRUE.equals(request.replacePurchased()));
+        return mealPlanService.generatePlan(principal.getId(), request != null ? request.startDate() : null);
     }
 
     @GetMapping

@@ -3,14 +3,9 @@ package com.dietoptimizer.dto.plan;
 import java.time.LocalDate;
 
 /**
- * @param replacePurchased true — користувач підтвердив заміну плану тижня, позначеного «Я купив(ла)»
- *                         (без цього сервер відповідає 409 PLAN_PURCHASED)
+ * @param startDate тиждень плану (будь-який день, нормалізується до понеділка); null = тиждень за замовчуванням
  */
 public record GeneratePlanRequest(
-        LocalDate startDate,
-        Boolean replacePurchased
+        LocalDate startDate
 ) {
-    public GeneratePlanRequest(LocalDate startDate) {
-        this(startDate, null);
-    }
 }

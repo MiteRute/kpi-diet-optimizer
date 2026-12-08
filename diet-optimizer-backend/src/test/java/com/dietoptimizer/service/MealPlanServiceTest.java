@@ -710,9 +710,11 @@ class MealPlanServiceTest {
         when(mealPlanRepository.findByIdAndUserId(20L, 1L)).thenReturn(Optional.of(plan));
 
         assertThatThrownBy(() -> mealPlanService.replanWeek(1L, 20L))
-                .isInstanceOf(ResponseStatusException.class)
-                .hasMessageContaining("409")
-                .hasMessageContaining("купив(ла)");
+                .isInstanceOfSatisfying(ApiException.class, e -> {
+                    assertThat(e.getStatus().value()).isEqualTo(409);
+                    assertThat(e.getCode()).isEqualTo(MealPlanService.ERROR_CODE_PLAN_PURCHASED);
+                    assertThat(e.getMessage()).isEqualTo("Зніміть позначку «Я купив(ла)», щоб змінити меню");
+                });
         verify(solver, never()).solve(any());
         verify(mealPlanRepository, never()).deleteAll(any());
     }
@@ -779,8 +781,8 @@ class MealPlanServiceTest {
     }
 
     @Test
-    @DisplayName("«Згенерувати» for a week marked purchased is refused without explicit confirmation")
-    void generateRefusesPurchasedWeekWithoutConfirmation() {
+    @DisplayName("«Згенерувати» for a week marked purchased is refused until the mark is removed")
+    void generateRefusesPurchasedWeek() {
         MealPlan plan = oatsPlan();
         plan.setPurchasedAt(LocalDateTime.now());
         when(userRepository.findById(1L)).thenReturn(Optional.of(user));
@@ -790,7 +792,7 @@ class MealPlanServiceTest {
                 .isInstanceOfSatisfying(ApiException.class, e -> {
                     assertThat(e.getStatus().value()).isEqualTo(409);
                     assertThat(e.getCode()).isEqualTo(MealPlanService.ERROR_CODE_PLAN_PURCHASED);
-                    assertThat(e.getMessage()).isEqualTo("Тиждень позначено як куплений. Замінити план?");
+                    assertThat(e.getMessage()).isEqualTo("Зніміть позначку «Я купив(ла)», щоб змінити меню");
                     assertThat(e.getExtra()).containsEntry("planId", 20L);
                 });
         // Рішення не запускалося, план не видалено
@@ -801,38 +803,24 @@ class MealPlanServiceTest {
     }
 
     @Test
-    @DisplayName("«Згенерувати» with replacePurchased=true replaces the purchased week")
-    void generateReplacesPurchasedWeekAfterConfirmation() {
+    @DisplayName("Dish swap preview and confirm of a purchased plan are refused with 409 PLAN_PURCHASED")
+    void swapRefusedForPurchasedPlan() {
         MealPlan plan = oatsPlan();
         plan.setPurchasedAt(LocalDateTime.now());
-        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
-        when(profileRepository.findByUserId(1L)).thenReturn(Optional.of(profile));
-        when(productRepository.findAllByOrderByIdAsc()).thenReturn(List.of(oats));
-        when(recipeRepository.findAllWithIngredients()).thenReturn(List.of(breakfastRecipe));
-        when(pantryItemRepository.findByUserIdOrderByProductNameAsc(1L)).thenReturn(List.of());
-        when(mealPlanRepository.findByUserIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(plan));
-        List<SelectedMeal> meals = new ArrayList<>();
-        for (int d = 1; d <= 7; d++) {
-            meals.add(new SelectedMeal(d, MealType.BREAKFAST, 0, 1L, Map.of()));
+        Long itemId = plan.getItems().get(0).getId();
+        when(mealPlanRepository.findByIdAndUserId(20L, 1L)).thenReturn(Optional.of(plan));
+
+        for (var call : List.<org.assertj.core.api.ThrowableAssert.ThrowingCallable>of(
+                () -> mealPlanService.previewSwap(1L, 20L, itemId, 1L),
+                () -> mealPlanService.confirmSwap(1L, 20L, itemId, 1L))) {
+            assertThatThrownBy(call).isInstanceOfSatisfying(ApiException.class, e -> {
+                assertThat(e.getStatus().value()).isEqualTo(409);
+                assertThat(e.getCode()).isEqualTo(MealPlanService.ERROR_CODE_PLAN_PURCHASED);
+                assertThat(e.getMessage()).isEqualTo("Зніміть позначку «Я купив(ла)», щоб змінити меню");
+            });
         }
-        when(solver.solve(any())).thenReturn(new DietOptimizationResult(
-                PlanStatus.FEASIBLE, new BigDecimal("1500.00"), new BigDecimal("331.00"), new BigDecimal("12.30"),
-                new BigDecimal("6.20"), new BigDecimal("61.80"), new BigDecimal("10.60"), new BigDecimal("28"),
-                new BigDecimal("303.00"), 70, meals,
-                List.of(new CartLine(14L, 1, 700, 0, 100, new BigDecimal("1500.00"), false, false, ShelfLifeCategory.LONG)),
-                List.of(), null));
-        when(mealPlanRepository.save(any(MealPlan.class))).thenAnswer(inv -> {
-            MealPlan p = inv.getArgument(0);
-            p.setId(21L);
-            return p;
-        });
-
-        MealPlanResponse r = mealPlanService.generatePlan(1L, plan.getStartDate(), true);
-
-        assertThat(r.id()).isEqualTo(21L);
-        assertThat(r.purchasedAt()).isNull();
-        verify(mealPlanRepository).deleteAll(List.of(plan));
-        verify(solver, times(1)).solve(any());
+        verify(mealPlanItemRepository, never()).findByIdAndPlanId(any(), any());
+        verify(mealPlanRepository, never()).save(any());
     }
 
     /** День 1 — «Курка з рисом» (обід, 45 хв), дні 2–7 — «Вівсянка»; пріоритет різноманітності 5 → ліміт 2. */
