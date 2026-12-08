@@ -145,6 +145,8 @@ class DietViewModel(
     val uiState: StateFlow<DietUiState> = _uiState.asStateFlow()
 
     private var dataLoadJob: Job? = null
+    /** Зростає після кожного успішного збереження профілю: фонове завантаження не перезапише новіший профіль. */
+    private var profileRevision = 0
     private var planSwitchJob: Job? = null
     private var resendTimerJob: Job? = null
     private var lockoutTimerJob: Job? = null
@@ -502,6 +504,7 @@ class DietViewModel(
     fun loadInitialUserData(onComplete: ((hasProfile: Boolean) -> Unit)? = null) {
         dataLoadJob?.cancel()
         dataLoadJob = viewModelScope.launch {
+            val profileRevisionAtStart = profileRevision
             _uiState.update { it.copy(isLoadingData = true, errorMessage = null) }
 
             val meDeferred = async { repository.getMe() }
@@ -543,12 +546,13 @@ class DietViewModel(
             val loadedMe = meRes.getOrNull()
 
             _uiState.update { state ->
+                val profile = ProfileState.afterLoad(state.profile, loadedProfile, profileRevisionAtStart, profileRevision)
                 state.copy(
                     hasLoadedInitialData = true,
                     isLoadingData = false,
                     hasPassword = loadedMe?.hasPassword ?: state.hasPassword,
-                    profile = loadedProfile,
-                    profileDraft = loadedProfile?.let { ProfileDraft.fromResponse(it) } ?: ProfileDraft(),
+                    profile = profile,
+                    profileDraft = profile?.let { ProfileDraft.fromResponse(it) } ?: ProfileDraft(),
                     products = productsRes.getOrDefault(state.products),
                     recipes = recipesRes.getOrDefault(state.recipes),
                     pantry = pantryRes.getOrDefault(state.pantry),
@@ -560,6 +564,25 @@ class DietViewModel(
                 )
             }
             onComplete?.invoke(loadedProfile != null)
+        }
+    }
+
+    /** Вхід у редагування профілю: форма показує збережений профіль, а не залишки незбереженої чернетки. */
+    fun beginProfileEdit() {
+        _uiState.update { it.copy(profileDraft = ProfileState.draftForEdit(it.profile, it.profileDraft)) }
+    }
+
+    /** Повернення на вкладку «Профіль»: перечитує профіль із сервера, щоб усі екрани бачили збережені значення. */
+    fun refreshProfile() {
+        if (!_uiState.value.isLoggedIn) return
+        val revisionAtStart = profileRevision
+        viewModelScope.launch {
+            val loaded = repository.getProfile().getOrNull() ?: return@launch
+            if (!_uiState.value.isLoggedIn) return@launch
+            _uiState.update {
+                val profile = ProfileState.afterLoad(it.profile, loaded, revisionAtStart, profileRevision)
+                it.copy(profile = profile)
+            }
         }
     }
 
@@ -604,6 +627,7 @@ class DietViewModel(
             }
 
             val savedProfile = profileUpdate.getOrThrow()
+            profileRevision++
             _uiState.update { it.copy(profile = savedProfile, profileDraft = ProfileDraft.fromResponse(savedProfile)) }
 
             requestPlanGeneration(startDate = generationWeekOrNull(), onResult = onResult)

@@ -11,6 +11,7 @@ import androidx.compose.material.icons.rounded.RestaurantMenu
 import androidx.compose.material.icons.rounded.ShoppingCart
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -258,6 +259,14 @@ fun AppNavHost(viewModel: DietViewModel) {
 
             composable(Routes.PROFILE_SETUP) {
                 val canPop = navController.previousBackStackEntry != null
+                // Форма редагування стартує зі збереженого профілю (один раз, не після повороту екрана)
+                var editStarted by rememberSaveable { mutableStateOf(false) }
+                LaunchedEffect(Unit) {
+                    if (!editStarted) {
+                        editStarted = true
+                        viewModel.beginProfileEdit()
+                    }
+                }
                 ProfileSetupScreen(
                     uiState = uiState,
                     snackbarHostState = profileSetupSnackbarHostState,
@@ -344,6 +353,7 @@ fun AppNavHost(viewModel: DietViewModel) {
 
             composable(Routes.PROFILE) {
                 BackHandler { navigateToMainTab(Routes.MENU) }
+                LaunchedEffect(Unit) { viewModel.refreshProfile() }
                 ProfileTabScreen(
                     uiState = uiState,
                     onEditProfile = { navController.navigate(Routes.PROFILE_SETUP) },
