@@ -27,6 +27,7 @@ import com.dietoptimizer.android.data.remote.PlanStatus
 import com.dietoptimizer.android.data.remote.PlanWarningDto
 import com.dietoptimizer.android.ui.components.*
 import com.dietoptimizer.android.ui.theme.DietColors
+import com.dietoptimizer.android.data.repository.PLAN_PURCHASED_HINT
 import com.dietoptimizer.android.ui.viewmodel.DietUiState
 import kotlin.math.roundToInt
 
@@ -98,7 +99,9 @@ fun SummaryScreen(
             budgetLimit = plan.budgetLimitUah ?: profile?.maxWeeklyBudgetUah ?: uiState.profileDraft.maxWeeklyBudgetUah.toDouble(),
             targetCalories = profile?.targetCalories ?: uiState.profileDraft.targetCalories,
             onEditParameters = onEditParameters,
-            onOpenWarningDish = onOpenWarningDish
+            onOpenWarningDish = onOpenWarningDish,
+            // Куплений тиждень не перескладається: кнопка неактивна з підказкою, без діалогу після двох кроків
+            regenerateLockedReason = if (plan.purchasedAt != null) PLAN_PURCHASED_HINT else null
         )
     }
 }
@@ -109,7 +112,8 @@ private fun FeasibleSummaryContent(
     budgetLimit: Double,
     targetCalories: Int,
     onEditParameters: () -> Unit,
-    onOpenWarningDish: (MealPlanItemResponse) -> Unit
+    onOpenWarningDish: (MealPlanItemResponse) -> Unit,
+    regenerateLockedReason: String? = null
 ) {
     // Попередження про час одним блоком («дні 1, 4, 5, 7») — і для старих планів з окремим на кожен день
     val warnings = groupCookTimeWarnings(plan.warnings)
@@ -292,10 +296,21 @@ private fun FeasibleSummaryContent(
                 OutlinedDietButton(
                     text = "Змінити параметри і перерахувати",
                     modifier = Modifier.fillMaxWidth(),
+                    enabled = regenerateLockedReason == null,
                     borderColor = DietColors.PrimaryGreen,
                     textColor = DietColors.PrimaryGreen,
                     onClick = onEditParameters
                 )
+                if (regenerateLockedReason != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = regenerateLockedReason,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DietColors.TextSecondary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
     }

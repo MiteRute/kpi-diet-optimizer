@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -102,7 +103,9 @@ fun ProfileSetupScreen(
     onUpdateDraft: ((ProfileDraft) -> ProfileDraft) -> Unit,
     onSubmitAndGenerate: () -> Unit,
     /** 2: відкрито через «Змінити параметри» (одразу бюджет і пріоритети, «Назад» закриває екран). */
-    initialStep: Int = 1
+    initialStep: Int = 1,
+    /** Тиждень, для якого складається меню, куплено: «Скласти меню» неактивна, підказка над кнопками. */
+    generationLockedReason: String? = null
 ) {
     var step by remember { mutableIntStateOf(initialStep) }
     val stepBackGoesToStep1 = initialStep == 1
@@ -203,11 +206,25 @@ fun ProfileSetupScreen(
                 color = DietColors.CardSurface,
                 border = BorderStroke(1.dp, DietColors.CardBorder)
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                        .padding(horizontal = 20.dp, vertical = 14.dp)
+                ) {
+                if (generationLockedReason != null) {
+                    Text(
+                        text = generationLockedReason,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DietColors.TextSecondary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     if (step == 1) {
@@ -222,16 +239,18 @@ fun ProfileSetupScreen(
                             text = "Назад",
                             modifier = Modifier.weight(0.38f),
                             enabled = !uiState.isGeneratingPlan,
-                            onClick = { step = 1 }
+                            onClick = { if (stepBackGoesToStep1) step = 1 else onBack() }
                         )
                         PrimaryGreenButton(
                             text = if (uiState.isGeneratingPlan) "Оптимізація..." else "Скласти меню",
-                            enabled = isBudgetValid && !allProductsExcluded && !uiState.isGeneratingPlan,
+                            enabled = isBudgetValid && !allProductsExcluded && !uiState.isGeneratingPlan &&
+                                generationLockedReason == null,
                             loading = uiState.isGeneratingPlan,
                             modifier = Modifier.weight(0.62f),
                             onClick = onSubmitAndGenerate
                         )
                     }
+                }
                 }
             }
         }

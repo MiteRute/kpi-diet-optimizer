@@ -723,6 +723,17 @@ class DietViewModel(
     private fun selectedWeek(): LocalDate =
         parseIsoDateOrNull(_uiState.value.selectedWeekStart) ?: currentWeekStart()
 
+    /**
+     * Чому не можна скласти меню вибраного тижня з редагування профілю: тиждень куплено. Тоді кнопка
+     * неактивна з підказкою одразу, а не діалогом «Тиждень уже куплено» після двох кроків.
+     */
+    fun generationLockedReason(): String? {
+        val week = generationWeekOrNull() ?: return null
+        val plan = _uiState.value.activePlan ?: return null
+        val planWeek = parseIsoDateOrNull(plan.startDate)?.let(::mondayOf)?.toString()
+        return WeekLocks.generationLockedReason(week, planWeek, plan.purchasedAt)
+    }
+
     /** Тиждень для генерації: вибраний, якщо він не в минулому; інакше вирішує сервер. */
     private fun generationWeekOrNull(): String? {
         val week = selectedWeek()

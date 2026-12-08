@@ -27,6 +27,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.dietoptimizer.android.data.remote.PlanStatus
+import com.dietoptimizer.android.data.repository.PLAN_PURCHASED_HINT
 import com.dietoptimizer.android.ui.components.DietSnackbarHost
 import com.dietoptimizer.android.ui.components.PlanGeneratingDialog
 import com.dietoptimizer.android.ui.components.LocalWeekStrip
@@ -277,6 +278,7 @@ fun AppNavHost(viewModel: DietViewModel) {
                     onBack = { navController.popBackStack() },
                     onUpdateDraft = viewModel::updateProfileDraft,
                     initialStep = if (setupRoute == Routes.PROFILE_PARAMS && uiState.profile != null) 2 else 1,
+                    generationLockedReason = viewModel.generationLockedReason(),
                     onSubmitAndGenerate = {
                         viewModel.saveProfileAndGeneratePlan { status ->
                             val target = if (status == PlanStatus.FEASIBLE) Routes.MENU else Routes.SUMMARY
@@ -410,7 +412,7 @@ fun AppNavHost(viewModel: DietViewModel) {
                         onBack = { navController.popBackStack() },
                         swapLockedReason = when {
                             viewModel.isSelectedWeekPast() -> "Минулий тиждень доступний лише для перегляду"
-                            activePlan.purchasedAt != null -> "Зніміть позначку «Я купив(ла)», щоб змінити меню"
+                            activePlan.purchasedAt != null -> PLAN_PURCHASED_HINT
                             else -> null
                         },
                         onPreviewSwap = viewModel::previewMealSwap,

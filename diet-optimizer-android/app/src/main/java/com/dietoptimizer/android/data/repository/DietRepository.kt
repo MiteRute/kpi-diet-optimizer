@@ -23,9 +23,12 @@ import java.io.IOException
 
 class SessionExpiredException : Exception("Сесія закінчилася. Увійдіть ще раз")
 
+/** Підказка для купленого тижня: меню (і перескладання) недоступні, доки стоїть позначка. */
+const val PLAN_PURCHASED_HINT = "Зніміть позначку «Я купив(ла)», щоб змінити меню"
+
 /** 409 PLAN_PURCHASED: план позначено «Я купив(ла)», меню змінювати не можна. */
 class PlanPurchasedException(
-    message: String = "Зніміть позначку «Я купив(ла)», щоб змінити меню"
+    message: String = PLAN_PURCHASED_HINT
 ) : Exception(message)
 
 class EmailNotVerifiedException(

@@ -270,11 +270,13 @@ fun OutlinedDietButton(
         enabled = enabled,
         modifier = modifier.height(52.dp),
         shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, borderColor),
+        border = BorderStroke(1.dp, if (enabled) borderColor else DietColors.CardBorder),
         contentPadding = contentPadding,
         colors = ButtonDefaults.outlinedButtonColors(
             containerColor = DietColors.CardSurface,
-            contentColor = textColor
+            contentColor = textColor,
+            disabledContainerColor = DietColors.CardSurface,
+            disabledContentColor = DietColors.TextSecondary.copy(alpha = 0.6f)
         )
     ) {
         Text(
