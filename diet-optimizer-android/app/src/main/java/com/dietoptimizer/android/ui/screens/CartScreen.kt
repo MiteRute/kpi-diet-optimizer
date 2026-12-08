@@ -257,7 +257,7 @@ fun CartScreen(
                         )
                         Spacer(Modifier.height(10.dp))
                         PrimaryGreenButton(
-                            text = "Скласти меню на наступний тиждень",
+                            text = "Меню на наступний тиждень",
                             loading = uiState.isGeneratingPlan,
                             modifier = Modifier.fillMaxWidth(),
                             onClick = onPlanNextWeek
