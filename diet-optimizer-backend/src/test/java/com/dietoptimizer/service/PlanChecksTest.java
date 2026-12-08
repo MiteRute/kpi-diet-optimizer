@@ -15,10 +15,12 @@ class PlanChecksTest {
     @DisplayName("Day calories: ±8 % corridor, cook time with exact minutes, repeats with the limit")
     void dayChecks() {
         assertThat(PlanChecks.dayCalories(3, 2100, 2000)).isEmpty();
-        assertThat(PlanChecks.dayCalories(3, 2161, 2000)).get()
+        // Допуск 1 ккал: 2160.9 при межі 2160 ще в коридорі
+        assertThat(PlanChecks.dayCalories(3, 2160.9, 2000)).isEmpty();
+        assertThat(PlanChecks.dayCalories(3, 2162, 2000)).get()
                 .extracting(PlanWarningDto::code, PlanWarningDto::message)
-                .containsExactly("CALORIES_DAY_OUT_OF_RANGE", "День 3: 2161 ккал — поза денним коридором 1840–2160 ккал (±8 %).");
-        assertThat(PlanChecks.dayCalories(3, 1839, 2000)).isPresent();
+                .containsExactly("CALORIES_DAY_OUT_OF_RANGE", "День 3: 2162 ккал, поза денним коридором від 1840 до 2160 ккал (±8 %).");
+        assertThat(PlanChecks.dayCalories(3, 1838, 2000)).isPresent();
 
         assertThat(PlanChecks.dayCookTime(2, 45, 45)).isEmpty();
         assertThat(PlanChecks.dayCookTime(2, 62, 45)).get().extracting(PlanWarningDto::message)
@@ -37,6 +39,25 @@ class PlanChecksTest {
         assertThat(PlanChecks.weeklyCalories(2050, 2000)).isEmpty();
         assertThat(PlanChecks.weeklyCalories(2100, 2000)).get()
                 .extracting(PlanWarningDto::code).isEqualTo("CALORIES_OUT_OF_RANGE");
+    }
+
+    @Test
+    @DisplayName("Week calories: a value on the solver's bound (2163.4 at target 2100) is not a warning")
+    void weeklyCaloriesBoundary() {
+        // Межі решателя: floor(7·2100·0.97) = 14259, ceil(7·2100·1.03) = 15141, тобто 2037 і 2163 на день
+        assertThat(PlanChecks.weeklyCalories(2163.4, 2100)).isEmpty();
+        assertThat(PlanChecks.weeklyCalories(2163.0, 2100)).isEmpty();
+        assertThat(PlanChecks.weeklyCalories(2036.5, 2100)).isEmpty();
+
+        assertThat(PlanChecks.weeklyCalories(2164.5, 2100)).get()
+                .extracting(PlanWarningDto::message)
+                .isEqualTo("Середня калорійність тижня 2165 ккал/день, поза межами від 2037 до 2163 ккал (±3 % від цілі 2100).");
+        assertThat(PlanChecks.weeklyCalories(2035.5, 2100)).isPresent();
+    }
+
+    @Test
+    @DisplayName("Variety: repeats over the plan's (possibly relaxed) limit")
+    void varietyChecks() {
 
         assertThat(PlanChecks.repeatLimit(5, List.of())).isEqualTo(2);
         assertThat(PlanChecks.repeatLimit(5, List.of(new PlanWarningDto("VARIETY_RELAXED",

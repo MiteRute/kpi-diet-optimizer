@@ -343,7 +343,7 @@ internal fun warningTitle(code: String): String = when (code) {
     "STALE_PRICE" -> "Застаріла ціна продукту"
     "BUDGET_EXCEEDED" -> "Перевищено тижневий бюджет"
     "VARIETY_EXCEEDED" -> "Перевищено ліміт повторів страви"
-    "CALORIES_OUT_OF_RANGE" -> "Калорійність тижня поза межами ±3 %"
+    "CALORIES_OUT_OF_RANGE" -> "Калорійність тижня поза межами"
     "CALORIES_DAY_OUT_OF_RANGE" -> "Калорії дня поза коридором ±8 %"
     else -> "Попередження"
 }

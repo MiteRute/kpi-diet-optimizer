@@ -12,32 +12,38 @@ import java.util.regex.Pattern;
 
 /**
  * Перевірки плану після ручних замін страв: ті самі межі, що тримає решатель (денний коридор ккал ±8 %,
- * середнє за тиждень ±3 %, ліміт часу готування, ліміт повторів), але як попередження — заміна дозволена.
+ * середнє за тиждень ±3 %, ліміт часу готування, ліміт повторів), але як попередження: заміна дозволена.
  */
 public final class PlanChecks {
 
-    /** Денний коридор калорій, як у решателя: 0.92–1.08 цілі. */
+    /** Денний коридор калорій, як у решателя: 0.92..1.08 цілі. */
     static final double DAILY_KCAL_TOLERANCE = 0.08;
-    /** Середня калорійність тижня, як у решателя: 0.97–1.03 цілі. */
+    /** Середня калорійність тижня, як у решателя: 0.97..1.03 цілі. */
     static final double WEEKLY_KCAL_TOLERANCE = 0.03;
+    /**
+     * Допуск перевірок, ккал на день. Решатель рахує калорії страв цілими числами (округлення до 1 ккал),
+     * а план показує точну суму, тож фактичне значення може трохи вийти за межу, яку решатель дотримав.
+     */
+    static final double KCAL_CHECK_SLACK_PER_DAY = 1.0;
+    private static final int DAYS = 7;
 
     private static final Pattern RELAXED_LIMIT = Pattern.compile("послаблено до (\\d+)");
 
     private PlanChecks() {
     }
 
-    /** «День 3: 2380 ккал — поза денним коридором 1840–2160 ккал (±8 %)». */
+    /** «День 3: 2380 ккал, поза денним коридором від 1840 до 2160 ккал (±8 %)». */
     public static Optional<PlanWarningDto> dayCalories(int day, double kcal, Integer target) {
         if (target == null || target <= 0) {
             return Optional.empty();
         }
         long min = Math.round(Math.floor(target * (1 - DAILY_KCAL_TOLERANCE)));
         long max = Math.round(Math.ceil(target * (1 + DAILY_KCAL_TOLERANCE)));
-        if (kcal >= min && kcal <= max) {
+        if (kcal >= min - KCAL_CHECK_SLACK_PER_DAY && kcal <= max + KCAL_CHECK_SLACK_PER_DAY) {
             return Optional.empty();
         }
         return Optional.of(new PlanWarningDto("CALORIES_DAY_OUT_OF_RANGE",
-                String.format("День %d: %d ккал — поза денним коридором %d–%d ккал (±8 %%).",
+                String.format("День %d: %d ккал, поза денним коридором від %d до %d ккал (±8 %%).",
                         day, Math.round(kcal), min, max),
                 day, null, null));
     }
@@ -77,18 +83,26 @@ public final class PlanChecks {
         return result;
     }
 
-    /** «Середня калорійність тижня 2240 ккал/день — поза межами 1940–2060 ккал (±3 %)». */
+    /**
+     * «Середня калорійність тижня 2240 ккал/день, поза межами від 1940 до 2060 ккал (±3 % від цілі 2000)».
+     * Межі ті самі, що в обмеженні решателя на суму тижня: floor(7·ціль·0.97) і ceil(7·ціль·1.03);
+     * порівнюємо суму тижня з допуском {@link #KCAL_CHECK_SLACK_PER_DAY} ккал на день.
+     */
     public static Optional<PlanWarningDto> weeklyCalories(double avgKcal, Integer target) {
         if (target == null || target <= 0) {
             return Optional.empty();
         }
-        long min = Math.round(Math.floor(target * (1 - WEEKLY_KCAL_TOLERANCE)));
-        long max = Math.round(Math.ceil(target * (1 + WEEKLY_KCAL_TOLERANCE)));
-        if (avgKcal >= min && avgKcal <= max) {
+        long minWeekly = (long) Math.floor(DAYS * target * (1 - WEEKLY_KCAL_TOLERANCE));
+        long maxWeekly = (long) Math.ceil(DAYS * target * (1 + WEEKLY_KCAL_TOLERANCE));
+        double weekly = avgKcal * DAYS;
+        double slack = KCAL_CHECK_SLACK_PER_DAY * DAYS;
+        if (weekly >= minWeekly - slack && weekly <= maxWeekly + slack) {
             return Optional.empty();
         }
+        long min = Math.round(minWeekly / (double) DAYS);
+        long max = Math.round(maxWeekly / (double) DAYS);
         return Optional.of(new PlanWarningDto("CALORIES_OUT_OF_RANGE",
-                String.format("Середня калорійність тижня %d ккал/день — поза межами %d–%d ккал (±3 %% від цілі %d).",
+                String.format("Середня калорійність тижня %d ккал/день, поза межами від %d до %d ккал (±3 %% від цілі %d).",
                         Math.round(avgKcal), min, max, target),
                 null, null, null));
     }
