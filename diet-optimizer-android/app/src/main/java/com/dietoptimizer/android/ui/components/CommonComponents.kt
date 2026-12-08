@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Restaurant
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
@@ -412,12 +413,12 @@ fun PrioritySliderItem(
     }
 }
 
-/** «Бюджет 3000 ₴ · пріоритети 3/4/2/5, змінити в профілі» (вартість / КБЖВ / час / різноманітність). */
+/** «Бюджет 3 000 ₴ · вартість 3 · КБЖВ 3 · час 3 · різноманітність 5»: назви пріоритетів як у профілі. */
 fun generationParamsLine(profile: com.dietoptimizer.android.data.remote.ProfileResponse?): String? {
     profile ?: return null
-    return "Бюджет ${formatInt(profile.maxWeeklyBudgetUah.roundToInt())} ₴ · пріоритети " +
-        "${profile.priorityCost}/${profile.priorityMacros}/${profile.priorityTime}/${profile.priorityVariety}, " +
-        "змінити в профілі"
+    return "Бюджет ${formatInt(profile.maxWeeklyBudgetUah.roundToInt())} ₴ · " +
+        "вартість ${profile.priorityCost} · КБЖВ ${profile.priorityMacros} · " +
+        "час ${profile.priorityTime} · різноманітність ${profile.priorityVariety}"
 }
 
 @Composable
@@ -430,9 +431,10 @@ fun EmptyPlanStateCard(
     modifier: Modifier = Modifier,
     /** Заголовок екрана: показується разом із тижневою смугою над карткою. */
     screenTitle: String? = null,
-    /** Рядок під кнопкою (поточні параметри генерації); натиск відкриває [onFootnoteClick]. */
-    footnote: String? = null,
-    onFootnoteClick: (() -> Unit)? = null
+    /** Звичайний текст під кнопкою: поточні параметри генерації (сам не натискається). */
+    paramsText: String? = null,
+    /** Текстова кнопка «Змінити параметри» під [paramsText]: редагування профілю на кроці 2. */
+    onEditParams: (() -> Unit)? = null
 ) {
     Column(
         modifier = modifier
@@ -479,19 +481,31 @@ fun EmptyPlanStateCard(
                     modifier = Modifier.fillMaxWidth(),
                     onClick = onButtonClick
                 )
-                if (footnote != null) {
+                if (paramsText != null) {
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = footnote,
-                        style = MaterialTheme.typography.labelMedium,
+                        text = paramsText,
+                        style = MaterialTheme.typography.bodySmall,
                         color = DietColors.TextSecondary,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .then(if (onFootnoteClick != null) Modifier.clickable(onClick = onFootnoteClick) else Modifier)
-                            .padding(vertical = 4.dp)
+                        modifier = Modifier.fillMaxWidth()
                     )
+                    if (onEditParams != null) {
+                        TextButton(onClick = onEditParams) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = DietColors.PrimaryGreen
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Змінити параметри",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = DietColors.PrimaryGreen
+                            )
+                        }
+                    }
                 }
             }
         }

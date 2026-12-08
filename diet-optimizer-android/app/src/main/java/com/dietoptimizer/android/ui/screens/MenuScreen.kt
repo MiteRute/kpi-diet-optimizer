@@ -54,6 +54,7 @@ fun MenuScreen(
     onGenerateWeekPlan: () -> Unit,
     onGoToCurrentWeek: () -> Unit,
     onGoToProfileSetup: () -> Unit,
+    onEditGenerationParams: () -> Unit,
     onGoToSummary: () -> Unit
 ) {
     val plan = uiState.activePlan
@@ -89,8 +90,8 @@ fun MenuScreen(
                 subtitle = "Складемо меню на 7 днів з урахуванням бюджету, КБЖВ і домашніх запасів.",
                 buttonText = if (uiState.isGeneratingPlan) "Генерація плану..." else "Скласти меню на цей тиждень",
                 onButtonClick = { if (!uiState.isGeneratingPlan) onGenerateWeekPlan() },
-                footnote = generationParamsLine(profile),
-                onFootnoteClick = onGoToProfileSetup
+                paramsText = generationParamsLine(profile),
+                onEditParams = onEditGenerationParams
             )
         }
         return

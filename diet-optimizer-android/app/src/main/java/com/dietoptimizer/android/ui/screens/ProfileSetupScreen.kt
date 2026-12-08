@@ -100,9 +100,12 @@ fun ProfileSetupScreen(
     showBackButton: Boolean,
     onBack: () -> Unit,
     onUpdateDraft: ((ProfileDraft) -> ProfileDraft) -> Unit,
-    onSubmitAndGenerate: () -> Unit
+    onSubmitAndGenerate: () -> Unit,
+    /** 2: відкрито через «Змінити параметри» (одразу бюджет і пріоритети, «Назад» закриває екран). */
+    initialStep: Int = 1
 ) {
-    var step by remember { mutableIntStateOf(1) }
+    var step by remember { mutableIntStateOf(initialStep) }
+    val stepBackGoesToStep1 = initialStep == 1
     var showProductPicker by remember { mutableStateOf(false) }
     val step1ScrollState = rememberScrollState()
     val step2ScrollState = rememberScrollState()
@@ -118,7 +121,7 @@ fun ProfileSetupScreen(
     }
 
     BackHandler(enabled = uiState.isGeneratingPlan) {}
-    BackHandler(enabled = step == 2 && !uiState.isGeneratingPlan) {
+    BackHandler(enabled = step == 2 && stepBackGoesToStep1 && !uiState.isGeneratingPlan) {
         step = 1
     }
 
@@ -143,7 +146,7 @@ fun ProfileSetupScreen(
                     if (showBackButton || step == 2) {
                         IconButton(
                             onClick = {
-                                if (step == 2) step = 1 else onBack()
+                                if (step == 2 && stepBackGoesToStep1) step = 1 else onBack()
                             },
                             enabled = !uiState.isGeneratingPlan,
                             modifier = Modifier.size(36.dp)

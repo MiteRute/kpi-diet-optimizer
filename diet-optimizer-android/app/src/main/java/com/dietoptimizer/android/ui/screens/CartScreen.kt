@@ -45,6 +45,7 @@ fun CartScreen(
     onPlanNextWeek: () -> Unit = {},
     onRefreshPrices: (Long) -> Unit,
     onGoToProfileSetup: () -> Unit,
+    onEditGenerationParams: () -> Unit,
     onGoToSummary: () -> Unit,
     onAcceptReplan: () -> Unit = {},
     onDeclineReplan: () -> Unit = {},
@@ -93,8 +94,8 @@ fun CartScreen(
                     !uiState.isGeneratingPlan -> onGenerateWeekPlan()
                 }
             },
-            footnote = if (isPastWeek) null else generationParamsLine(profile),
-            onFootnoteClick = onGoToProfileSetup
+            paramsText = if (isPastWeek) null else generationParamsLine(profile),
+            onEditParams = onEditGenerationParams
         )
         return
     }

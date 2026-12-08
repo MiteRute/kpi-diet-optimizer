@@ -34,6 +34,7 @@ import kotlin.math.roundToInt
 fun SummaryScreen(
     uiState: DietUiState,
     onEditParameters: () -> Unit,
+    onEditGenerationParams: () -> Unit,
     onOpenWarningDish: (MealPlanItemResponse) -> Unit,
     onRetryGenerate: () -> Unit = {},
     isPastWeek: Boolean = false,
@@ -66,8 +67,8 @@ fun SummaryScreen(
                     !uiState.isGeneratingPlan -> onRetryGenerate()
                 }
             },
-            footnote = if (isPastWeek) null else generationParamsLine(profile),
-            onFootnoteClick = onEditParameters
+            paramsText = if (isPastWeek) null else generationParamsLine(profile),
+            onEditParams = onEditGenerationParams
         )
         return
     }
