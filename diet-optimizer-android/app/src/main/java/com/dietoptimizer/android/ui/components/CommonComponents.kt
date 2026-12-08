@@ -148,9 +148,9 @@ fun formatPlanDateRange(startDateIso: String?, durationDays: Int = 7): String {
     val safeDays = durationDays.coerceAtLeast(1)
     val end = start.plusDays((safeDays - 1).toLong())
     return if (start.year == end.year && start.month == end.month) {
-        "${start.dayOfMonth}–${end.dayOfMonth} ${UK_MONTHS_GENITIVE[start.monthValue - 1]}"
+        "${start.dayOfMonth}-${end.dayOfMonth} ${UK_MONTHS_GENITIVE[start.monthValue - 1]}"
     } else {
-        "${start.dayOfMonth} ${UK_MONTHS_SHORT[start.monthValue - 1]} – ${end.dayOfMonth} ${UK_MONTHS_SHORT[end.monthValue - 1]}"
+        "${start.dayOfMonth} ${UK_MONTHS_SHORT[start.monthValue - 1]} - ${end.dayOfMonth} ${UK_MONTHS_SHORT[end.monthValue - 1]}"
     }
 }
 

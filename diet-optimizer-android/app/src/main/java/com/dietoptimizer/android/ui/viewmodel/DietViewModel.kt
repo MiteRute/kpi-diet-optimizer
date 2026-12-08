@@ -607,7 +607,7 @@ class DietViewModel(
             }
             val products = _uiState.value.products
             if (products.isNotEmpty() && products.all { draft.excludedProductIds.contains(it.id) }) {
-                _uiState.update { it.copy(errorMessage = "Не можна виключити всі продукти — залиште хоча б частину для формування раціону") }
+                _uiState.update { it.copy(errorMessage = "Не можна виключити всі продукти: залиште хоча б частину для формування раціону") }
                 return@launch
             }
 

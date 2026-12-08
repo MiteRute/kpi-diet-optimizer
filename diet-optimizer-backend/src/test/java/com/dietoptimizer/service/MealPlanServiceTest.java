@@ -1061,6 +1061,6 @@ class MealPlanServiceTest {
         assertThat(response.warnings()).extracting(w -> w.code())
                 .contains("VARIETY_EXCEEDED", "CALORIES_OUT_OF_RANGE");
         assertThat(response.warnings()).extracting(w -> w.message())
-                .contains("Після замін страва «Вівсянка» — 7 разів на тиждень, ліміт 2.");
+                .contains("Після замін страва «Вівсянка» буде 7 разів на тиждень, ліміт 2.");
     }
 }

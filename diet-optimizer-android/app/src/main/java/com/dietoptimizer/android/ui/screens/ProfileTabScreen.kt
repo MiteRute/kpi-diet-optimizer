@@ -129,9 +129,9 @@ fun ProfileTabScreen(
                         ProfileKeyValue("Цільова калорійність", "${formatInt(profile.targetCalories)} ккал/день")
                         ProfileMacroRangesRow(
                             label = "КБЖВ (г / день)",
-                            proteinRange = "${profile.minProtein}–${profile.maxProtein}\u00A0г",
-                            fatRange = "${profile.minFat}–${profile.maxFat}\u00A0г",
-                            carbsRange = "${profile.minCarbs}–${profile.maxCarbs}\u00A0г"
+                            proteinRange = "${profile.minProtein}-${profile.maxProtein}\u00A0г",
+                            fatRange = "${profile.minFat}-${profile.maxFat}\u00A0г",
+                            carbsRange = "${profile.minCarbs}-${profile.maxCarbs}\u00A0г"
                         )
                         ProfileKeyValue("Тижневий бюджет", formatPrice(profile.maxWeeklyBudgetUah))
                         val mealsWord = if (profile.mealsPerDay == 5) "прийомів" else "прийоми"
@@ -365,7 +365,7 @@ fun ProfileTabScreen(
             text = {
                 Column {
                     Text(
-                        text = "Введіть будь-яку наявну вагу в грамах (наприклад, 600 г від початої пачки; 0 — видалити):",
+                        text = "Введіть будь-яку наявну вагу в грамах (наприклад, 600 г від початої пачки; 0 видаляє запис):",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     if (stdPackHint != null) {

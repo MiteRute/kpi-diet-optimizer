@@ -75,7 +75,7 @@ public final class PlanChecks {
         counts.forEach((recipeId, count) -> {
             if (count > limit) {
                 result.add(new PlanWarningDto("VARIETY_EXCEEDED",
-                        String.format("Після замін страва «%s» — %d %s на тиждень, ліміт %d.",
+                        String.format("Після замін страва «%s» буде %d %s на тиждень, ліміт %d.",
                                 names.getOrDefault(recipeId, "?"), count, times(count), limit),
                         null, recipeId, null));
             }

@@ -416,7 +416,7 @@ public class DietOptimizationSolver {
                 "Не встигли знайти план за відведений час. Спробуйте ще раз." + found,
                 null, userBudget, List.of(),
                 List.of("Спробуйте згенерувати план ще раз.",
-                        "Якщо повториться — трохи збільште бюджет або зменште пріоритет «Різноманітність»."),
+                        "Якщо повториться, трохи збільште бюджет або зменште пріоритет «Різноманітність»."),
                 true);
         return DietOptimizationResult.infeasible(timeout)
                 .withSolverDiagnostics(CpSolverStatus.UNKNOWN.name() + " (не встигли)", spent);
@@ -1348,7 +1348,7 @@ public class DietOptimizationSolver {
             BigDecimal minCost = kopToUah(provenMinCostKop);
             BigDecimal suggestedBudget = minCost.multiply(BigDecimal.valueOf(1.10)).setScale(0, RoundingMode.CEILING);
             String primaryReason = String.format(
-                    "Тижневого бюджету %s ₴ недостатньо: навіть найдешевший тиждень на %d ккал/день у межах ліміту готування (%d хв/день) коштує %s ₴. Це нижня межа — без урахування КБЖВ і ліміту повторів; реальний план дорожчий.",
+                    "Тижневого бюджету %s ₴ недостатньо: навіть найдешевший тиждень на %d ккал/день у межах ліміту готування (%d хв/день) коштує %s ₴. Це нижня межа без урахування КБЖВ і ліміту повторів; реальний план дорожчий.",
                     userBudget, input.targetCalories(), input.maxCookTimeMin(), minCost
             );
             suggestions.add(String.format(
@@ -1368,14 +1368,14 @@ public class DietOptimizationSolver {
             boolean budgetAlsoTight = estimatedMinBudget.compareTo(userBudget) > 0;
             String primaryReason = budgetAlsoTight
                     ? String.format(
-                            "Денний ліміт часу готування (%d хв/день) та бюджет (%s ₴) занадто жорсткі для цілі %d ккал/день. Без обмеження часу мінімальний бюджет — %s ₴.",
+                            "Денний ліміт часу готування (%d хв/день) та бюджет (%s ₴) занадто жорсткі для цілі %d ккал/день. Без обмеження часу мінімальний бюджет: %s ₴.",
                             input.maxCookTimeMin(), userBudget, input.targetCalories(), estimatedMinBudget
                     )
                     : String.format(
                             "Денного ліміту часу готування (%d хв/день) недостатньо, щоб скласти меню на %d ккал/день із поточними фільтрами.",
                             input.maxCookTimeMin(), input.targetCalories()
                     );
-            suggestions.add("Збільште ліміт «Час готування на день» (наприклад, до 45–60 хв/день) або дозвольте «Готову їжу» та «Напівфабрикати».");
+            suggestions.add("Збільште ліміт «Час готування на день» (наприклад, до 45-60 хв/день) або дозвольте «Готову їжу» та «Напівфабрикати».");
             if (budgetAlsoTight) {
                 suggestions.add(String.format("Також збільште тижневий бюджет щонайменше до %s ₴.", estimatedMinBudget));
             }
@@ -1397,7 +1397,7 @@ public class DietOptimizationSolver {
                 "Не вдалося точно досягти цільової калорійності (%d ккал/день, допуск ±8%% за день і ±3%% за тиждень) із поточними фільтрами та кількістю прийомів їжі (%d/день).",
                 input.targetCalories(), input.mealsPerDay()
         );
-        suggestions.add("Змініть кількість прийомів їжі на день (3–5) або скоригуйте цільову калорійність.");
+        suggestions.add("Змініть кількість прийомів їжі на день (3-5) або скоригуйте цільову калорійність.");
         addContextualSuggestions(input, suggestions);
 
         return new InfeasibilityReportDto(
@@ -1460,7 +1460,7 @@ public class DietOptimizationSolver {
     private void addContextualSuggestions(DietOptimizationInput input, List<String> suggestions) {
         Set<PrepType> allowed = input.allowedPrepTypes() == null ? Set.of() : input.allowedPrepTypes();
         if (!allowed.contains(PrepType.FROM_SCRATCH)) {
-            suggestions.add("Дозвольте тип «Приготування з нуля» — домашні страви зазвичай помітно дешевші.");
+            suggestions.add("Дозвольте тип «Приготування з нуля»: домашні страви зазвичай помітно дешевші.");
         }
         if (!allowed.contains(PrepType.SEMI_FINISHED) || !allowed.contains(PrepType.READY_MADE)) {
             suggestions.add("Дозвольте «Напівфабрикати» та «Готову їжу», щоб розширити перелік доступних рецептів.");

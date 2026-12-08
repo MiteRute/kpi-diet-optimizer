@@ -16,7 +16,7 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class EmailService {
 
-    static final String VERIFICATION_SUBJECT = "Код підтвердження — Меню на тиждень";
+    static final String VERIFICATION_SUBJECT = "Код підтвердження: Меню на тиждень";
     static final String SENDER_DISPLAY_NAME = "Меню на тиждень";
 
     private final ObjectProvider<JavaMailSender> mailSenderProvider;

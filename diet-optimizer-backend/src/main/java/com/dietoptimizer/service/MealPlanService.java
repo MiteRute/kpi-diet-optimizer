@@ -55,11 +55,11 @@ public class MealPlanService {
     private static final int DAYS = 7;
 
     /**
-     * «Ціни змінилися: було 2321.00 ₴, стало 2867.33 ₴ — понад ліміт 2500.00 ₴ (найбільше подорожчали: …).
+     * «Ціни змінилися: було 2321.00 ₴, стало 2867.33 ₴, понад ліміт 2500.00 ₴ (найбільше подорожчали: …).
      * Перерахувати меню тижня в межах бюджету? Ручні заміни страв буде скинуто.»
      */
     static String replanProposal(BigDecimal before, BigDecimal afterSync, BigDecimal budget, String topDeltas) {
-        return String.format("Ціни змінилися: було %s ₴, стало %s ₴ — понад ліміт %s ₴%s. "
+        return String.format("Ціни змінилися: було %s ₴, стало %s ₴, понад ліміт %s ₴%s. "
                         + "Перерахувати меню тижня в межах бюджету? Ручні заміни страв буде скинуто.",
                 before, afterSync, budget,
                 topDeltas == null || topDeltas.isEmpty() ? "" : " (найбільше подорожчали: " + topDeltas + ")");
@@ -604,7 +604,7 @@ public class MealPlanService {
         String warningMessage = null;
         if (exceedsBudget) {
             warningMessage = String.format(
-                    "Ціни змінилися: було %s ₴, стало %s ₴ — понад бюджет %s ₴ на %s ₴.",
+                    "Ціни змінилися: було %s ₴, стало %s ₴, понад бюджет %s ₴ на %s ₴.",
                     previousTotal, newTotal, maxBudget, newTotal.subtract(maxBudget).setScale(2, RoundingMode.HALF_UP)
             );
             if (!topDeltas.isEmpty()) {

@@ -66,7 +66,7 @@ private val ALLERGEN_GROUPS = listOf(
 )
 
 private const val ALL_PRODUCTS_EXCLUDED_ERROR =
-    "Не можна виключити всі продукти — залиште хоча б частину для формування раціону"
+    "Не можна виключити всі продукти: залиште хоча б частину для формування раціону"
 
 private enum class CalcGender(val label: String) {
     MALE("Чоловік"),
@@ -75,9 +75,9 @@ private enum class CalcGender(val label: String) {
 
 private enum class CalcActivity(val label: String, val multiplier: Double, val hint: String) {
     SEDENTARY("Мінімальна", 1.2, "Офісна робота, без регулярних тренувань"),
-    LIGHT("Легка", 1.375, "1–2 легких тренування або активна ходьба"),
-    MODERATE("Помірна", 1.55, "3–4 тренування на тиждень"),
-    HIGH("Висока", 1.725, "5–6 інтенсивних тренувань або фізична праця")
+    LIGHT("Легка", 1.375, "1-2 легких тренування або активна ходьба"),
+    MODERATE("Помірна", 1.55, "3-4 тренування на тиждень"),
+    HIGH("Висока", 1.725, "5-6 інтенсивних тренувань або фізична праця")
 }
 
 private enum class CalcGoal(
@@ -381,7 +381,7 @@ private fun Step1NutritionContent(
                         color = DietColors.PrimaryGreen
                     )
                     Text(
-                        text = if (calcAppliedHint) "Норму розраховано за Міффліном — Сан Жеором"
+                        text = if (calcAppliedHint) "Норму розраховано за Міффліном-Сан Жеором"
                         else "Автоматичний підбір за віком, зростом, вагою та ціллю",
                         style = MaterialTheme.typography.labelMedium,
                         color = DietColors.TextSecondary
@@ -638,19 +638,19 @@ private fun Step1NutritionContent(
         ) {
             MacroSummaryChip(
                 label = "Білки",
-                range = "${draft.minProtein}–${draft.maxProtein} г",
+                range = "${draft.minProtein}-${draft.maxProtein} г",
                 color = DietColors.MacroProtein,
                 modifier = Modifier.weight(1f)
             )
             MacroSummaryChip(
                 label = "Жири",
-                range = "${draft.minFat}–${draft.maxFat} г",
+                range = "${draft.minFat}-${draft.maxFat} г",
                 color = DietColors.MacroFat,
                 modifier = Modifier.weight(1f)
             )
             MacroSummaryChip(
                 label = "Вуглеводи",
-                range = "${draft.minCarbs}–${draft.maxCarbs} г",
+                range = "${draft.minCarbs}-${draft.maxCarbs} г",
                 color = DietColors.MacroCarbs,
                 modifier = Modifier.weight(1f)
             )
@@ -926,7 +926,7 @@ private fun MacroRangeControl(
                 Text(text = label, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = DietColors.TextPrimary)
             }
             Text(
-                text = "$minVal – $maxVal г",
+                text = "$minVal - $maxVal г",
                 fontWeight = FontWeight.Bold,
                 fontSize = 14.sp,
                 color = color
@@ -968,8 +968,8 @@ private fun Step2BudgetAndPrepContent(
     }
 
     val budgetError = when {
-        budgetText.isBlank() || draft.maxWeeklyBudgetUah < 100 -> "Мінімальний тижневий бюджет — 100 ₴"
-        draft.maxWeeklyBudgetUah > 50_000 -> "Максимальний тижневий бюджет — 50 000 ₴"
+        budgetText.isBlank() || draft.maxWeeklyBudgetUah < 100 -> "Мінімальний тижневий бюджет: 100 ₴"
+        draft.maxWeeklyBudgetUah > 50_000 -> "Максимальний тижневий бюджет: 50 000 ₴"
         else -> null
     }
 

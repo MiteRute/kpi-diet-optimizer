@@ -80,7 +80,7 @@ class EmailServiceTest {
         assertThat(msg.getRecipients(Message.RecipientType.TO))
                 .extracting(Address::toString)
                 .containsExactly("student@kpi.ua");
-        assertThat(msg.getSubject()).isEqualTo("Код підтвердження — Меню на тиждень");
+        assertThat(msg.getSubject()).isEqualTo("Код підтвердження: Меню на тиждень");
         assertThat(msg.getContent().toString())
                 .contains("482910")
                 .contains("10 хвилин")

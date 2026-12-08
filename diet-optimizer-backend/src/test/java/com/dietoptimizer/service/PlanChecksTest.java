@@ -67,7 +67,7 @@ class PlanChecksTest {
 
         assertThat(PlanChecks.varietyExceeded(Map.of(1L, "Вівсянка", 2L, "Курка"), Map.of(1L, 4, 2L, 2), 2))
                 .extracting(PlanWarningDto::message)
-                .containsExactly("Після замін страва «Вівсянка» — 4 рази на тиждень, ліміт 2.");
+                .containsExactly("Після замін страва «Вівсянка» буде 4 рази на тиждень, ліміт 2.");
     }
 
     @Test

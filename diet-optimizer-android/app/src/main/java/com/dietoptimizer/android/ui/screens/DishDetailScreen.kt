@@ -202,7 +202,7 @@ fun DishDetailScreen(
                 )
                 DishStatCard(
                     label = "Вартість",
-                    value = if (estCost > 0) "~${formatPrice(estCost)}" else "—",
+                    value = if (estCost > 0) "~${formatPrice(estCost)}" else "невідомо",
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()

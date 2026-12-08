@@ -153,7 +153,7 @@ fun CartScreen(
                 Text(
                     text = proposal.replanProposal
                         ?: "Ціни змінилися: було ${formatPrice(proposal.previousTotalCostUah)}, стало " +
-                            "${formatPrice(proposal.newTotalCostUah)} — понад ліміт " +
+                            "${formatPrice(proposal.newTotalCostUah)}, понад ліміт " +
                             "${formatPrice(proposal.maxWeeklyBudgetUah ?: budgetLimit)}. " +
                             "Перерахувати меню тижня в межах бюджету? Ручні заміни страв буде скинуто.",
                     style = MaterialTheme.typography.bodyMedium
