@@ -29,8 +29,49 @@ public record DietOptimizationInput(
         List<ProductData> products,
         List<RecipeData> recipes,
         Map<Long, Integer> pantryGramsByProductId,
-        List<OfferData> offers
+        List<OfferData> offers,
+        /**
+         * Скільки перших днів плану (0..7) запас продукту ще придатний: запас з терміном E покриває лише
+         * страви днів не пізніше E. Немає ключа = усі 7 днів (тривале зберігання).
+         */
+        Map<Long, Integer> pantryUsableDaysByProductId
 ) {
+    /** Вхід без обмеження запасів за днями: кожен запас придатний увесь тиждень. */
+    public DietOptimizationInput(
+            int targetCalories,
+            int minProtein,
+            int maxProtein,
+            int minFat,
+            int maxFat,
+            int minCarbs,
+            int maxCarbs,
+            BigDecimal maxWeeklyBudgetUah,
+            int maxCookTimeMin,
+            int mealsPerDay,
+            Set<PrepType> allowedPrepTypes,
+            Set<Long> excludedProductIds,
+            int priorityCost,
+            int priorityMacros,
+            int priorityTime,
+            int priorityVariety,
+            List<ProductData> products,
+            List<RecipeData> recipes,
+            Map<Long, Integer> pantryGramsByProductId,
+            List<OfferData> offers
+    ) {
+        this(targetCalories, minProtein, maxProtein, minFat, maxFat, minCarbs, maxCarbs, maxWeeklyBudgetUah,
+                maxCookTimeMin, mealsPerDay, allowedPrepTypes, excludedProductIds, priorityCost, priorityMacros,
+                priorityTime, priorityVariety, products, recipes, pantryGramsByProductId, offers, Map.of());
+    }
+
+    /** Днів плану, у які запас продукту ще придатний (0..7). */
+    public int pantryUsableDays(Long productId) {
+        if (pantryUsableDaysByProductId == null) {
+            return 7;
+        }
+        return Math.max(0, Math.min(7, pantryUsableDaysByProductId.getOrDefault(productId, 7)));
+    }
+
     /** Вхід без реальних пропозицій: кожен продукт купується резервною упаковкою каталогу. */
     public DietOptimizationInput(
             int targetCalories,

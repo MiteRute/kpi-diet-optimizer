@@ -170,6 +170,51 @@ class DietOptimizationSolverTest {
     }
 
     @Test
+    @DisplayName("Pantry with expiry E covers only dishes on days up to E: write-off <= need of those days")
+    void pantryCoversOnlyDaysUpToExpiry() {
+        List<RecipeData> deterministicRecipes = List.of(
+                recipe(1L, "Вівсянка", MealType.BREAKFAST, PrepType.FROM_SCRATCH, 10, 200,
+                        List.of(ing(7L, 100), ing(10L, 100))),
+                recipe(5L, "Курка з гречкою", MealType.LUNCH, PrepType.FROM_SCRATCH, 25, 300,
+                        List.of(ing(1L, 200), ing(6L, 100))),
+                recipe(9L, "Курка з броколі", MealType.DINNER, PrepType.FROM_SCRATCH, 20, 300,
+                        List.of(ing(1L, 150), ing(9L, 100)))
+        );
+        // Вівсянка 100 г/день: запас 800 г придатний 2 дні -> списується лише 200 г;
+        // курка: запас 1100 г уже непридатний у перший день плану -> 0; гречка без терміну -> як раніше
+        DietOptimizationInput input = new DietOptimizationInput(
+                1257, 100, 180, 30, 80, 150, 260,
+                new BigDecimal("2000.00"),
+                60,
+                3,
+                EnumSet.of(PrepType.FROM_SCRATCH),
+                Set.of(),
+                5, 1, 1, 1,
+                sampleProducts,
+                deterministicRecipes,
+                Map.of(1L, 1100, 7L, 800, 6L, 700),
+                List.of(),
+                Map.of(7L, 2, 1L, 0)
+        );
+
+        DietOptimizationResult result = solver.solve(input);
+        assertThat(result.status()).isEqualTo(PlanStatus.FEASIBLE);
+        Map<Long, CartLine> cart = result.cartLines().stream()
+                .collect(Collectors.toMap(CartLine::productId, Function.identity()));
+
+        assertThat(cart.get(7L).pantryUsedG()).isEqualTo(200);
+        assertThat(cart.get(1L).pantryUsedG()).isZero();
+        assertThat(cart.get(6L).pantryUsedG()).isEqualTo(700);
+        Map<Long, ProductData> productById = sampleProducts.stream()
+                .collect(Collectors.toMap(ProductData::id, Function.identity()));
+        for (CartLine line : result.cartLines()) {
+            int pkgSize = productById.get(line.productId()).packageSizeG();
+            assertThat(line.packagesToBuy() * pkgSize + line.pantryUsedG())
+                    .isGreaterThanOrEqualTo(line.totalNeededG());
+        }
+    }
+
+    @Test
     @DisplayName("Correctly calculates packages, pantry deductions, and leftovers and lowers cost with pantry stock")
     void shouldCalculatePackagesPantryAndLeftoversCorrectly() {
         List<RecipeData> deterministicRecipes = List.of(

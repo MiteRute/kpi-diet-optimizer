@@ -465,6 +465,73 @@ class MealPlanServiceTest {
         assertThat(mealPlanService.getPlanForWeek(1L, monday.plusWeeks(1))).isEmpty();
     }
 
+    /**
+     * Приклад: хумус 180 г придатний до 22.12, план 21-27.12. Тиждень беремо відносно сьогодні
+     * (понеділок через два тижні = «21.12», вівторок = «22.12»), щоб тест не застарів.
+     */
+    private int hummusPantryUsedWhenEatenOnDay(int dayOfWeek) {
+        LocalDate monday = PlanWeek.mondayOf(LocalDate.now(PlanWeek.PLAN_ZONE)).plusWeeks(2);
+        LocalDate expiryDay = monday.plusDays(1);
+        Product hummus = Product.builder()
+                .id(40L).name("Хумус").packageSizeG(200).priceUah(new BigDecimal("60.00"))
+                .caloriesPer100g(new BigDecimal("250")).proteinPer100g(new BigDecimal("7"))
+                .fatPer100g(new BigDecimal("18")).carbsPer100g(new BigDecimal("14")).fiberPer100g(new BigDecimal("6"))
+                .shelfLifeCategory(ShelfLifeCategory.SHORT).isPerishable(true)
+                .displayUnit("г").unitWeightG(1).priceUpdatedAt(LocalDateTime.now())
+                .build();
+        Recipe hummusRecipe = Recipe.builder()
+                .id(7L).name("Хумус з хлібцями").mealType(MealType.BREAKFAST).prepType(PrepType.READY_MADE)
+                .cookTimeMin(5).portionWeightG(180).tagsRaw("")
+                .ingredients(new ArrayList<>())
+                .build();
+        hummusRecipe.getIngredients().add(
+                RecipeIngredient.builder().id(7L).recipe(hummusRecipe).product(hummus).amountG(180).build());
+
+        MealPlan plan = oatsPlan();
+        plan.setStartDate(monday);
+        plan.getItems().get(dayOfWeek - 1).setRecipe(hummusRecipe);
+        when(mealPlanRepository.findByIdAndUserId(20L, 1L)).thenReturn(Optional.of(plan));
+        when(mealPlanItemRepository.findByIdAndPlanId(107L, 20L)).thenReturn(Optional.of(plan.getItems().get(6)));
+        when(recipeRepository.findByIdWithIngredients(1L)).thenReturn(Optional.of(breakfastRecipe));
+        when(profileRepository.findByUserId(1L)).thenReturn(Optional.of(profile));
+        // SHORT: 3 дні від додавання, тож термін закінчується у вівторок плану
+        when(pantryItemRepository.findByUserIdOrderByProductNameAsc(1L)).thenReturn(List.of(
+                PantryItem.builder().id(9L).user(user).product(hummus).quantityG(180)
+                        .addedAt(expiryDay.minusDays(3).atTime(10, 0)).build()));
+
+        var preview = mealPlanService.previewSwap(1L, 20L, 107L, 1L);
+        return preview.projectedCart().stream()
+                .filter(line -> line.productId().equals(40L))
+                .findFirst().orElseThrow()
+                .pantryUsedG();
+    }
+
+    @Test
+    @DisplayName("Pantry expiry by day of use: hummus good till 22.12 is not taken for a dish on 23.12")
+    void expiredBeforeDayOfUseIsNotTaken() {
+        assertThat(hummusPantryUsedWhenEatenOnDay(3)).isZero();
+    }
+
+    @Test
+    @DisplayName("Pantry expiry by day of use: hummus good till 22.12 is taken for a dish on 22.12")
+    void usableOnDayOfUseIsTaken() {
+        assertThat(hummusPantryUsedWhenEatenOnDay(2)).isEqualTo(180);
+    }
+
+    @Test
+    @DisplayName("Usable days in the plan: expiry on day 2 gives 2, before the plan 0, LONG 7")
+    void usableDaysInPlan() {
+        LocalDate monday = LocalDate.of(2026, 12, 21);
+        PantryItem hummus = PantryItem.builder().product(chicken).quantityG(180)
+                .addedAt(LocalDate.of(2026, 12, 19).atTime(10, 0)).build();
+        assertThat(PantryShelfLife.usableDaysInPlan(hummus, monday)).isEqualTo(2);
+        hummus.setAddedAt(LocalDate.of(2026, 12, 10).atTime(10, 0));
+        assertThat(PantryShelfLife.usableDaysInPlan(hummus, monday)).isZero();
+        PantryItem oatsRow = PantryItem.builder().product(oats).quantityG(100)
+                .addedAt(LocalDate.of(2020, 1, 1).atStartOfDay()).build();
+        assertThat(PantryShelfLife.usableDaysInPlan(oatsRow, monday)).isEqualTo(7);
+    }
+
     /** Запаси й журнал у пам'яті: репозиторії-моки поводяться як JPA (ті самі об'єкти, id при збереженні). */
     private List<PantryItem> pantryRows;
     private List<PantryMovement> journal;

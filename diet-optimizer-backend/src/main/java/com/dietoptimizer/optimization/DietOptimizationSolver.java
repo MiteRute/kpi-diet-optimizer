@@ -230,7 +230,7 @@ public class DietOptimizationSolver {
                 new BigDecimal("1000000"), input.maxCookTimeMin(), input.mealsPerDay(), input.allowedPrepTypes(),
                 input.excludedProductIds(), input.priorityCost(), input.priorityMacros(), input.priorityTime(),
                 input.priorityVariety(), input.products(), input.recipes(), input.pantryGramsByProductId(),
-                input.offers());
+                input.offers(), input.pantryUsableDaysByProductId());
         SolveContext ctx = buildModel(unlimited, prep.slotTypes(), prep.recipesByMealType(), prep.eligibleRecipes(),
                 prep.activeProducts(), prep.nutritionByRecipeId(), true, true, true, repeatLimit, true);
         CpSolver solver = new CpSolver();
@@ -567,9 +567,17 @@ public class DietOptimizationSolver {
         }
 
         LinearExprBuilder[] neededBuilders = new LinearExprBuilder[numProducts];
+        // Потреба в дні, коли запас продукту вже непридатний (дні після терміну E): запас їх не покриває
+        LinearExprBuilder[] neededAfterExpiryBuilders = new LinearExprBuilder[numProducts];
+        int[] pantryUsableDays = new int[numProducts];
         long[] maxPossibleNeed = new long[numProducts];
         for (int i = 0; i < numProducts; i++) {
             neededBuilders[i] = LinearExpr.newBuilder();
+            long pantryG = Math.max(0, pantryMap.getOrDefault(activeProducts.get(i).id(), 0));
+            pantryUsableDays[i] = input.pantryUsableDays(activeProducts.get(i).id());
+            if (pantryG > 0 && pantryUsableDays[i] < DAYS) {
+                neededAfterExpiryBuilders[i] = LinearExpr.newBuilder();
+            }
         }
 
         for (int d = 0; d < DAYS; d++) {
@@ -581,6 +589,9 @@ public class DietOptimizationSolver {
                         Integer prodIdx = productIndexById.get(ing.productId());
                         if (prodIdx != null) {
                             neededBuilders[prodIdx].addTerm(x[d][s][k], ing.amountG());
+                            if (neededAfterExpiryBuilders[prodIdx] != null && d >= pantryUsableDays[prodIdx]) {
+                                neededAfterExpiryBuilders[prodIdx].addTerm(x[d][s][k], ing.amountG());
+                            }
                             if (ing.amountG() > maxSlotNeed[prodIdx]) {
                                 maxSlotNeed[prodIdx] = ing.amountG();
                             }
@@ -629,17 +640,25 @@ public class DietOptimizationSolver {
 
         // Hard constraint 2: Packaging & Pantry
         // deficit[i] = max(0, needed[i] - pantry[i]); supply[i] >= deficit[i]
+        // Запас із терміном E списується лише на страви днів до E включно:
+        //   pantryUsed[i] = min(pantry[i], needed_{d<=E}[i])  =>  deficit[i] = max(0, needed[i] - pantry[i], needed_{d>E}[i])
         for (int i = 0; i < numProducts; i++) {
             ProductData prod = activeProducts.get(i);
             long pantryG = Math.max(0, pantryMap.getOrDefault(prod.id(), 0));
             neededExprs[i] = neededBuilders[i].build();
+            LinearExpr neededAfterExpiry = neededAfterExpiryBuilders[i] != null ? neededAfterExpiryBuilders[i].build() : null;
 
             if (!enforceBudgetAndFullObjective) {
                 model.addGreaterOrEqual(
                         LinearExpr.newBuilder().add(supplyExprs[i]).add(pantryG).build(),
                         neededExprs[i]);
+                if (neededAfterExpiry != null) {
+                    model.addGreaterOrEqual(supplyExprs[i], neededAfterExpiry);
+                }
             } else {
-                long upperDeficit = Math.max(0L, maxPossibleNeed[i] - pantryG);
+                long upperDeficit = neededAfterExpiry != null
+                        ? maxPossibleNeed[i]
+                        : Math.max(0L, maxPossibleNeed[i] - pantryG);
                 if (pantryG == 0L) {
                     model.addGreaterOrEqual(supplyExprs[i], neededExprs[i]);
                 } else {
@@ -650,7 +669,9 @@ public class DietOptimizationSolver {
                             .build();
                     model.addMaxEquality(
                             deficitVars[i],
-                            new LinearArgument[]{LinearExpr.constant(0), neededMinusPantry}
+                            neededAfterExpiry != null
+                                    ? new LinearArgument[]{LinearExpr.constant(0), neededMinusPantry, neededAfterExpiry}
+                                    : new LinearArgument[]{LinearExpr.constant(0), neededMinusPantry}
                     );
                     model.addGreaterOrEqual(supplyExprs[i], deficitVars[i]);
                 }
@@ -1044,6 +1065,8 @@ public class DietOptimizationSolver {
         List<ChosenSlot> chosenSlots = new ArrayList<>();
         List<PlanWarningDto> warnings = new ArrayList<>(extraWarnings);
         Map<Long, Integer> neededByProductId = new LinkedHashMap<>();
+        // Потреба в дні, коли запас продукту ще придатний: лише її покриває запас
+        Map<Long, Integer> neededWhilePantryUsable = new HashMap<>();
 
         BigDecimal totalCal = BigDecimal.ZERO;
         BigDecimal totalProt = BigDecimal.ZERO;
@@ -1073,6 +1096,9 @@ public class DietOptimizationSolver {
 
                         for (IngredientData ing : chosen.ingredients()) {
                             neededByProductId.merge(ing.productId(), ing.amountG(), Integer::sum);
+                            if (d < input.pantryUsableDays(ing.productId())) {
+                                neededWhilePantryUsable.merge(ing.productId(), ing.amountG(), Integer::sum);
+                            }
                         }
                         break;
                     }
@@ -1100,7 +1126,7 @@ public class DietOptimizationSolver {
                 continue;
             }
             int pantryAvailable = Math.max(0, pantryMap.getOrDefault(prod.id(), 0));
-            int pantryUsed = Math.min(totalNeeded, pantryAvailable);
+            int pantryUsed = Math.min(neededWhilePantryUsable.getOrDefault(prod.id(), 0), pantryAvailable);
             int deficit = totalNeeded - pantryUsed;
 
             // Chosen offers and packages; purchased grams = supply

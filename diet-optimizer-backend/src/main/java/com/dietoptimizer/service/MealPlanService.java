@@ -165,10 +165,9 @@ public class MealPlanService {
                 .collect(Collectors.toMap(Product::getId, Function.identity()));
         Map<Long, Recipe> recipeById = recipes.stream()
                 .collect(Collectors.toMap(Recipe::getId, Function.identity()));
-        Map<Long, Integer> pantryMap = pantryItems.stream()
-                .collect(Collectors.toMap(pi -> pi.getProduct().getId(), PantryItem::getQuantityG, Integer::sum));
+        PantryStock pantry = PantryStock.of(pantryItems, startDate);
 
-        DietOptimizationInput input = buildSolverInput(profile, products, offerCatalog, recipes, pantryMap);
+        DietOptimizationInput input = buildSolverInput(profile, products, offerCatalog, recipes, pantry);
         logSolverInput(userId, input, pantryItems.size());
 
         DietOptimizationResult result = solver.solve(input);
@@ -334,7 +333,7 @@ public class MealPlanService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Рецепт не знайдено: " + newRecipeId));
 
         NutritionProfile profile = profileRepository.findByUserId(userId).orElse(null);
-        Map<Long, Integer> pantryMap = loadPantryMap(userId);
+        PantryStock pantryMap = loadPantry(userId, plan.getStartDate());
 
         int day = targetItem.getDayOfWeek();
         Recipe currentRecipe = targetItem.getRecipe();
@@ -422,7 +421,7 @@ public class MealPlanService {
         targetItem.setAdjustmentsJson(null);
 
         NutritionProfile profile = profileRepository.findByUserId(userId).orElse(null);
-        Map<Long, Integer> pantryMap = loadPantryMap(userId);
+        PantryStock pantryMap = loadPantry(userId, plan.getStartDate());
 
         // Recalculate macros & cook time across all 7 days
         BigDecimal totalCal = BigDecimal.ZERO;
@@ -881,12 +880,38 @@ public class MealPlanService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "План харчування не знайдено"));
     }
 
-    /** Придатні домашні запаси: прострочені записи не враховуються. */
-    private Map<Long, Integer> loadPantryMap(Long userId) {
+    /**
+     * Домашні запаси для плану тижня з понеділком planStart: грами (без уже прострочених записів) і
+     * кількість перших днів плану, у які запас ще придатний (термін рахується від дня використання).
+     */
+    record PantryStock(Map<Long, Integer> grams, Map<Long, Integer> usableDays) {
+        static PantryStock of(List<PantryItem> rows, LocalDate planStart) {
+            Map<Long, Integer> grams = new HashMap<>();
+            Map<Long, Integer> usableDays = new HashMap<>();
+            for (PantryItem pi : rows) {
+                Long productId = pi.getProduct().getId();
+                grams.merge(productId, pi.getQuantityG(), Integer::sum);
+                usableDays.merge(productId, PantryShelfLife.usableDaysInPlan(pi, planStart), Math::min);
+            }
+            return new PantryStock(grams, usableDays);
+        }
+
+        int available(Long productId) {
+            return Math.max(0, grams.getOrDefault(productId, 0));
+        }
+
+        /** Чи може страва дня dayOfWeek (1..7) брати цей запас. */
+        boolean usableOn(Long productId, int dayOfWeek) {
+            return dayOfWeek <= usableDays.getOrDefault(productId, 7);
+        }
+    }
+
+    private PantryStock loadPantry(Long userId, LocalDate planStart) {
         LocalDateTime now = LocalDateTime.now();
-        return pantryItemRepository.findByUserIdOrderByProductNameAsc(userId).stream()
+        List<PantryItem> rows = pantryItemRepository.findByUserIdOrderByProductNameAsc(userId).stream()
                 .filter(pi -> !PantryShelfLife.isExpired(pi, now))
-                .collect(Collectors.toMap(pi -> pi.getProduct().getId(), PantryItem::getQuantityG, Integer::sum));
+                .toList();
+        return PantryStock.of(rows, planStart);
     }
 
     private DailyMacrosDto computeDayMacros(
@@ -926,9 +951,11 @@ public class MealPlanService {
             List<MealPlanItem> items,
             Long overrideItemId,
             Recipe overrideRecipe,
-            Map<Long, Integer> pantryMap
+            PantryStock pantry
     ) {
         Map<Long, Integer> neededByProductId = new LinkedHashMap<>();
+        // Потреба страв у дні, коли запас продукту ще придатний: лише її покриває запас
+        Map<Long, Integer> neededWhilePantryUsable = new HashMap<>();
         Map<Long, Product> productById = new HashMap<>();
 
         for (MealPlanItem item : items) {
@@ -940,6 +967,9 @@ public class MealPlanService {
                 productById.put(prod.getId(), prod);
                 int extraG = adj.getOrDefault(prod.getId(), 0);
                 neededByProductId.merge(prod.getId(), ing.getAmountG() + Math.max(0, extraG), Integer::sum);
+                if (pantry.usableOn(prod.getId(), item.getDayOfWeek())) {
+                    neededWhilePantryUsable.merge(prod.getId(), ing.getAmountG() + Math.max(0, extraG), Integer::sum);
+                }
             }
         }
 
@@ -953,8 +983,7 @@ public class MealPlanService {
         for (Long prodId : sortedProductIds) {
             Product prod = productById.get(prodId);
             int totalNeeded = neededByProductId.get(prodId);
-            int pantryAvailable = Math.max(0, pantryMap.getOrDefault(prodId, 0));
-            int pantryUsed = Math.min(totalNeeded, pantryAvailable);
+            int pantryUsed = Math.min(neededWhilePantryUsable.getOrDefault(prodId, 0), pantry.available(prodId));
             CalculatedCartLine line = calculateLine(prod, totalNeeded, pantryUsed, offerCatalog);
 
             totalCost = totalCost.add(line.totalCostUah());
@@ -1026,7 +1055,7 @@ public class MealPlanService {
     /** Вхід решателя з профілю, каталогу, пропозицій і запасів — однаковий для генерації та експериментів. */
     private DietOptimizationInput buildSolverInput(NutritionProfile profile, List<Product> products,
                                                    OfferCatalog offerCatalog, List<Recipe> recipes,
-                                                   Map<Long, Integer> pantryMap) {
+                                                   PantryStock pantry) {
         List<ProductData> productDataList = products.stream()
                 .map(p -> {
                     ShelfLifeCategory shelfLife = effectiveShelfLife(p);
@@ -1087,8 +1116,9 @@ public class MealPlanService {
                 profile.getPriorityVariety(),
                 productDataList,
                 recipeDataList,
-                pantryMap,
-                offerCatalog.storeOffers()
+                pantry.grams(),
+                offerCatalog.storeOffers(),
+                pantry.usableDays()
         );
     }
 
@@ -1103,7 +1133,8 @@ public class MealPlanService {
         List<Product> products = productRepository.findAllByOrderByIdAsc();
         OfferCatalog offerCatalog = loadOffers(products);
         List<Recipe> recipes = recipeRepository.findAllWithIngredients();
-        return buildSolverInput(profile, products, offerCatalog, recipes, loadPantryMap(userId));
+        LocalDate start = PlanWeek.defaultStart(LocalDate.now(PlanWeek.PLAN_ZONE));
+        return buildSolverInput(profile, products, offerCatalog, recipes, loadPantry(userId, start));
     }
 
     private static void logSolverInput(Long userId, DietOptimizationInput input, int pantryItemCount) {

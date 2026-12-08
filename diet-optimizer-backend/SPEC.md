@@ -49,7 +49,7 @@ Before building the model, exclude recipes that:
 ### Hard Constraints:
 1. **One recipe per slot:** For each `(d, s)`, `sum_r(x[d][s][r]) == 1` (only recipes matching the slot's `meal_type`).
 2. **Packaging & Pantry:** For each product `i`:
-   `supply[i] + pantry_g[i] >= sum_{d,s,r}(x[d][s][r] * amount_g[r][i])`, `leftover[i] = supply[i] + pantry_g[i] - need[i]` (pantry first).
+   `supply[i] + pantry_g[i] >= sum_{d,s,r}(x[d][s][r] * amount_g[r][i])`, `leftover[i] = supply[i] + pantry_g[i] - need[i]` (pantry first). With expiry: only the need of days up to the stock's expiry date can be covered by it (see the pantry section).
 3. **Weekly Budget:**
    `sum_{i,o}(q[i][o] * price_kop[o]) <= max_weekly_budget_uah * 100`
 
@@ -90,7 +90,7 @@ Swap preview / confirm and price refresh do not re-run CP-SAT; for each product 
 ## 7. Core REST Endpoints
 - `POST /api/auth/register`, `POST /api/auth/login`
 - `GET /api/profile`, `PUT /api/profile`
-- `GET /api/pantry`, `PUT /api/pantry`, `DELETE /api/pantry/{productId}` (one row, logged as `MANUAL`), `DELETE /api/pantry`. Rows carry `addedAt`, `expiresAt` and `expired`. Shelf life counts from `added_at`: SHORT 3 days, MEDIUM 14 days, LONG no limit (`PantryShelfLife`; no category: perishable = SHORT, else LONG). Expired rows stay in the list but are ignored by generation and swap preview/confirm (price refresh keeps the stored `pantry_used_g`). A manual increase of a row sets `added_at` to now; a decrease keeps it. «Я купив(ла)» writes off an expired row of a product before adding fresh leftovers (`EXPIRED`, a plan movement, so unmarking restores it).
+- `GET /api/pantry`, `PUT /api/pantry`, `DELETE /api/pantry/{productId}` (one row, logged as `MANUAL`), `DELETE /api/pantry`. Rows carry `addedAt`, `expiresAt` and `expired`. Shelf life counts from `added_at`: SHORT 3 days, MEDIUM 14 days, LONG no limit (`PantryShelfLife`; no category: perishable = SHORT, else LONG). Expired rows stay in the list but are ignored by generation and swap preview/confirm (price refresh keeps the stored `pantry_used_g`). **Shelf life counts by the day of use:** a stock with expiry date E covers only dishes on plan days not later than E (`PantryShelfLife.usableDaysInPlan`, 0..7 days, `DietOptimizationInput.pantryUsableDaysByProductId`). In CP-SAT `deficit[i] = max(0, need[i] - pantry[i], need_after_E[i])`, i.e. the write-off is `min(pantry, need of days <= E)`; the result, the swap recalculation (`recalculateCart`) and so the cart «з запасів» and the «Я купив(ла)» write-off use exactly that amount. Example: 180 г of hummus good till 22.12, plan 21-27.12: eaten on 23.12 nothing comes from the pantry, eaten on 22.12 all 180 г do. A manual increase of a row sets `added_at` to now; a decrease keeps it. «Я купив(ла)» writes off an expired row of a product before adding fresh leftovers (`EXPIRED`, a plan movement, so unmarking restores it).
 - `GET /api/products`, `GET /api/recipes`
 - `POST /api/plans/generate`: `{ "startDate"? }`; runs CP-SAT solver, saves plan & cart if feasible, or returns infeasibility diagnostics. `startDate` is normalized to its Monday and must lie between the current week and two weeks ahead (`PlanWeek.isAllowedStart`; Europe/Kyiv); otherwise `400 {"code": "WEEK_OUT_OF_RANGE", "minStartDate", "maxStartDate"}` before anything runs. Without `startDate` the default week is used (Saturday and Sunday: next week). A purchased week gives 409 `PLAN_PURCHASED`.
 - `GET /api/plans`, `GET /api/plans/{id}`, `DELETE /api/plans/{id}` (a purchased plan first reverts its pantry movements)

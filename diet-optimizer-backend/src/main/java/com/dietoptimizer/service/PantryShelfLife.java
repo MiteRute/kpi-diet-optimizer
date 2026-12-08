@@ -38,6 +38,19 @@ public final class PantryShelfLife {
         };
     }
 
+    /**
+     * Скільки перших днів плану (0..7) запас ще придатний: страва дня d може взяти запас, лише якщо дата
+     * дня d не пізніша за дату терміну E. Без терміну: 7.
+     */
+    public static int usableDaysInPlan(PantryItem item, java.time.LocalDate planStart) {
+        LocalDateTime expiresAt = expiresAt(item.getProduct(), item.getAddedAt());
+        if (expiresAt == null || planStart == null) {
+            return 7;
+        }
+        long days = java.time.temporal.ChronoUnit.DAYS.between(planStart, expiresAt.toLocalDate()) + 1;
+        return (int) Math.max(0, Math.min(7, days));
+    }
+
     public static boolean isExpired(PantryItem item, LocalDateTime now) {
         LocalDateTime expiresAt = expiresAt(item.getProduct(), item.getAddedAt());
         return expiresAt != null && now.isAfter(expiresAt);
