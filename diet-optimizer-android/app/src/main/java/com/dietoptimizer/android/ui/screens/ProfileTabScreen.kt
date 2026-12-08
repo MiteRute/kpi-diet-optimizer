@@ -224,7 +224,7 @@ fun ProfileTabScreen(
 
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "Вкажіть наявну вагу — вона відніметься від кошика при розрахунку та перерахується при заміні страв (запис у профілі не видаляється автоматично).",
+                        text = "Вказана вага віднімається від кошика. Після «Я купив(ла)» використане списується, а залишки додаються.",
                         style = MaterialTheme.typography.labelMedium,
                         color = DietColors.TextSecondary,
                         lineHeight = 17.sp
