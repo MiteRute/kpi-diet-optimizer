@@ -32,7 +32,11 @@ data class ProfileDraft(
     val maxFat: Int = 85,
     val minCarbs: Int = 170,
     val maxCarbs: Int = 270,
-    val maxWeeklyBudgetUah: Int = 2500,
+    /**
+     * Бюджет нового профілю: найменший, за якого профіль без домашніх запасів стабільно складається з лімітом
+     * повторів 2 (10/10 генерацій при 2800 і 3000 ₴, при 2600 ₴ лише 2/10), і водночас мітка в редакторі.
+     */
+    val maxWeeklyBudgetUah: Int = 3000,
     val maxCookTimeMin: Int = 45,
     val mealsPerDay: Int = 3,
     val allowedPrepTypes: Set<PrepType> = PrepType.entries.toSet(),

@@ -1036,8 +1036,8 @@ private fun Step2BudgetAndPrepContent(
         }
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            // Замір профілю користувача при 2000 ₴ (experiments/budget_2000_user1.md): 10/10 планів, але щоразу з
-            // послабленим лімітом повторів і за 23-28 с, тож найменша мітка 2500 ₴
+            // Мітки з experiments/budget_presets_user1.md: з домашніми запасами користувача 2000, 2300 і 2600 ₴
+            // дають ліміт повторів 2 у 10/10 генерацій за ~15 с
             BUDGET_PRESETS_UAH.forEach { preset ->
                 SelectableDietChip(
                     text = "$preset ₴",
@@ -1520,4 +1520,4 @@ private fun ProductExclusionDialog(
 }
 
 /** Мітки тижневого бюджету в редакторі профілю. */
-internal val BUDGET_PRESETS_UAH = listOf(2500, 3000, 3500, 4000)
+internal val BUDGET_PRESETS_UAH = listOf(2000, 2300, 2600, 3000)
