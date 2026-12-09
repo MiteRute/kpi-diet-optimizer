@@ -37,7 +37,7 @@ spring:
 
 app:
   jwt:
-    secret: ${APP_JWT_SECRET:REDACTED}
+    secret: ${APP_JWT_SECRET}
     expiration-ms: ${APP_JWT_EXPIRATION_MS:1800000}
     refresh-expiration-days: ${APP_JWT_REFRESH_EXPIRATION_DAYS:30}
   mail:

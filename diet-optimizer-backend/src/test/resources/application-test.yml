@@ -1,4 +1,7 @@
 app:
+  # Лише для тестів: окремий тестовий ключ (не використовується ніде, крім тестів)
+  jwt:
+    secret: test-only-jwt-secret-not-for-production-0123456789
   silpo:
     enabled: false
     scheduled-sync-enabled: false

@@ -14,10 +14,14 @@
 
 ```bash
 cd diet-optimizer-backend
+cp .env.example .env
+# замініть CHANGE_ME у .env; ключ JWT: openssl rand -base64 48
 docker compose up -d --build
 ```
 
-Налаштування беруться зі змінних середовища або файлу `.env` поруч із `docker-compose.yml` (у репозиторій не додається): `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `APP_JWT_SECRET`, `MAIL_*`, `GOOGLE_WEB_CLIENT_ID`, `SILPO_*`. API доступне на `http://localhost:8080`, документація Swagger: `http://localhost:8080/swagger-ui.html`.
+Налаштування беруться з файлу `.env` поруч із `docker-compose.yml` (у репозиторій не додається): `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `APP_JWT_SECRET`, `MAIL_*`, `GOOGLE_WEB_CLIENT_ID`, `SILPO_*`. Без `APP_JWT_SECRET` (або з ключем коротшим за 32 байти) backend не стартує. API доступне на `http://localhost:8080`, документація Swagger: `http://localhost:8080/swagger-ui.html`.
+
+Значення за замовчуванням у `docker-compose.yml` (назва бази, користувач, пароль, порти) призначені лише для локальної розробки.
 
 ## Збірка Android
 
