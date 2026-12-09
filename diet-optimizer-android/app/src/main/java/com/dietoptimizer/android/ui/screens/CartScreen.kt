@@ -58,6 +58,8 @@ fun CartScreen(
     onAcceptReplan: () -> Unit = {},
     onDeclineReplan: () -> Unit = {},
     onReopenReplan: () -> Unit = {},
+    /** Червоний банер «Запаси змінилися» → «Перерахувати»: діалог «Перерахувати меню?». */
+    onReplanAfterPantryChange: (String) -> Unit = {},
     /** План понад бюджет за вибором: «Збільшити бюджет до N ₴ і скласти» після «Оновити ціни». */
     onRaiseBudget: (Double) -> Unit = {},
     onSetPurchased: (Long, Boolean) -> Unit = { _, _ -> }
@@ -363,6 +365,36 @@ fun CartScreen(
                             onClick = { onRaiseBudget(budget) }
                         )
                     }
+                }
+            }
+
+            // Запаси змінилися після складання плану: бекенд перерахував кошик (страви ті самі).
+            // Понад бюджет: червоний банер з «Перерахувати»; банер «Оновити ціни» вже містить цю зміну
+            val pantryNotice = plan.warnings.lastOrNull { it.code == "PANTRY_RECALCULATED" }?.message
+            if (pantryNotice != null && refreshWarning.isNullOrBlank() && !isPurchased) {
+                item {
+                    val alarm = overBudget && !plan.acceptedOverBudget
+                    StatusBannerCard(
+                        title = if (alarm) "Запаси змінилися: понад бюджет" else "Запаси змінилися",
+                        subtitle = pantryNotice,
+                        icon = Icons.Rounded.WarningAmber,
+                        backgroundColor = if (alarm) DietColors.ErrorBg else DietColors.WarningBg,
+                        borderColor = if (alarm) DietColors.ErrorBorder else DietColors.WarningBorder,
+                        contentColor = if (alarm) DietColors.ErrorText else DietColors.WarningText,
+                        action = if (alarm && uiState.pendingReplanProposal == null && !isPastWeek) {
+                            {
+                                OutlinedButton(
+                                    onClick = { onReplanAfterPantryChange(pantryNotice) },
+                                    enabled = !uiState.isRefreshingPrices && !uiState.isReplanning,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, DietColors.ErrorText),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text("Перерахувати", color = DietColors.ErrorText, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                }
+                            }
+                        } else null
+                    )
                 }
             }
 

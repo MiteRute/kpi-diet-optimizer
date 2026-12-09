@@ -889,10 +889,13 @@ class DietViewModel(
                     // Видалення купленого плану повертає запаси на бекенді: перечитуємо їх
                     val pantry = repository.getPantry().getOrDefault(_uiState.value.pantry)
                     val deletingActive = _uiState.value.activePlan?.id == planId
+                    val current = _uiState.value.activePlan
                     val newActive = if (deletingActive) {
                         repository.getPlanForWeek(selectedWeek().toString()).getOrNull()
+                    } else if (current?.id != null && current.purchasedAt == null) {
+                        repository.getPlan(current.id).getOrNull() ?: current
                     } else {
-                        _uiState.value.activePlan
+                        current
                     }
                     _uiState.update {
                         it.copy(
@@ -913,6 +916,46 @@ class DietViewModel(
         }
     }
 
+    /**
+     * Бекенд перераховує кошики некуплених тижнів за поточними запасами: після зміни запасів перечитуємо
+     * відкритий план, якщо він не куплений і користувач досі на тому ж тижні.
+     */
+    private suspend fun reloadActivePlanAfterPantryChange() {
+        val plan = _uiState.value.activePlan ?: return
+        if (plan.purchasedAt != null || plan.id == null) return
+        val fresh = repository.getPlan(plan.id).getOrNull() ?: return
+        _uiState.update {
+            if (it.activePlan?.id != fresh.id) it
+            else it.copy(activePlan = WeekLocks.planForSelectedWeek(it.selectedWeekStart, it.activePlan, fresh))
+        }
+    }
+
+    /**
+     * Червоний банер «Запаси змінилися» → «Перерахувати»: той самий діалог «Перерахувати меню?», що й після
+     * «Оновити ціни» (ручні заміни страв скидаються).
+     */
+    fun proposeReplanAfterPantryChange(message: String) {
+        val plan = _uiState.value.activePlan ?: return
+        val planId = plan.id ?: return
+        val total = plan.weekTotalUah()
+        _uiState.update {
+            it.copy(
+                pendingReplanProposal = RefreshPricesResponse(
+                    planId = planId,
+                    previousTotalCostUah = total,
+                    newTotalCostUah = total,
+                    deltaCostUah = 0.0,
+                    maxWeeklyBudgetUah = plan.budgetLimitUah ?: it.profile?.maxWeeklyBudgetUah,
+                    exceedsBudget = true,
+                    usedFallbackSnapshot = false,
+                    warning = message,
+                    replanProposed = true,
+                    replanProposal = "$message. Перерахувати меню тижня в межах бюджету? Ручні заміни страв буде скинуто."
+                )
+            )
+        }
+    }
+
     fun savePantry(items: List<PantryItemRequest>) {
         viewModelScope.launch {
             _uiState.update { it.copy(isSavingPantry = true, errorMessage = null) }
@@ -926,6 +969,7 @@ class DietViewModel(
                             infoMessage = "Домашні запаси оновлено"
                         )
                     }
+                    reloadActivePlanAfterPantryChange()
                 }
                 .onFailure { err ->
                     handleAuthenticatedFailure(err) { msg ->
@@ -945,6 +989,7 @@ class DietViewModel(
                     _uiState.update {
                         it.copy(isSavingPantry = false, pantry = updated, infoMessage = "Запис видалено із запасів")
                     }
+                    reloadActivePlanAfterPantryChange()
                 }
                 .onFailure { err ->
                     handleAuthenticatedFailure(err) { msg ->
@@ -1196,6 +1241,7 @@ class DietViewModel(
                             infoMessage = "Домашні запаси очищено"
                         )
                     }
+                    reloadActivePlanAfterPantryChange()
                 }
                 .onFailure { err ->
                     handleAuthenticatedFailure(err) { msg ->

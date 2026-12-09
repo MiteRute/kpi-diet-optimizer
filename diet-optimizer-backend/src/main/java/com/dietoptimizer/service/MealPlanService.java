@@ -108,6 +108,11 @@ public class MealPlanService {
 
     /** Код відмови: план позначено «Я купив(ла)», меню змінювати не можна. */
     public static final String ERROR_CODE_PLAN_PURCHASED = "PLAN_PURCHASED";
+    /** Код відмови: пізніший куплений тиждень використав залишки цього плану. */
+    public static final String ERROR_CODE_LATER_WEEK_PURCHASED = "LATER_WEEK_PURCHASED";
+    public static final String LATER_WEEK_PURCHASED_MESSAGE = "Спочатку зніміть позначку з наступних тижнів";
+    /** Попередження плану: кошик перераховано за зміненими запасами (було X ₴, стало Y ₴). */
+    public static final String PANTRY_RECALCULATED = "PANTRY_RECALCULATED";
     /** Код відмови: тиждень у минулому або далі ніж на два тижні вперед. */
     public static final String ERROR_CODE_WEEK_OUT_OF_RANGE = "WEEK_OUT_OF_RANGE";
     public static final String PLAN_PURCHASED_MESSAGE = "Зніміть позначку «Я купив(ла)», щоб змінити меню";
@@ -351,9 +356,10 @@ public class MealPlanService {
                 .toList();
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public MealPlanResponse getPlan(Long userId, Long planId) {
         MealPlan plan = getOwnedPlan(userId, planId);
+        syncCartWithPantry(userId, plan);
         return toPlanResponse(plan, null);
     }
 
@@ -361,7 +367,7 @@ public class MealPlanService {
      * План тижня, до якого належить дата: спершу позначений «Я купив(ла)», інакше найновіший.
      * Порожньо, якщо на тиждень плану немає (Android показує «Скласти меню на цю неділю»).
      */
-    @Transactional(readOnly = true)
+    @Transactional
     public Optional<MealPlanResponse> getPlanForWeek(Long userId, LocalDate anyDayOfWeek) {
         LocalDate monday = PlanWeek.mondayOf(anyDayOfWeek);
         List<MealPlan> weekPlans = mealPlanRepository.findByUserIdAndStatusNotOrderByCreatedAtDesc(userId, PlanStatus.INFEASIBLE)
@@ -370,7 +376,10 @@ public class MealPlanService {
                 .toList();
         return weekPlans.stream().filter(p -> p.getPurchasedAt() != null).findFirst()
                 .or(() -> weekPlans.stream().findFirst())
-                .map(p -> toPlanResponse(p, null));
+                .map(p -> {
+                    syncCartWithPantry(userId, p);
+                    return toPlanResponse(p, null);
+                });
     }
 
     @Transactional(readOnly = true)
@@ -383,11 +392,17 @@ public class MealPlanService {
     @Transactional
     public void deletePlan(Long userId, Long planId) {
         MealPlan plan = getOwnedPlan(userId, planId);
-        if (plan.getPurchasedAt() != null) {
+        boolean purchased = plan.getPurchasedAt() != null;
+        if (purchased) {
+            requireNoLaterPurchaseUsingLeftovers(userId, plan);
             // Спершу повертаємо запаси за журналом, щоб видалення плану не лишило списаних грамів
             revertPurchaseKeepingLaterOnes(userId, plan);
         }
         mealPlanRepository.delete(plan);
+        if (purchased) {
+            mealPlanRepository.flush();
+            syncCartsWithPantry(userId);
+        }
     }
 
     @Transactional(readOnly = true)
@@ -602,6 +617,9 @@ public class MealPlanService {
             return refreshPurchasedPrices(plan, profile, refreshResult, offerCatalog);
         }
 
+        // «З запасів»: за поточними запасами (запаси могли змінитися після складання плану)
+        Map<Long, Integer> pantryUse = pantryUseFor(plan.getItems(), null, null, loadPantry(userId, plan.getStartDate()));
+        boolean pantryChanged = false;
         // Спершу лише рахуємо новий підбір, план змінюємо після перевірки бюджету
         Map<ShoppingCartItem, CalculatedCartLine> newLines = new LinkedHashMap<>();
         BigDecimal newTotal = BigDecimal.ZERO;
@@ -610,7 +628,9 @@ public class MealPlanService {
         for (ShoppingCartItem cartItem : plan.getCartItems()) {
             Product product = cartItem.getProduct();
             int needed = cartItem.getTotalNeededG() != null ? cartItem.getTotalNeededG() : 0;
-            int pantryUsed = cartItem.getPantryUsedG() != null ? cartItem.getPantryUsedG() : 0;
+            int storedPantryUsed = cartItem.getPantryUsedG() != null ? cartItem.getPantryUsedG() : 0;
+            int pantryUsed = plan.getItems().isEmpty() ? storedPantryUsed : pantryUse.getOrDefault(product.getId(), 0);
+            pantryChanged |= pantryUsed != storedPantryUsed;
             CalculatedCartLine line = calculateLine(product, needed, pantryUsed, offerCatalog);
             newLines.put(cartItem, line);
             newTotal = newTotal.add(line.totalCostUah());
@@ -655,8 +675,14 @@ public class MealPlanService {
         plan.syncTotalWithCart();
 
         List<PlanWarningDto> warnings = deserializeWarnings(plan.getWarningsJson()).stream()
-                .filter(w -> !"STALE_PRICE".equals(w.code()) && !"BUDGET_EXCEEDED".equals(w.code()))
+                .filter(w -> !"STALE_PRICE".equals(w.code()) && !"BUDGET_EXCEEDED".equals(w.code())
+                        && !PANTRY_RECALCULATED.equals(w.code()))
                 .collect(Collectors.toCollection(ArrayList::new));
+        if (pantryChanged && previousTotal.compareTo(newTotal) != 0) {
+            warnings.add(new PlanWarningDto(PANTRY_RECALCULATED, String.format(
+                    "Запаси змінилися: кошик перераховано (було %s ₴, стало %s ₴)",
+                    previousTotal.setScale(2, RoundingMode.HALF_UP), newTotal), null, null, null));
+        }
 
         List<String> staleNames = new ArrayList<>();
         for (ShoppingCartItem cartItem : plan.getCartItems()) {
@@ -802,11 +828,128 @@ public class MealPlanService {
             applyPurchaseToPantry(userId, plan, now);
             plan.setPurchasedAt(now);
         } else if (!purchased && plan.getPurchasedAt() != null) {
+            requireNoLaterPurchaseUsingLeftovers(userId, plan);
             revertPurchaseKeepingLaterOnes(userId, plan);
             plan.setPurchasedAt(null);
+        } else {
+            return toPlanResponse(plan, null);
         }
         mealPlanRepository.save(plan);
+        // Запаси змінилися: кошики некуплених тижнів (і цього плану, якщо позначку знято) за новими запасами
+        syncCartsWithPantry(userId);
         return toPlanResponse(plan, null);
+    }
+
+    /**
+     * Зняти позначку (або видалити куплений план) не можна, поки пізніша покупка використала залишки цього
+     * плану: інакше куплений тиждень показував би «з запасів» грами, яких уже немає, а його журнал
+     * обрізав би списання до нуля, і наступне зняття позначки не повернуло б ці грами.
+     */
+    private void requireNoLaterPurchaseUsingLeftovers(Long userId, MealPlan plan) {
+        LocalDateTime purchasedAt = plan.getPurchasedAt();
+        if (purchasedAt == null) {
+            return;
+        }
+        Set<Long> leftovers = lastPurchaseProducts(plan.getId(), PantryMovement.PLAN_LEFTOVER);
+        if (leftovers.isEmpty()) {
+            return;
+        }
+        List<Long> blocking = mealPlanRepository.findByUserIdOrderByCreatedAtDesc(userId).stream()
+                .filter(p -> !Objects.equals(p.getId(), plan.getId()))
+                .filter(p -> p.getPurchasedAt() != null && p.getPurchasedAt().isAfter(purchasedAt))
+                .filter(p -> lastPurchaseProducts(p.getId(), PantryMovement.PLAN_USED).stream().anyMatch(leftovers::contains))
+                .map(MealPlan::getId)
+                .toList();
+        if (!blocking.isEmpty()) {
+            log.info("Unmark plan {} refused: later purchases {} used its leftovers", plan.getId(), blocking);
+            throw new ApiException(HttpStatus.CONFLICT, ERROR_CODE_LATER_WEEK_PURCHASED, LATER_WEEK_PURCHASED_MESSAGE,
+                    Map.of("planId", plan.getId(), "laterPlanIds", blocking));
+        }
+    }
+
+    /** Продукти з рухом reason (ненульовим) в останній покупці плану: після останнього PLAN_REVERT. */
+    private Set<Long> lastPurchaseProducts(Long planId, String reason) {
+        List<PantryMovement> movements = pantryMovementRepository.findByPlanIdOrderByIdAsc(planId);
+        int lastRevert = -1;
+        for (int i = 0; i < movements.size(); i++) {
+            if (PantryMovement.PLAN_REVERT.equals(movements.get(i).getReason())) {
+                lastRevert = i;
+            }
+        }
+        Set<Long> products = new HashSet<>();
+        for (int i = lastRevert + 1; i < movements.size(); i++) {
+            PantryMovement m = movements.get(i);
+            if (reason.equals(m.getReason()) && m.getDeltaG() != 0) {
+                products.add(m.getProduct().getId());
+            }
+        }
+        return products;
+    }
+
+    /**
+     * Кошики всіх некуплених планів тижнів, що ще не минули, за поточними запасами (після «Я купив(ла)»,
+     * зняття позначки, видалення купленого плану, ручної зміни чи видалення запасу).
+     */
+    @Transactional
+    public void syncCartsWithPantry(Long userId) {
+        for (MealPlan plan : mealPlanRepository.findByUserIdAndStatusNotOrderByCreatedAtDesc(userId, PlanStatus.INFEASIBLE)) {
+            syncCartWithPantry(userId, plan);
+        }
+    }
+
+    /**
+     * Кошик некупленого плану має відповідати поточним запасам (з урахуванням терміну придатності на день
+     * використання). Страви не змінюються: для продуктів, у яких змінилося «з запасів», заново підбираються
+     * упаковки, решта рядків лишається як є. Якщо змінився підсумок, у план пишеться PANTRY_RECALCULATED
+     * («Запаси змінилися: кошик перераховано (було X ₴, стало Y ₴)»), а понад бюджет: BUDGET_EXCEEDED.
+     *
+     * @return true: кошик змінено й збережено
+     */
+    private boolean syncCartWithPantry(Long userId, MealPlan plan) {
+        if (plan.getPurchasedAt() != null || plan.getStatus() == PlanStatus.INFEASIBLE
+                || plan.getItems() == null || plan.getItems().isEmpty()
+                || plan.getCartItems() == null || plan.getCartItems().isEmpty()
+                || plan.getStartDate() == null
+                || PlanWeek.mondayOf(plan.getStartDate()).plusDays(6).isBefore(LocalDate.now(PlanWeek.PLAN_ZONE))) {
+            return false;
+        }
+        Map<Long, Integer> use = pantryUseFor(plan.getItems(), null, null, loadPantry(userId, plan.getStartDate()));
+        List<ShoppingCartItem> changed = plan.getCartItems().stream()
+                .filter(c -> (c.getPantryUsedG() != null ? c.getPantryUsedG() : 0)
+                        != use.getOrDefault(c.getProduct().getId(), 0))
+                .toList();
+        if (changed.isEmpty()) {
+            return false;
+        }
+        BigDecimal before = plan.cartTotalUah().setScale(2, RoundingMode.HALF_UP);
+        OfferCatalog catalog = loadOffers(changed.stream().map(ShoppingCartItem::getProduct).distinct().toList());
+        for (ShoppingCartItem cartItem : changed) {
+            int needed = cartItem.getTotalNeededG() != null ? cartItem.getTotalNeededG() : 0;
+            applyLine(cartItem, calculateLine(cartItem.getProduct(), needed,
+                    use.getOrDefault(cartItem.getProduct().getId(), 0), catalog), catalog.entities());
+        }
+        plan.syncTotalWithCart();
+        BigDecimal after = plan.cartTotalUah().setScale(2, RoundingMode.HALF_UP);
+        log.info("Pantry changed [plan={}]: cart recalculated for {} products, {} UAH -> {} UAH",
+                plan.getId(), changed.size(), before, after);
+        if (before.compareTo(after) != 0) {
+            List<PlanWarningDto> warnings = deserializeWarnings(plan.getWarningsJson()).stream()
+                    .filter(w -> !PANTRY_RECALCULATED.equals(w.code()))
+                    .filter(w -> plan.isAcceptedOverBudget() || !"BUDGET_EXCEEDED".equals(w.code()))
+                    .collect(Collectors.toCollection(ArrayList::new));
+            warnings.add(new PlanWarningDto(PANTRY_RECALCULATED, String.format(
+                    "Запаси змінилися: кошик перераховано (було %s ₴, стало %s ₴)", before, after), null, null, null));
+            BigDecimal maxBudget = profileRepository.findByUserId(userId)
+                    .map(NutritionProfile::getMaxWeeklyBudgetUah).orElse(null);
+            if (!plan.isAcceptedOverBudget() && maxBudget != null && after.compareTo(maxBudget) > 0) {
+                warnings.add(new PlanWarningDto("BUDGET_EXCEEDED", String.format(
+                        "Вартість кошика (%s ₴) перевищує тижневий бюджет (%s ₴).", after, maxBudget),
+                        null, null, null));
+            }
+            plan.setWarningsJson(serializeWarnings(warnings));
+        }
+        mealPlanRepository.save(plan);
+        return true;
     }
 
     /**
@@ -1065,8 +1208,6 @@ public class MealPlanService {
             PantryStock pantry
     ) {
         Map<Long, Integer> neededByProductId = new LinkedHashMap<>();
-        // Потреба страв у дні, коли запас продукту ще придатний: лише її покриває запас
-        Map<Long, Integer> neededWhilePantryUsable = new HashMap<>();
         Map<Long, Product> productById = new HashMap<>();
 
         for (MealPlanItem item : items) {
@@ -1078,11 +1219,9 @@ public class MealPlanService {
                 productById.put(prod.getId(), prod);
                 int extraG = adj.getOrDefault(prod.getId(), 0);
                 neededByProductId.merge(prod.getId(), ing.getAmountG() + Math.max(0, extraG), Integer::sum);
-                if (pantry.usableOn(prod.getId(), item.getDayOfWeek())) {
-                    neededWhilePantryUsable.merge(prod.getId(), ing.getAmountG() + Math.max(0, extraG), Integer::sum);
-                }
             }
         }
+        Map<Long, Integer> pantryUse = pantryUseFor(items, overrideItemId, overrideRecipe, pantry);
 
         OfferCatalog offerCatalog = loadOffers(productById.values());
         List<CalculatedCartLine> lines = new ArrayList<>();
@@ -1094,8 +1233,7 @@ public class MealPlanService {
         for (Long prodId : sortedProductIds) {
             Product prod = productById.get(prodId);
             int totalNeeded = neededByProductId.get(prodId);
-            int pantryUsed = Math.min(neededWhilePantryUsable.getOrDefault(prodId, 0), pantry.available(prodId));
-            CalculatedCartLine line = calculateLine(prod, totalNeeded, pantryUsed, offerCatalog);
+            CalculatedCartLine line = calculateLine(prod, totalNeeded, pantryUse.getOrDefault(prodId, 0), offerCatalog);
 
             totalCost = totalCost.add(line.totalCostUah());
             totalLeftover += line.leftoverG();
@@ -1107,6 +1245,35 @@ public class MealPlanService {
 
         return new CartCalculation(totalCost.setScale(2, RoundingMode.HALF_UP), totalLeftover, perishableLeftover,
                 lines, offerCatalog.entities());
+    }
+
+    /**
+     * Скільки грамів кожного продукту меню бере з запасів: лише потреба страв у дні, коли запас ще придатний
+     * (термін рахується на день використання), і не більше, ніж є.
+     */
+    private Map<Long, Integer> pantryUseFor(List<MealPlanItem> items, Long overrideItemId, Recipe overrideRecipe,
+                                            PantryStock pantry) {
+        Map<Long, Integer> neededWhilePantryUsable = new HashMap<>();
+        for (MealPlanItem item : items) {
+            boolean isOverridden = overrideItemId != null && overrideItemId.equals(item.getId());
+            Recipe r = isOverridden ? overrideRecipe : item.getRecipe();
+            Map<Long, Integer> adj = isOverridden ? Map.of() : deserializeAdjustments(item.getAdjustmentsJson());
+            for (RecipeIngredient ing : r.getIngredients()) {
+                Long productId = ing.getProduct().getId();
+                if (pantry.usableOn(productId, item.getDayOfWeek())) {
+                    int extraG = adj.getOrDefault(productId, 0);
+                    neededWhilePantryUsable.merge(productId, ing.getAmountG() + Math.max(0, extraG), Integer::sum);
+                }
+            }
+        }
+        Map<Long, Integer> use = new HashMap<>();
+        neededWhilePantryUsable.forEach((productId, needed) -> {
+            int taken = Math.min(needed, pantry.available(productId));
+            if (taken > 0) {
+                use.put(productId, taken);
+            }
+        });
+        return use;
     }
 
     /** Підбір упаковок для дефіциту продукту тим самим складеним критерієм, що й у решателі. */

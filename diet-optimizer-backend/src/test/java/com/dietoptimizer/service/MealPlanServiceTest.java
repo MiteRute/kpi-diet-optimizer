@@ -769,7 +769,8 @@ class MealPlanServiceTest {
     }
 
     @Test
-    @DisplayName("Two weeks: purchase both, unmark week 1 first; week 2 stays as bought, then everything comes back exactly")
+    @DisplayName("Two weeks: week 2 used week 1 leftovers, so week 1 cannot be unmarked or deleted first; "
+            + "after week 2 everything comes back exactly")
     void twoWeeksRevertInForwardOrder() throws InterruptedException {
         twoWeeksPurchaseAndRevert(true);
     }
@@ -793,14 +794,23 @@ class MealPlanServiceTest {
             assertThat(pantryRow(6L)).isEmpty();
 
             if (forward) {
-                // Тиждень 1 першим: тиждень 2 лишається купленим з тими самими грамами й датою
-                mealPlanService.setPurchased(1L, 61L, false);
+                // Тиждень 2 узяв залишки тижня 1 (вівсянка, яйця): зняти позначку з тижня 1 першим не можна
+                for (Runnable attempt : List.<Runnable>of(
+                        () -> mealPlanService.setPurchased(1L, 61L, false),
+                        () -> mealPlanService.deletePlan(1L, 61L))) {
+                    assertThatThrownBy(attempt::run).isInstanceOfSatisfying(ApiException.class, e -> {
+                        assertThat(e.getStatus().value()).isEqualTo(409);
+                        assertThat(e.getCode()).isEqualTo(MealPlanService.ERROR_CODE_LATER_WEEK_PURCHASED);
+                        assertThat(e.getMessage()).isEqualTo("Спочатку зніміть позначку з наступних тижнів");
+                    });
+                }
                 assertThat(pantryRow(14L)).get().satisfies(pi -> {
                     assertThat(pi.getQuantityG()).isEqualTo(180);
                     assertThat(pi.getAddedAt()).isEqualTo(week2Added);
                 });
                 assertThat(pantryRow(6L)).isEmpty();
                 mealPlanService.setPurchased(1L, 62L, false);
+                mealPlanService.setPurchased(1L, 61L, false);
             } else {
                 mealPlanService.setPurchased(1L, 62L, false);
                 assertThat(pantryRow(14L)).get().satisfies(pi -> {
@@ -818,6 +828,69 @@ class MealPlanServiceTest {
             });
             assertThat(journal.stream().mapToInt(PantryMovement::getDeltaG).sum()).isZero();
         }
+    }
+
+    /**
+     * Сценарій користувача: тиждень 07-13 куплено, його залишок ягід (170 г) потрапив у запаси, тиждень 14-20
+     * складено «з запасів 170 г», потім з тижня 07-13 знято «Я купив(ла)». Кошик 14-20 має купити ягоди.
+     */
+    @Test
+    @DisplayName("Unmarking an earlier week recalculates the next unpurchased week's cart: berries no longer from the pantry")
+    void unmarkingEarlierWeekRecalculatesNextCart() {
+        LocalDate monday = PlanWeek.mondayOf(LocalDate.now(PlanWeek.PLAN_ZONE));
+        Product berries = Product.builder().id(50L).name("Ягідна суміш заморожена").packageSizeG(300)
+                .priceUah(new BigDecimal("89.99")).caloriesPer100g(new BigDecimal("45"))
+                .proteinPer100g(BigDecimal.ONE).fatPer100g(BigDecimal.ZERO).carbsPer100g(BigDecimal.TEN)
+                .fiberPer100g(BigDecimal.ONE).shelfLifeCategory(ShelfLifeCategory.LONG).isPerishable(false)
+                .displayUnit("г").unitWeightG(1).priceUpdatedAt(LocalDateTime.now()).build();
+        Recipe smoothie = Recipe.builder().id(9L).name("Смузі").mealType(MealType.BREAKFAST)
+                .prepType(PrepType.FROM_SCRATCH).cookTimeMin(5).portionWeightG(300).ingredients(new ArrayList<>()).build();
+        smoothie.getIngredients().add(RecipeIngredient.builder().id(9L).recipe(smoothie).product(berries).amountG(170).build());
+
+        fakePantryStore(List.of());
+        MealPlan week1 = MealPlan.builder().id(98L).user(user).startDate(monday).status(PlanStatus.FEASIBLE)
+                .cartItems(new ArrayList<>()).build();
+        week1.getCartItems().add(ShoppingCartItem.builder().id(81L).plan(week1).product(berries).packagesToBuy(1)
+                .totalNeededG(130).pantryUsedG(0).leftoverG(170).totalCostUah(new BigDecimal("89.99")).build());
+        MealPlan week2 = MealPlan.builder().id(99L).user(user).startDate(monday.plusWeeks(1))
+                .status(PlanStatus.FEASIBLE).totalCostUah(BigDecimal.ZERO).build();
+        week2.getItems().add(MealPlanItem.builder().id(91L).plan(week2).dayOfWeek(1)
+                .mealType(MealType.BREAKFAST).slotIndex(0).recipe(smoothie).build());
+        week2.getCartItems().add(ShoppingCartItem.builder().id(92L).plan(week2).product(berries).packagesToBuy(0)
+                .totalNeededG(170).pantryUsedG(170).leftoverG(0).totalCostUah(BigDecimal.ZERO).build());
+        when(mealPlanRepository.findByIdAndUserId(98L, 1L)).thenReturn(Optional.of(week1));
+        lenient().when(mealPlanRepository.findByIdAndUserId(99L, 1L)).thenReturn(Optional.of(week2));
+        lenient().when(mealPlanRepository.findByUserIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(week2, week1));
+        lenient().when(mealPlanRepository.findByUserIdAndStatusNotOrderByCreatedAtDesc(1L, PlanStatus.INFEASIBLE))
+                .thenReturn(List.of(week2, week1));
+        lenient().when(profileRepository.findByUserId(1L)).thenReturn(Optional.of(profile));
+
+        mealPlanService.setPurchased(1L, 98L, true);
+        assertThat(pantryRow(50L)).get().extracting(PantryItem::getQuantityG).isEqualTo(170);
+        assertThat(week2.getCartItems().get(0).getPantryUsedG()).isEqualTo(170);
+
+        mealPlanService.setPurchased(1L, 98L, false);
+
+        assertThat(pantryRow(50L)).isEmpty();
+        MealPlanResponse reopened = mealPlanService.getPlan(1L, 99L);
+        assertThat(reopened.shoppingCart()).singleElement().satisfies(line -> {
+            assertThat(line.pantryUsedG()).isZero();
+            assertThat(line.packagesToBuy()).isEqualTo(1);
+            assertThat(line.totalCostUah()).isEqualByComparingTo("89.99");
+        });
+        assertThat(reopened.totalCostUah()).isEqualByComparingTo("89.99");
+        assertThat(reopened.warnings()).filteredOn(w -> MealPlanService.PANTRY_RECALCULATED.equals(w.code()))
+                .singleElement().extracting(w -> w.message())
+                .isEqualTo("Запаси змінилися: кошик перераховано (було 0.00 ₴, стало 89.99 ₴)");
+        // Страви не змінилися
+        assertThat(reopened.items()).hasSize(1);
+
+        // Позначку знову поставлено: ягоди знову «з запасів», кошик тижня 14-20 знову 0 ₴
+        mealPlanService.setPurchased(1L, 98L, true);
+        assertThat(week2.getCartItems().get(0).getPantryUsedG()).isEqualTo(170);
+        assertThat(week2.cartTotalUah()).isEqualByComparingTo("0");
+        // Куплений план не перераховується
+        assertThat(week1.getCartItems().get(0).getTotalCostUah()).isEqualByComparingTo("89.99");
     }
 
     @Test

@@ -370,6 +370,7 @@ internal fun warningTitle(code: String): String = when (code) {
     "VARIETY_EXCEEDED" -> "Перевищено ліміт повторів страви"
     "CALORIES_OUT_OF_RANGE" -> "Калорійність тижня поза межами"
     "CALORIES_DAY_OUT_OF_RANGE" -> "Калорійність дня поза межами"
+    "PANTRY_RECALCULATED" -> "Запаси змінилися"
     else -> "Попередження"
 }
 
@@ -380,7 +381,8 @@ private fun WarningItemCard(
     onOpenWarningDish: (MealPlanItemResponse) -> Unit
 ) {
     // М'які обмеження (ціна, різноманітність): жовті; перевищення бюджету / часу: червоні
-    val isSoft = warning.code == "STALE_PRICE" || warning.code == "VARIETY_RELAXED" || warning.code == "VARIETY_EXCEEDED"
+    val isSoft = warning.code == "STALE_PRICE" || warning.code == "VARIETY_RELAXED" || warning.code == "VARIETY_EXCEEDED" ||
+        warning.code == "PANTRY_RECALCULATED"
     val bg = if (isSoft) DietColors.WarningBg else DietColors.ErrorBg
     val border = if (isSoft) DietColors.WarningBorder else DietColors.ErrorBorder
     val contentColor = if (isSoft) DietColors.WarningText else DietColors.ErrorText
