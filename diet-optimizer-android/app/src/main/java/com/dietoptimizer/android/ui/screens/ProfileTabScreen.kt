@@ -377,11 +377,16 @@ fun ProfileTabScreen(
                         )
                     }
                     Spacer(Modifier.height(10.dp))
+                    val tooLarge = (editingGramsText.toIntOrNull() ?: 0) > MAX_PANTRY_QUANTITY_G
                     OutlinedTextField(
                         value = editingGramsText,
                         onValueChange = { editingGramsText = it.filter { ch -> ch.isDigit() }.take(5) },
                         placeholder = { Text(stdPackHint?.toString() ?: "500") },
                         suffix = { Text("г") },
+                        isError = tooLarge,
+                        supportingText = if (tooLarge) {
+                            { Text("Не більше 10 000 г (мл)") }
+                        } else null,
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         shape = RoundedCornerShape(12.dp),
@@ -390,14 +395,19 @@ fun ProfileTabScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
+                val gramsValid = (editingGramsText.toIntOrNull() ?: 0) <= MAX_PANTRY_QUANTITY_G
+                TextButton(enabled = gramsValid, onClick = {
                     val grams = editingGramsText.toIntOrNull() ?: 0
                     val updatedMap = uiState.pantry.associate { it.productId to it.quantityG }.toMutableMap()
                     if (grams > 0) updatedMap[editProdId] = grams else updatedMap.remove(editProdId)
                     onSavePantry(updatedMap.map { (id, qty) -> PantryItemRequest(id, qty) })
                     editingPantryProductId = null
                 }) {
-                    Text("Зберегти", color = DietColors.PrimaryGreen, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Зберегти",
+                        color = if (gramsValid) DietColors.PrimaryGreen else DietColors.TextSecondary,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             },
             dismissButton = {
@@ -834,3 +844,6 @@ private fun PantryProductPickerDialog(
         }
     }
 }
+
+/** Межа одного запису запасу, як на бекенді (PantryService.MAX_PANTRY_QUANTITY_G). */
+internal const val MAX_PANTRY_QUANTITY_G = 10_000

@@ -38,6 +38,10 @@ public class PantryService {
                 .toList();
     }
 
+    /** Межа одного запису запасу, г (мл): захищає від помилкового вводу на кшталт 59 889 г. */
+    public static final int MAX_PANTRY_QUANTITY_G = 10_000;
+    static final String TOO_LARGE_MESSAGE = "Запас одного продукту не може перевищувати 10 000 г (мл)";
+
     @Transactional
     public List<PantryItemResponse> updatePantry(Long userId, PantryUpdateRequest request) {
         User user = userRepository.findById(userId)
@@ -67,6 +71,14 @@ public class PantryService {
         Map<Long, PantryItem> existingByProductId = new LinkedHashMap<>();
         for (PantryItem item : pantryItemRepository.findByUserIdOrderByProductNameAsc(userId)) {
             existingByProductId.put(item.getProduct().getId(), item);
+        }
+        // Межа 10 000 г діє на нові й змінені значення; давній більший запис без змін не блокує збереження решти
+        for (Map.Entry<Long, Integer> entry : quantityByProductId.entrySet()) {
+            PantryItem existing = existingByProductId.get(entry.getKey());
+            boolean unchanged = existing != null && existing.getQuantityG().equals(entry.getValue());
+            if (entry.getValue() > MAX_PANTRY_QUANTITY_G && !unchanged) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, TOO_LARGE_MESSAGE);
+            }
         }
         List<PantryMovement> movements = new ArrayList<>();
         List<PantryItem> toDelete = new ArrayList<>();
