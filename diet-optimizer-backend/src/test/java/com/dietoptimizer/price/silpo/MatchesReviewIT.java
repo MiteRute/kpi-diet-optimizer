@@ -79,7 +79,7 @@ class MatchesReviewIT {
                 String size = m.packageSizeG() + " г" + (m.weighted() ? " (крок вагового)" : "");
                 String stock = m.candidate().stockReported()
                         ? String.format(Locale.ROOT, m.weighted() ? "%s кг" : "%s", trim(m.candidate().stock())) : "";
-                md.append("| ").append(m.candidate().title()).append(" | ").append(size).append(" | ")
+                md.append("| ").append(noLongDash(m.candidate().title())).append(" | ").append(size).append(" | ")
                         .append(fmt(m.priceUah())).append(" | ").append(fmt(m.pricePerKgUah())).append(" | ")
                         .append(ratio == null ? "" : fmt(ratio)).append(" | ").append(stock).append(" | ")
                         .append(m.oldPriceUah() == null ? "" : fmt(m.oldPriceUah())).append(" |\n");
@@ -93,6 +93,11 @@ class MatchesReviewIT {
         Files.createDirectories(dir);
         Files.writeString(dir.resolve("matches_review_" + label + ".md"), md.toString(), StandardCharsets.UTF_8);
         Files.writeString(dir.resolve("matches_review_" + label + ".tsv"), tsv.toString(), StandardCharsets.UTF_8);
+    }
+
+    /** Назви Сільпо інколи містять довге тире (U+2013, U+2014): у документах проєкту лише дефіс. */
+    private static String noLongDash(String title) {
+        return title.replace((char) 0x2014, '-').replace((char) 0x2013, '-');
     }
 
     private static String trim(double v) {
