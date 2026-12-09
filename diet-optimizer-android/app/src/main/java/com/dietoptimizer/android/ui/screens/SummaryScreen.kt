@@ -28,7 +28,7 @@ import com.dietoptimizer.android.data.remote.PlanStatus
 import com.dietoptimizer.android.data.remote.PlanWarningDto
 import com.dietoptimizer.android.ui.components.*
 import com.dietoptimizer.android.ui.theme.DietColors
-import com.dietoptimizer.android.data.repository.PLAN_PURCHASED_HINT
+import com.dietoptimizer.android.ui.viewmodel.WeekLocks
 import com.dietoptimizer.android.ui.viewmodel.DietUiState
 import kotlin.math.roundToInt
 
@@ -110,7 +110,7 @@ fun SummaryScreen(
             onEditParameters = onEditParameters,
             onOpenWarningDish = onOpenWarningDish,
             // Куплений тиждень не перескладається: кнопка неактивна з підказкою, без діалогу після двох кроків
-            regenerateLockedReason = if (plan.purchasedAt != null) PLAN_PURCHASED_HINT else null
+            regenerateLockedReason = WeekLocks.regenerateLockedReason(uiState.selectedWeekStart, plan)
         )
     }
 }

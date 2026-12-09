@@ -821,8 +821,11 @@ class DietViewModel(
         val week = mondayOf(monday)
         planSwitchJob?.cancel()
         _uiState.update {
+            // План іншого тижня одразу знімається з екрана: поки новий тиждень вантажиться, показується
+            // завантаження, а не меню чи позначка «Я купив(ла)» попереднього тижня
             it.copy(selectedWeekStart = week.toString(), isSwitchingPlan = true, errorMessage = null,
-                lastRefreshPricesResponse = null)
+                lastRefreshPricesResponse = null, pendingReplanProposal = null,
+                activePlan = it.activePlan?.takeIf { p -> WeekLocks.weekOf(p) == week.toString() })
         }
         planSwitchJob = viewModelScope.launch {
             repository.getPlanForWeek(week.toString())
@@ -981,7 +984,7 @@ class DietViewModel(
                     _uiState.update {
                         it.copy(
                             isSwapping = false,
-                            activePlan = updatedPlan,
+                            activePlan = WeekLocks.planForSelectedWeek(it.selectedWeekStart, it.activePlan, updatedPlan),
                             planHistory = history,
                             swapPreview = null,
                             pendingSwapRecipeId = null,
@@ -1009,12 +1012,17 @@ class DietViewModel(
                     val recipes = repository.getRecipes().getOrDefault(_uiState.value.recipes)
                     if (!_uiState.value.isLoggedIn) return@onSuccess
                     _uiState.update { state ->
+                        // Користувач уже перейшов на інший тиждень: оновлюємо лише довідники, план не чіпаємо
+                        if (state.activePlan?.id != resp.planId) {
+                            return@update state.copy(isRefreshingPrices = false, products = products, recipes = recipes)
+                        }
                         state.copy(
                             isRefreshingPrices = false,
                             // Куплений план: «Разом до сплати» і «Підсумок» лишаються сумою покупки,
                             // рядки: з цінами покупки й підказкою сьогоднішньої ціни
-                            activePlan = updatedPlan ?: state.activePlan?.copy(
-                                shoppingCart = resp.shoppingCart
+                            activePlan = WeekLocks.planForSelectedWeek(
+                                state.selectedWeekStart, state.activePlan,
+                                updatedPlan ?: state.activePlan.copy(shoppingCart = resp.shoppingCart)
                             ),
                             products = products,
                             recipes = recipes,
@@ -1047,7 +1055,7 @@ class DietViewModel(
                     _uiState.update {
                         it.copy(
                             isGeneratingPlan = false,
-                            activePlan = plan,
+                            activePlan = WeekLocks.planForSelectedWeek(it.selectedWeekStart, it.activePlan, plan),
                             planHistory = history,
                             infoMessage = "Взято найдешевший тиждень за ${formatPrice(plan.totalCostUah)}, понад бюджет"
                         )
@@ -1110,7 +1118,7 @@ class DietViewModel(
                         } else {
                             state.copy(
                                 isReplanning = false,
-                                activePlan = plan,
+                                activePlan = WeekLocks.planForSelectedWeek(state.selectedWeekStart, state.activePlan, plan),
                                 planHistory = history,
                                 lastRefreshPricesResponse = null,
                                 infoMessage = "Меню перераховано: нова вартість ${formatPrice(plan.totalCostUah)} " +
@@ -1151,7 +1159,7 @@ class DietViewModel(
                     _uiState.update {
                         it.copy(
                             isSettingPurchased = false,
-                            activePlan = plan,
+                            activePlan = WeekLocks.planForSelectedWeek(it.selectedWeekStart, it.activePlan, plan),
                             lastRefreshPricesResponse = null,
                             infoMessage = if (purchased) {
                                 "Кошик позначено як куплений: запаси оновлено, «Оновити ціни» більше не змінює меню й кошик"
