@@ -17,6 +17,8 @@ import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,9 +53,19 @@ fun DishDetailScreen(
     onConfirmSwap: (Long, Long, Long) -> Unit,
     onClearPreview: () -> Unit,
     /** Не null: заміна страви недоступна (куплений план), текст пояснює чому. */
-    swapLockedReason: String? = null
+    swapLockedReason: String? = null,
+    /** Одноразові повідомлення після заміни: показуються тут і більше ніде. */
+    swapDoneEvents: Flow<String> = emptyFlow()
 ) {
     var showSwapSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(swapDoneEvents) {
+        swapDoneEvents.collect { message ->
+            showSwapSheet = false
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(message = message, duration = SnackbarDuration.Short)
+        }
+    }
 
     DisposableEffect(item.id) {
         onDispose { onClearPreview() }

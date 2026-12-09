@@ -425,11 +425,9 @@ fun AppNavHost(viewModel: DietViewModel) {
                             else -> null
                         },
                         onPreviewSwap = viewModel::previewMealSwap,
-                        onConfirmSwap = { planId, id, newRecipeId ->
-                            viewModel.confirmMealSwap(planId, id, newRecipeId) {
-                                navController.popBackStack()
-                            }
-                        },
+                        swapDoneEvents = viewModel.swapDoneEvents,
+                        // Після заміни лишаємося на екрані страви: тут показується «Страву успішно замінено…»
+                        onConfirmSwap = viewModel::confirmMealSwap,
                         onClearPreview = viewModel::clearSwapPreview
                     )
                 } else {

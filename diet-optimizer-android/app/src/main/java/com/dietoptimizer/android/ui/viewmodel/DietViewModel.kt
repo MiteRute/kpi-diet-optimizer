@@ -16,6 +16,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -138,6 +139,8 @@ data class DietUiState(
     /** Сервер відмовив замінити куплений тиждень: діалог «Тиждень позначено як куплений. Замінити план?». */
     val purchasedPlanNotice: String? = null
 )
+
+const val SWAP_DONE_MESSAGE = "Страву успішно замінено, кошик перераховано"
 
 class DietViewModel(
     private val repository: DietRepository
@@ -964,7 +967,11 @@ class DietViewModel(
         }
     }
 
-    fun confirmMealSwap(planId: Long, itemId: Long, newRecipeId: Long, onSwapped: () -> Unit) {
+    /** «Страву успішно замінено…»: одноразова подія для екрана страви, не поле стану (див. [OneShotEvents]). */
+    private val swapDone = OneShotEvents<String>()
+    val swapDoneEvents: SharedFlow<String> = swapDone.events
+
+    fun confirmMealSwap(planId: Long, itemId: Long, newRecipeId: Long) {
         viewModelScope.launch {
             _uiState.update { it.copy(isSwapping = true, errorMessage = null) }
             repository.confirmSwap(planId, itemId, newRecipeId)
@@ -978,11 +985,10 @@ class DietViewModel(
                             planHistory = history,
                             swapPreview = null,
                             pendingSwapRecipeId = null,
-                            lastRefreshPricesResponse = null,
-                            infoMessage = "Страву успішно замінено, кошик перераховано"
+                            lastRefreshPricesResponse = null
                         )
                     }
-                    onSwapped()
+                    swapDone.send(SWAP_DONE_MESSAGE)
                 }
                 .onFailure { err ->
                     handleAuthenticatedFailure(err) { msg ->
