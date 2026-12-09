@@ -72,3 +72,12 @@ ehthumbs.db
 Thumbs.db
 desktop.ini
 $RECYCLE.BIN/
+
+# ==============================================================================
+# Local data, notes and secrets
+# ==============================================================================
+db-backups/
+*.dump
+build/
+.silpo-tokens*.json
+*silpo*token*.json
