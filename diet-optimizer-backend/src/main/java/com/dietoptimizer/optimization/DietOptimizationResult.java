@@ -26,8 +26,21 @@ public record DietOptimizationResult(
         List<PlanWarningDto> warnings,
         InfeasibilityReportDto infeasibilityReport,
         String solverStatus,
-        double solveTimeSec
+        double solveTimeSec,
+        DietOptimizationResult cheapestWeek
 ) {
+    /** Результат без найдешевшого тижня понад бюджет. */
+    public DietOptimizationResult(
+            PlanStatus status, BigDecimal totalCostUah, BigDecimal avgCalories, BigDecimal avgProtein,
+            BigDecimal avgFat, BigDecimal avgCarbs, BigDecimal avgDailyFiberG, BigDecimal avgDailyTefKcal,
+            BigDecimal avgDailyEffectiveKcal, int totalCookTimeMin, List<SelectedMeal> selectedMeals,
+            List<CartLine> cartLines, List<PlanWarningDto> warnings, InfeasibilityReportDto infeasibilityReport,
+            String solverStatus, double solveTimeSec) {
+        this(status, totalCostUah, avgCalories, avgProtein, avgFat, avgCarbs, avgDailyFiberG, avgDailyTefKcal,
+                avgDailyEffectiveKcal, totalCookTimeMin, selectedMeals, cartLines, warnings, infeasibilityReport,
+                solverStatus, solveTimeSec, null);
+    }
+
     /** Конструктор без діагностики CP-SAT (статус і час розв'язку не відомі). */
     public DietOptimizationResult(
             PlanStatus status,
@@ -54,7 +67,27 @@ public record DietOptimizationResult(
     public DietOptimizationResult withSolverDiagnostics(String solverStatus, double solveTimeSec) {
         return new DietOptimizationResult(status, totalCostUah, avgCalories, avgProtein, avgFat, avgCarbs,
                 avgDailyFiberG, avgDailyTefKcal, avgDailyEffectiveKcal, totalCookTimeMin, selectedMeals, cartLines,
-                warnings, infeasibilityReport, solverStatus, solveTimeSec);
+                warnings, infeasibilityReport, solverStatus, solveTimeSec, cheapestWeek);
+    }
+
+    /** Копія з додатковим попередженням. */
+    public DietOptimizationResult withExtraWarning(PlanWarningDto warning) {
+        List<PlanWarningDto> all = new java.util.ArrayList<>(warnings);
+        all.add(warning);
+        return new DietOptimizationResult(status, totalCostUah, avgCalories, avgProtein, avgFat, avgCarbs,
+                avgDailyFiberG, avgDailyTefKcal, avgDailyEffectiveKcal, totalCookTimeMin, selectedMeals, cartLines,
+                all, infeasibilityReport, solverStatus, solveTimeSec, cheapestWeek);
+    }
+
+    /**
+     * Нерозв'язний результат «бюджет замалий» разом із уже знайденим найдешевшим тижнем: його можна взяти
+     * як план із попередженням BUDGET_EXCEEDED, не запускаючи решатель знову.
+     */
+    public DietOptimizationResult withCheapestWeek(DietOptimizationResult week) {
+        return new DietOptimizationResult(status, totalCostUah, avgCalories, avgProtein, avgFat, avgCarbs,
+                avgDailyFiberG, avgDailyTefKcal, avgDailyEffectiveKcal, totalCookTimeMin, selectedMeals, cartLines,
+                warnings, infeasibilityReport != null ? infeasibilityReport.withCheapestWeek(week.totalCostUah()) : null,
+                solverStatus, solveTimeSec, week);
     }
 
     public record SelectedMeal(

@@ -991,6 +991,63 @@ class DietViewModel(
     }
 
     /** «Перерахувати меню?» → «Так»: перераховуємо меню того ж тижня (ручні заміни скидаються). */
+    /** «Бюджет замалий» → «Взяти найдешевший тиждень (X ₴)»: збережений тиждень стає планом із BUDGET_EXCEEDED. */
+    fun acceptCheapestWeek() {
+        val report = _uiState.value.activePlan?.infeasibilityReport ?: return
+        val planId = report.cheapestPlanId ?: return
+        if (_uiState.value.isGeneratingPlan) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isGeneratingPlan = true, errorMessage = null) }
+            repository.acceptCheapest(planId)
+                .onSuccess { plan ->
+                    val history = repository.getPlans().getOrDefault(_uiState.value.planHistory)
+                    if (!_uiState.value.isLoggedIn) return@onSuccess
+                    _uiState.update {
+                        it.copy(
+                            isGeneratingPlan = false,
+                            activePlan = plan,
+                            planHistory = history,
+                            infoMessage = "Взято найдешевший тиждень за ${formatPrice(plan.totalCostUah)}, понад бюджет"
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    if (err is PlanPurchasedException) {
+                        _uiState.update { it.copy(isGeneratingPlan = false, purchasedPlanNotice = err.message) }
+                        return@onFailure
+                    }
+                    handleAuthenticatedFailure(err) { msg ->
+                        _uiState.update { it.copy(isGeneratingPlan = false, errorMessage = msg) }
+                    }
+                }
+        }
+    }
+
+    /** «Збільшити бюджет до N ₴ і скласти»: зберігає профіль з новим бюджетом і складає меню того ж тижня. */
+    fun raiseBudgetAndGenerate(onResult: ((PlanStatus) -> Unit)? = null) {
+        val state = _uiState.value
+        val report = state.activePlan?.infeasibilityReport ?: return
+        val newBudget = report.suggestedBudgetUah?.roundToInt() ?: return
+        val profile = state.profile ?: return
+        if (state.isGeneratingPlan) return
+        val week = parseIsoDateOrNull(state.activePlan.startDate)?.let(::mondayOf)?.toString() ?: generationWeekOrNull()
+        viewModelScope.launch {
+            _uiState.update { it.copy(isGeneratingPlan = true, errorMessage = null, lastRefreshPricesResponse = null) }
+            val request = ProfileDraft.fromResponse(profile).copy(maxWeeklyBudgetUah = newBudget).toRequest()
+            val update = repository.updateProfile(request)
+            if (update.isFailure) {
+                handleAuthenticatedFailure(update.exceptionOrNull() ?: Exception()) { msg ->
+                    _uiState.update { it.copy(isGeneratingPlan = false, errorMessage = msg) }
+                }
+                return@launch
+            }
+            val saved = update.getOrThrow()
+            profileRevision++
+            _uiState.update { it.copy(profile = saved, profileDraft = ProfileDraft.fromResponse(saved)) }
+            requestPlanGeneration(startDate = week) { status -> onResult?.invoke(status) }
+        }
+    }
+
     fun acceptReplan() {
         val proposal = _uiState.value.pendingReplanProposal ?: return
         viewModelScope.launch {

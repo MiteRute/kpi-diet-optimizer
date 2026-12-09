@@ -100,6 +100,15 @@ public class MealPlanController {
         return mealPlanService.refreshCartPrices(principal.getId(), id);
     }
 
+    @PostMapping("/{id}/accept-cheapest")
+    @Operation(summary = "Take the cheapest week found over budget (saved with «Бюджет замалий») as the week's plan")
+    public MealPlanResponse acceptCheapest(
+            @AuthenticationPrincipal UserPrincipal principal,
+            @PathVariable Long id
+    ) {
+        return mealPlanService.acceptCheapest(principal.getId(), id);
+    }
+
     @PostMapping("/{id}/replan")
     @Operation(summary = "Regenerate the plan's week after the user accepted the replan proposal (409 if purchased)")
     public MealPlanResponse replanWeek(

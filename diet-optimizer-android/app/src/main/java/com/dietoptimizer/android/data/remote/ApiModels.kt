@@ -232,8 +232,15 @@ data class InfeasibilityReportDto(
     val userMaxBudgetUah: Double? = null,
     val secondaryFactors: List<String> = emptyList(),
     val suggestions: List<String> = emptyList(),
-    /** true — решатель не встиг знайти план (нерозв'язність не доведена): «Не встигли знайти план». */
-    val timedOut: Boolean = false
+    /** true: решатель не знайшов жодного тижня за відведений час, нерозв'язність не доведена: «Спробувати ще раз». */
+    val timedOut: Boolean = false,
+    /** true: найдешевший знайдений тиждень (без КБЖВ і різноманітності) дорожчий за бюджет: «Бюджет замалий». */
+    val budgetTooSmall: Boolean = false,
+    val cheapestWeekCostUah: Double? = null,
+    /** Мінімум × 1,15, вгору до 100 ₴: «Збільшити бюджет до N ₴ і скласти». */
+    val suggestedBudgetUah: Double? = null,
+    /** Збережений прихований найдешевший тиждень для «Взяти найдешевший тиждень». */
+    val cheapestPlanId: Long? = null
 )
 
 data class MealPlanItemResponse(

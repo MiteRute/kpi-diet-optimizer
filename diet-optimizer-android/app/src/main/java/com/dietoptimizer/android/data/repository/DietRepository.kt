@@ -275,6 +275,10 @@ class DietRepository(
         api.refreshCartPrices(planId)
     }
 
+    suspend fun acceptCheapest(planId: Long): Result<MealPlanResponse> = safeCall {
+        api.acceptCheapest(planId)
+    }
+
     suspend fun replanWeek(planId: Long): Result<MealPlanResponse> = safeCall {
         api.replanWeek(planId)
     }

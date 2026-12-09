@@ -350,6 +350,8 @@ fun AppNavHost(viewModel: DietViewModel) {
                         navController.navigate(Routes.dishDetail(item.id))
                     },
                     onRetryGenerate = { viewModel.generatePlanForSelectedWeek() },
+                    onAcceptCheapest = viewModel::acceptCheapestWeek,
+                    onRaiseBudget = { viewModel.raiseBudgetAndGenerate() },
                     isPastWeek = viewModel.isSelectedWeekPast(),
                     onGoToCurrentWeek = viewModel::goToCurrentWeek
                 )

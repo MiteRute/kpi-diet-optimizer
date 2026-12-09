@@ -57,6 +57,12 @@ public class DietOptimizationSolver {
 
     static final String VARIETY_SUGGESTION =
             "Зменште пріоритет «Різноманітність» або дозвольте більше типів приготування.";
+    /** Пріоритет «Різноманітність» уже мінімальний: зменшувати нічого. */
+    static final String VARIETY_SUGGESTION_AT_MIN = "Дозвольте більше типів приготування.";
+
+    static String varietySuggestion(int priorityVariety) {
+        return priorityVariety <= 1 ? VARIETY_SUGGESTION_AT_MIN : VARIETY_SUGGESTION;
+    }
 
     private static final AtomicBoolean NATIVE_LOADED = new AtomicBoolean(false);
 
@@ -292,7 +298,7 @@ public class DietOptimizationSolver {
                     nutritionByRecipeId, spentSec, baseRepeatLimit);
         }
         List<PlanWarningDto> warnings = usedLimit > baseRepeatLimit
-                ? List.of(varietyRelaxedWarning(baseRepeatLimit, usedLimit))
+                ? List.of(varietyRelaxedWarning(baseRepeatLimit, usedLimit, input.priorityVariety()))
                 : List.of();
 
         SolveContext primary = buildModel(input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts,
@@ -319,7 +325,7 @@ public class DietOptimizationSolver {
     }
 
     /** Попередження про послаблений ліміт повторів (код VARIETY_RELAXED). */
-    private static PlanWarningDto varietyRelaxedWarning(int baseLimit, Integer relaxedLimit) {
+    private static PlanWarningDto varietyRelaxedWarning(int baseLimit, Integer relaxedLimit, int priorityVariety) {
         String detail = relaxedLimit != null
                 ? String.format("тому ліміт послаблено до %d разів на тиждень", relaxedLimit)
                 : "тому деякі страви повторюються частіше";
@@ -327,7 +333,7 @@ public class DietOptimizationSolver {
                 "VARIETY_RELAXED",
                 String.format(
                         "Не вдалося обмежити повтори (не частіше %d разів одна страва на тиждень) разом із бюджетом, лімітом часу та калорійністю, %s. %s",
-                        baseLimit, detail, VARIETY_SUGGESTION),
+                        baseLimit, detail, varietySuggestion(priorityVariety)),
                 null, null, null
         );
     }
@@ -374,7 +380,7 @@ public class DietOptimizationSolver {
                 cheapestStatus, cheapestKop, budgetKop, cheapestSolver.wallTime());
 
         if (cheapestKop != null && cheapestKop <= budgetKop) {
-            PlanWarningDto varietyWarning = varietyRelaxedWarning(baseRepeatLimit, null);
+            PlanWarningDto varietyWarning = varietyRelaxedWarning(baseRepeatLimit, null, input.priorityVariety());
             SolveContext relaxed = buildModel(
                     input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts, nutritionByRecipeId,
                     true, true, true, null
@@ -397,29 +403,59 @@ public class DietOptimizationSolver {
                     .withSolverDiagnostics(cheapestStatus.name() + " (найдешевший тиждень, без ліміту повторів)", total);
         }
 
-        if (cheapestStatus == CpSolverStatus.OPTIMAL || cheapestStatus == CpSolverStatus.INFEASIBLE) {
-            // Доведено: навіть найдешевший тиждень дорожчий за бюджет, або коридор калорій / час нездійсненні
+        if (cheapestKop != null) {
+            // Знайдено найдешевший тиждень (без КБЖВ і різноманітності), але він дорожчий за бюджет: «Бюджет
+            // замалий». Тиждень уже готовий, тож користувач може взяти його з BUDGET_EXCEEDED або підняти бюджет.
+            // OPTIMAL: це доведений мінімум; FEASIBLE: найкращий знайдений за час, мінімум може бути трохи нижчим.
+            InfeasibilityReportDto report = cheapestStatus == CpSolverStatus.OPTIMAL
+                    ? diagnoseInfeasibility(input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts,
+                            nutritionByRecipeId, cheapestKop)
+                    : budgetTooSmallReport(input, kopToUah(cheapestKop));
+            DietOptimizationResult week = extractFeasibleResult(input, slotTypes, cheapest, cheapestSolver,
+                    nutritionByRecipeId, List.of(varietyRelaxedWarning(baseRepeatLimit, null, input.priorityVariety())));
+            week = week.withExtraWarning(budgetExceededWarning(week.totalCostUah(), input.maxWeeklyBudgetUah()));
+            return DietOptimizationResult.infeasible(report)
+                    .withCheapestWeek(week)
+                    .withSolverDiagnostics(cheapestStatus.name() + " (найдешевший тиждень дорожчий за бюджет)", spent);
+        }
+
+        if (cheapestStatus == CpSolverStatus.INFEASIBLE) {
+            // Доведено: коридор калорій / час нездійсненні навіть без бюджету
             InfeasibilityReportDto report = diagnoseInfeasibility(
-                    input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts, nutritionByRecipeId,
-                    cheapestStatus == CpSolverStatus.OPTIMAL ? cheapestKop : null
-            );
+                    input, slotTypes, recipesByMealType, eligibleRecipes, activeProducts, nutritionByRecipeId, null);
             return DietOptimizationResult.infeasible(report)
                     .withSolverDiagnostics(CpSolverStatus.INFEASIBLE.name(), spent);
         }
 
-        // Не встигли: нерозв'язність не доведена
+        // Справді не встигли: жодного тижня не знайдено, нерозв'язність не доведена
         BigDecimal userBudget = input.maxWeeklyBudgetUah().setScale(2, RoundingMode.HALF_UP);
-        String found = cheapestKop == null ? "" : String.format(
-                " Найдешевший знайдений тиждень (без ліміту повторів і без урахування КБЖВ) коштує %s ₴, але це ще не найменша можлива вартість.",
-                kopToUah(cheapestKop));
+        String retryHint = input.priorityVariety() <= 1
+                ? "Якщо повториться, трохи збільште бюджет."
+                : "Якщо повториться, трохи збільште бюджет або зменште пріоритет «Різноманітність».";
         InfeasibilityReportDto timeout = new InfeasibilityReportDto(
-                "Не встигли знайти план за відведений час. Спробуйте ще раз." + found,
+                "Не встигли знайти план за відведений час. Спробуйте ще раз.",
                 null, userBudget, List.of(),
-                List.of("Спробуйте згенерувати план ще раз.",
-                        "Якщо повториться, трохи збільште бюджет або зменште пріоритет «Різноманітність»."),
+                List.of("Спробуйте згенерувати план ще раз.", retryHint),
                 true);
         return DietOptimizationResult.infeasible(timeout)
                 .withSolverDiagnostics(CpSolverStatus.UNKNOWN.name() + " (не встигли)", spent);
+    }
+
+    /** «Бюджет замалий» за найкращим знайденим (не доведеним) найдешевшим тижнем. */
+    static InfeasibilityReportDto budgetTooSmallReport(DietOptimizationInput input, BigDecimal cheapestUah) {
+        BigDecimal userBudget = input.maxWeeklyBudgetUah().setScale(2, RoundingMode.HALF_UP);
+        String reason = String.format(
+                "Бюджет замалий: найдешевший знайдений тиждень (без урахування КБЖВ і різноманітності) коштує %s ₴ при бюджеті %s ₴.",
+                cheapestUah, userBudget);
+        return new InfeasibilityReportDto(reason, cheapestUah, userBudget, List.of(), List.of());
+    }
+
+    /** BUDGET_EXCEEDED для найдешевшого тижня, взятого понад бюджет. */
+    static PlanWarningDto budgetExceededWarning(BigDecimal costUah, BigDecimal budgetUah) {
+        return new PlanWarningDto("BUDGET_EXCEEDED",
+                String.format("Вартість кошика (%s ₴) перевищує тижневий бюджет (%s ₴). Це найдешевший тиждень, без оптимізації КБЖВ і різноманітності.",
+                        costUah.setScale(2, RoundingMode.HALF_UP), budgetUah.setScale(2, RoundingMode.HALF_UP)),
+                null, null, null);
     }
 
     private static long cartCostKop(SolveContext ctx, CpSolver solver) {
@@ -1346,13 +1382,13 @@ public class DietOptimizationSolver {
         // повторів і без урахування КБЖВ, дорожчий за бюджет. Це нижня межа: реальний мінімум ще вищий.
         if (provenMinCostKop != null) {
             BigDecimal minCost = kopToUah(provenMinCostKop);
-            BigDecimal suggestedBudget = minCost.multiply(BigDecimal.valueOf(1.10)).setScale(0, RoundingMode.CEILING);
+            BigDecimal suggestedBudget = InfeasibilityReportDto.suggestedBudget(minCost);
             String primaryReason = String.format(
                     "Тижневого бюджету %s ₴ недостатньо: навіть найдешевший тиждень на %d ккал/день у межах ліміту готування (%d хв/день) коштує %s ₴. Це нижня межа без урахування КБЖВ і ліміту повторів; реальний план дорожчий.",
                     userBudget, input.targetCalories(), input.maxCookTimeMin(), minCost
             );
             suggestions.add(String.format(
-                    "Збільште тижневий бюджет: щонайменше понад %s ₴, рекомендовано ~%s ₴ для балансу КБЖВ і різноманітності.",
+                    "Збільште тижневий бюджет: щонайменше понад %s ₴, рекомендовано %s ₴ для балансу КБЖВ і різноманітності.",
                     minCost, suggestedBudget
             ));
             addContextualSuggestions(input, suggestions);

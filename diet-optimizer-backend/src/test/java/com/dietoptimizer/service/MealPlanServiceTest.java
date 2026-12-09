@@ -5,6 +5,7 @@ import com.dietoptimizer.dto.plan.CartOfferLineResponse;
 import com.dietoptimizer.dto.plan.ShoppingCartItemResponse;
 import com.dietoptimizer.dto.plan.InfeasibilityReportDto;
 import com.dietoptimizer.dto.plan.MealPlanResponse;
+import com.dietoptimizer.dto.plan.PlanWarningDto;
 import com.dietoptimizer.dto.plan.RefreshPricesResponse;
 import com.dietoptimizer.dto.profile.ProfileRequest;
 import com.dietoptimizer.model.*;
@@ -206,6 +207,85 @@ class MealPlanServiceTest {
         verify(mealPlanRepository, never()).save(any());
         verify(mealPlanRepository, never()).deleteAll(any());
         verify(mealPlanRepository, never()).delete(any());
+    }
+
+    @Test
+    @DisplayName("«Бюджет замалий»: the cheapest week is saved hidden (INFEASIBLE) and its id is in the report")
+    void budgetTooSmallSavesCheapestWeekHidden() {
+        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(profileRepository.findByUserId(1L)).thenReturn(Optional.of(profile));
+        when(productRepository.findAllByOrderByIdAsc()).thenReturn(List.of(oats));
+        when(recipeRepository.findAllWithIngredients()).thenReturn(List.of(breakfastRecipe));
+        when(pantryItemRepository.findByUserIdOrderByProductNameAsc(1L)).thenReturn(List.of());
+        MealPlan oldCandidate = MealPlan.builder().id(70L).user(user).startDate(LocalDate.now())
+                .status(PlanStatus.INFEASIBLE).build();
+        when(mealPlanRepository.findByUserIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(oldCandidate));
+
+        List<SelectedMeal> meals = new ArrayList<>();
+        for (int d = 1; d <= 7; d++) {
+            meals.add(new SelectedMeal(d, MealType.BREAKFAST, 0, 1L, Map.of()));
+        }
+        DietOptimizationResult week = new DietOptimizationResult(
+                PlanStatus.FEASIBLE, new BigDecimal("2432.00"), new BigDecimal("2100"), BigDecimal.TEN, BigDecimal.TEN,
+                BigDecimal.TEN, BigDecimal.ONE, BigDecimal.ONE, new BigDecimal("2100"), 70, meals,
+                List.of(new CartLine(14L, 1, 700, 0, 100, new BigDecimal("2432.00"), false, false, ShelfLifeCategory.LONG)),
+                List.of(new PlanWarningDto("BUDGET_EXCEEDED", "понад бюджет", null, null, null)), null);
+        InfeasibilityReportDto report = new InfeasibilityReportDto("Бюджет замалий", new BigDecimal("2432.00"),
+                new BigDecimal("2000.00"), List.of(), List.of());
+        when(solver.solve(any())).thenReturn(DietOptimizationResult.infeasible(report).withCheapestWeek(week));
+        when(mealPlanRepository.save(any(MealPlan.class))).thenAnswer(inv -> {
+            MealPlan p = inv.getArgument(0);
+            p.setId(71L);
+            return p;
+        });
+
+        MealPlanResponse response = mealPlanService.generatePlan(1L, LocalDate.now());
+
+        assertThat(response.status()).isEqualTo(PlanStatus.INFEASIBLE);
+        assertThat(response.id()).isNull();
+        assertThat(response.infeasibilityReport().budgetTooSmall()).isTrue();
+        assertThat(response.infeasibilityReport().cheapestPlanId()).isEqualTo(71L);
+        assertThat(response.infeasibilityReport().cheapestWeekCostUah()).isEqualByComparingTo("2432.00");
+        assertThat(response.infeasibilityReport().suggestedBudgetUah()).isEqualByComparingTo("2800");
+        ArgumentCaptor<MealPlan> saved = ArgumentCaptor.forClass(MealPlan.class);
+        verify(mealPlanRepository).save(saved.capture());
+        assertThat(saved.getValue().getStatus()).isEqualTo(PlanStatus.INFEASIBLE);
+        assertThat(saved.getValue().getItems()).hasSize(7);
+        verify(mealPlanRepository).deleteAll(List.of(oldCandidate));
+    }
+
+    @Test
+    @DisplayName("«Взяти найдешевший тиждень» turns the hidden plan into the week's plan and replaces that week's other plans")
+    void acceptCheapestMakesHiddenPlanTheWeeksPlan() {
+        LocalDate monday = LocalDate.now().with(java.time.DayOfWeek.MONDAY);
+        MealPlan candidate = MealPlan.builder().id(71L).user(user).startDate(monday).status(PlanStatus.INFEASIBLE)
+                .totalCostUah(new BigDecimal("2432.00")).budgetLimitUah(new BigDecimal("2000.00"))
+                .warningsJson("[]").items(new ArrayList<>()).cartItems(new ArrayList<>()).build();
+        candidate.getItems().add(MealPlanItem.builder().plan(candidate).dayOfWeek(1).mealType(MealType.BREAKFAST)
+                .slotIndex(0).recipe(breakfastRecipe).build());
+        MealPlan sameWeek = MealPlan.builder().id(60L).user(user).startDate(monday).status(PlanStatus.FEASIBLE).build();
+        MealPlan otherWeek = MealPlan.builder().id(61L).user(user).startDate(monday.plusWeeks(1))
+                .status(PlanStatus.FEASIBLE).build();
+        when(mealPlanRepository.findByIdAndUserId(71L, 1L)).thenReturn(Optional.of(candidate));
+        when(mealPlanRepository.findByUserIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(candidate, sameWeek, otherWeek));
+        when(mealPlanRepository.save(any(MealPlan.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        MealPlanResponse response = mealPlanService.acceptCheapest(1L, 71L);
+
+        assertThat(candidate.getStatus()).isEqualTo(PlanStatus.FEASIBLE);
+        assertThat(response.status()).isEqualTo(PlanStatus.FEASIBLE);
+        verify(mealPlanRepository).deleteAll(List.of(sameWeek));
+    }
+
+    @Test
+    @DisplayName("«Взяти найдешевший тиждень» for a plan that is no longer hidden answers 409")
+    void acceptCheapestRefusesNormalPlan() {
+        MealPlan plan = MealPlan.builder().id(72L).user(user).startDate(LocalDate.now()).status(PlanStatus.FEASIBLE)
+                .items(new ArrayList<>()).build();
+        when(mealPlanRepository.findByIdAndUserId(72L, 1L)).thenReturn(Optional.of(plan));
+        assertThatThrownBy(() -> mealPlanService.acceptCheapest(1L, 72L))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("Найдешевший тиждень уже недоступний");
     }
 
     @Test

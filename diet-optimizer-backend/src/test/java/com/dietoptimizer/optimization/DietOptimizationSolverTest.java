@@ -1,5 +1,7 @@
 package com.dietoptimizer.optimization;
 
+import com.dietoptimizer.dto.plan.InfeasibilityReportDto;
+
 import com.dietoptimizer.model.enums.MealType;
 import com.dietoptimizer.model.enums.PlanStatus;
 import com.dietoptimizer.model.enums.PrepType;
@@ -410,6 +412,30 @@ class DietOptimizationSolverTest {
         // Доведена нерозв'язність, а не таймаут; оцінка названа нижньою межею
         assertThat(report.timedOut()).isFalse();
         assertThat(report.primaryReason()).contains("нижня межа");
+        // «Бюджет замалий»: знайдений тиждень повертається разом зі звітом, його можна взяти з BUDGET_EXCEEDED
+        assertThat(report.budgetTooSmall()).isTrue();
+        assertThat(result.cheapestWeek()).isNotNull();
+        assertThat(result.cheapestWeek().status()).isEqualTo(PlanStatus.FEASIBLE);
+        assertThat(result.cheapestWeek().selectedMeals()).isNotEmpty();
+        assertThat(result.cheapestWeek().warnings()).extracting(w -> w.code()).contains("BUDGET_EXCEEDED");
+        assertThat(report.cheapestWeekCostUah()).isEqualByComparingTo(result.cheapestWeek().totalCostUah());
+        assertThat(report.suggestedBudgetUah())
+                .isEqualByComparingTo(InfeasibilityReportDto.suggestedBudget(report.cheapestWeekCostUah()));
+    }
+
+    @Test
+    @DisplayName("Suggested budget: minimum × 1.15 rounded up to 100 ₴")
+    void suggestedBudgetRoundsUpToHundred() {
+        assertThat(InfeasibilityReportDto.suggestedBudget(new BigDecimal("2432.00"))).isEqualByComparingTo("2800");
+        assertThat(InfeasibilityReportDto.suggestedBudget(new BigDecimal("2000.00"))).isEqualByComparingTo("2300");
+        assertThat(InfeasibilityReportDto.suggestedBudget(new BigDecimal("1739.13"))).isEqualByComparingTo("2000");
+    }
+
+    @Test
+    @DisplayName("Variety advice is not given when the variety priority is already 1")
+    void varietySuggestionAtMinimumPriority() {
+        assertThat(DietOptimizationSolver.varietySuggestion(1)).doesNotContain("Різноманітність");
+        assertThat(DietOptimizationSolver.varietySuggestion(3)).contains("Зменште пріоритет «Різноманітність»");
     }
 
     @Test

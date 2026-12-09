@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dietoptimizer.android.data.remote.InfeasibilityReportDto
 import com.dietoptimizer.android.data.remote.MealPlanItemResponse
 import com.dietoptimizer.android.data.remote.MealPlanResponse
 import com.dietoptimizer.android.data.remote.PlanStatus
@@ -38,6 +39,8 @@ fun SummaryScreen(
     onEditGenerationParams: () -> Unit,
     onOpenWarningDish: (MealPlanItemResponse) -> Unit,
     onRetryGenerate: () -> Unit = {},
+    onAcceptCheapest: () -> Unit = {},
+    onRaiseBudget: () -> Unit = {},
     isPastWeek: Boolean = false,
     onGoToCurrentWeek: () -> Unit = {}
 ) {
@@ -96,7 +99,9 @@ fun SummaryScreen(
             plan = plan,
             isGenerating = uiState.isGeneratingPlan,
             onEditParameters = onEditParameters,
-            onRetryGenerate = onRetryGenerate
+            onRetryGenerate = onRetryGenerate,
+            onAcceptCheapest = onAcceptCheapest,
+            onRaiseBudget = onRaiseBudget
         )
     } else {
         FeasibleSummaryContent(
@@ -432,15 +437,63 @@ private fun WarningItemCard(
     }
 }
 
+/**
+ * «Бюджет замалий»: взяти вже знайдений найдешевший тиждень (з BUDGET_EXCEEDED) або підняти бюджет
+ * до мінімуму × 1,15 (вгору до 100 ₴) і скласти меню знову.
+ */
+@Composable
+private fun BudgetTooSmallActions(
+    report: InfeasibilityReportDto,
+    isGenerating: Boolean,
+    onAcceptCheapest: () -> Unit,
+    onRaiseBudget: () -> Unit
+) {
+    val cheapest = report.cheapestWeekCostUah ?: return
+    val over = (cheapest - (report.userMaxBudgetUah ?: cheapest)).coerceAtLeast(0.0)
+    Column(modifier = Modifier.fillMaxWidth()) {
+        if (report.cheapestPlanId != null) {
+            PrimaryGreenButton(
+                text = "Взяти найдешевший тиждень (${formatInt(cheapest.roundToInt())} ₴)",
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !isGenerating,
+                onClick = onAcceptCheapest
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "на ${formatInt(over.roundToInt())} ₴ більше бюджету, без оптимізації КБЖВ і різноманітності",
+                style = MaterialTheme.typography.bodySmall,
+                color = DietColors.TextSecondary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(12.dp))
+        }
+        report.suggestedBudgetUah?.let { budget ->
+            OutlinedDietButton(
+                text = "Збільшити бюджет до ${formatInt(budget.roundToInt())} ₴ і скласти",
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !isGenerating,
+                borderColor = DietColors.PrimaryGreen,
+                textColor = DietColors.PrimaryGreen,
+                onClick = onRaiseBudget
+            )
+        }
+    }
+}
+
 @Composable
 private fun InfeasibleSummaryContent(
     plan: MealPlanResponse,
     isGenerating: Boolean,
     onEditParameters: () -> Unit,
-    onRetryGenerate: () -> Unit
+    onRetryGenerate: () -> Unit,
+    onAcceptCheapest: () -> Unit,
+    onRaiseBudget: () -> Unit
 ) {
     val report = plan.infeasibilityReport
-    val timedOut = report?.timedOut == true
+    // «Бюджет замалий» має власні дії; «Спробувати ще раз» лише коли справді забракло часу
+    val budgetTooSmall = report?.budgetTooSmall == true && report.cheapestWeekCostUah != null
+    val timedOut = report?.timedOut == true && !budgetTooSmall
 
     Column(
         modifier = Modifier
@@ -467,7 +520,16 @@ private fun InfeasibleSummaryContent(
         ) {
             // Не встигли (таймаут) — жовтий банер і повтор; доведена нерозв'язність — червоний
             item {
-                if (timedOut) {
+                if (budgetTooSmall) {
+                    StatusBannerCard(
+                        title = "Бюджет замалий",
+                        subtitle = "Навіть найдешевший тиждень дорожчий за бюджет",
+                        icon = Icons.Rounded.WarningAmber,
+                        backgroundColor = DietColors.WarningBg,
+                        borderColor = DietColors.WarningBorder,
+                        contentColor = DietColors.WarningText
+                    )
+                } else if (timedOut) {
                     StatusBannerCard(
                         title = "Не встигли знайти план",
                         subtitle = "Пошук обмежено в часі, план може існувати. Спробуйте ще раз.",
@@ -484,6 +546,16 @@ private fun InfeasibleSummaryContent(
                         backgroundColor = DietColors.ErrorBg,
                         borderColor = DietColors.ErrorBorder,
                         contentColor = DietColors.ErrorText
+                    )
+                }
+            }
+            if (budgetTooSmall && report != null) {
+                item {
+                    BudgetTooSmallActions(
+                        report = report,
+                        isGenerating = isGenerating,
+                        onAcceptCheapest = onAcceptCheapest,
+                        onRaiseBudget = onRaiseBudget
                     )
                 }
             }

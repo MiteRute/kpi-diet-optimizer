@@ -178,6 +178,22 @@ public class MealPlanService {
         DietOptimizationResult result = solver.solve(input);
 
         if (result.status() == PlanStatus.INFEASIBLE) {
+            InfeasibilityReportDto report = result.infeasibilityReport();
+            if (result.cheapestWeek() != null && report != null) {
+                // «Бюджет замалий»: найдешевший тиждень уже знайдено, зберігаємо його прихованим (INFEASIBLE не
+                // показується в списках і видаляється наступною генерацією), щоб «Взяти найдешевший тиждень»
+                // не запускало решатель знову
+                List<MealPlan> staleCandidates = mealPlanRepository.findByUserIdOrderByCreatedAtDesc(userId).stream()
+                        .filter(existing -> existing.getStatus() == PlanStatus.INFEASIBLE)
+                        .toList();
+                if (!staleCandidates.isEmpty()) {
+                    mealPlanRepository.deleteAll(staleCandidates);
+                    mealPlanRepository.flush();
+                }
+                MealPlan candidate = mealPlanRepository.save(buildPlan(user, startDate, profile, result.cheapestWeek(),
+                        PlanStatus.INFEASIBLE, offerCatalog, productById, recipeById));
+                report = report.withCheapestPlanId(candidate.getId());
+            }
             return new MealPlanResponse(
                     null,
                     startDate,
@@ -193,7 +209,7 @@ public class MealPlanService {
                     BigDecimal.ZERO,
                     0,
                     List.of(),
-                    result.infeasibilityReport(),
+                    report,
                     List.of(),
                     List.of(),
                     List.of(),
@@ -214,6 +230,15 @@ public class MealPlanService {
             mealPlanRepository.flush();
         }
 
+        MealPlan saved = mealPlanRepository.save(
+                buildPlan(user, startDate, profile, result, PlanStatus.FEASIBLE, offerCatalog, productById, recipeById));
+        return toPlanResponse(saved, null);
+    }
+
+    /** Сутність плану з результату решателя: страви, кошик і вибрані пропозиції. */
+    private MealPlan buildPlan(User user, LocalDate startDate, NutritionProfile profile, DietOptimizationResult result,
+                               PlanStatus status, OfferCatalog offerCatalog, Map<Long, Product> productById,
+                               Map<Long, Recipe> recipeById) {
         MealPlan plan = MealPlan.builder()
                 .user(user)
                 .startDate(startDate)
@@ -224,7 +249,7 @@ public class MealPlanService {
                 .avgFat(result.avgFat())
                 .avgCarbs(result.avgCarbs())
                 .totalCookTimeMin(result.totalCookTimeMin())
-                .status(PlanStatus.FEASIBLE)
+                .status(status)
                 .warningsJson(serializeWarnings(result.warnings()))
                 .build();
 
@@ -267,7 +292,41 @@ public class MealPlanService {
             plan.getCartItems().add(cartItem);
         }
 
+        return plan;
+    }
+
+    static final String CHEAPEST_GONE_MESSAGE = "Найдешевший тиждень уже недоступний, складіть меню ще раз";
+
+    /**
+     * «Взяти найдешевший тиждень»: прихований план, збережений разом із «Бюджет замалий», стає планом тижня
+     * з попередженням BUDGET_EXCEEDED. Інші плани цього тижня замінюються, як при генерації; куплений тиждень
+     * не замінюється (409 PLAN_PURCHASED).
+     */
+    @Transactional
+    public MealPlanResponse acceptCheapest(Long userId, Long planId) {
+        MealPlan plan = getOwnedPlan(userId, planId);
+        if (plan.getStatus() != PlanStatus.INFEASIBLE || plan.getItems().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, CHEAPEST_GONE_MESSAGE);
+        }
+        List<MealPlan> others = mealPlanRepository.findByUserIdOrderByCreatedAtDesc(userId).stream()
+                .filter(existing -> !Objects.equals(existing.getId(), plan.getId()))
+                .toList();
+        others.stream()
+                .filter(existing -> existing.getPurchasedAt() != null && existing.getStatus() != PlanStatus.INFEASIBLE
+                        && PlanWeek.sameWeek(existing.getStartDate(), plan.getStartDate()))
+                .findFirst()
+                .ifPresent(MealPlanService::requireNotPurchased);
+        List<MealPlan> toReplace = others.stream()
+                .filter(existing -> existing.getStatus() == PlanStatus.INFEASIBLE
+                        || PlanWeek.sameWeek(existing.getStartDate(), plan.getStartDate()))
+                .toList();
+        if (!toReplace.isEmpty()) {
+            mealPlanRepository.deleteAll(toReplace);
+            mealPlanRepository.flush();
+        }
+        plan.setStatus(PlanStatus.FEASIBLE);
         MealPlan saved = mealPlanRepository.save(plan);
+        log.info("User {} took the cheapest week over budget [plan={}, cost={}]", userId, saved.getId(), saved.getTotalCostUah());
         return toPlanResponse(saved, null);
     }
 
