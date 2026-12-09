@@ -638,7 +638,9 @@ private fun CartOfferRow(item: ShoppingCartItemResponse, offer: CartOfferLineRes
         "${formatProductAmount(offer.packageSizeG, item.displayUnit, item.unitWeightG)} × ${offer.packagesToBuy}"
     }
     val uriHandler = LocalUriHandler.current
-    val url = offer.productUrl
+    // Резерв каталогу: не товар Сільпо, тож без посилання й без зеленого «товарного» вигляду
+    val catalog = offer.isCatalogFallback
+    val url = offer.productUrl.takeUnless { catalog }
     // Рядок товару відкриває сторінку товару в Сільпо: звірити товар і ціну
     val clickModifier = if (url != null) {
         Modifier.clickable { runCatching { uriHandler.openUri(url) } }
@@ -655,8 +657,8 @@ private fun CartOfferRow(item: ShoppingCartItemResponse, offer: CartOfferLineRes
                 Text(
                     text = "${offer.title} · $amount",
                     style = MaterialTheme.typography.labelMedium,
-                    color = DietColors.PrimaryGreen,
-                    fontWeight = FontWeight.SemiBold,
+                    color = if (catalog) DietColors.TextSecondary else DietColors.PrimaryGreen,
+                    fontWeight = if (catalog) FontWeight.Normal else FontWeight.SemiBold,
                     lineHeight = 17.sp,
                     modifier = Modifier.weight(1f, fill = false)
                 )
@@ -711,6 +713,13 @@ private fun CartOfferRow(item: ShoppingCartItemResponse, offer: CartOfferLineRes
                     )
                 }
             }
+        }
+        if (catalog) {
+            Text(
+                text = "Орієнтовна ціна (каталог)",
+                style = MaterialTheme.typography.labelSmall,
+                color = DietColors.TextSecondary
+            )
         }
         if (offer.isPriceStale) {
             Spacer(Modifier.height(4.dp))

@@ -1736,13 +1736,14 @@ public class MealPlanService {
                             Boolean.TRUE.equals(l.getIsPriceStale()),
                             Boolean.TRUE.equals(l.getIsWeighted()),
                             l.getOffer() != null ? l.getOffer().productUrl() : null,
-                            null))
+                            null,
+                            l.getOffer() == null))
                     .toList();
         } else if (packages > 0) {
             // Старий план без знімків пропозицій: одна упаковка каталогу
             offers = List.of(new CartOfferLineResponse(null, p.getName(), p.getPackageSizeG(), p.getPriceUah(), null,
                     false, packages, c.getTotalCostUah(), Boolean.TRUE.equals(c.getIsPriceStale()), p.isWeighted(),
-                    null, null));
+                    null, null, true));
         } else {
             offers = List.of();
         }

@@ -288,7 +288,10 @@ data class CartOfferLineResponse(
     /** Сторінка товару Сільпо (https://silpo.ua/product/<slug>); null: резерв каталогу. */
     val productUrl: String? = null,
     /** Лише після «Оновити ціни» купленого плану: сьогоднішня ціна тієї ж пропозиції. */
-    val currentPriceUah: Double? = null
+    val currentPriceUah: Double? = null,
+    /** Орієнтовна ціна каталогу, а не товар Сільпо: сірим, з позначкою, без посилання. */
+    @SerializedName("isCatalogFallback")
+    val isCatalogFallback: Boolean = false
 )
 
 /**

@@ -20,10 +20,17 @@ public record CartOfferLineResponse(
          * Лише в «Оновити ціни» купленого плану: сьогоднішня ціна цієї ж пропозиції (null: пропозиція зникла).
          * {@code unitPriceUah}/{@code totalCostUah} лишаються цінами покупки.
          */
-        BigDecimal currentPriceUah
+        BigDecimal currentPriceUah,
+        /**
+         * Орієнтовна ціна каталогу (у магазині не знайдено відповідного товару), а не пропозиція Сільпо:
+         * Android показує її сірим з позначкою «Орієнтовна ціна (каталог)», без вигляду посилання.
+         * Пропозиції з БД не видаляються (синхронізація лише знімає is_available), тож offer_id = null у
+         * збереженому рядку означає саме резерв каталогу.
+         */
+        boolean isCatalogFallback
 ) {
     public CartOfferLineResponse withCurrentPrice(BigDecimal currentPrice) {
         return new CartOfferLineResponse(offerId, title, packageSizeG, unitPriceUah, oldPriceUah, isPromo,
-                packagesToBuy, totalCostUah, isPriceStale, isWeighted, productUrl, currentPrice);
+                packagesToBuy, totalCostUah, isPriceStale, isWeighted, productUrl, currentPrice, isCatalogFallback);
     }
 }

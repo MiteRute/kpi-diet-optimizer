@@ -1083,6 +1083,7 @@ class MealPlanServiceTest {
         assertThat(line.offers()).hasSize(1);
         assertThat(line.offers().get(0).title()).isEqualTo("Пластівці вівсяні Х 400 г");
         assertThat(line.offers().get(0).packagesToBuy()).isEqualTo(2);
+        assertThat(line.offers().get(0).isCatalogFallback()).isFalse();
         // Меню не змінено, решатель не викликався
         assertThat(plan.getItems()).allMatch(i -> i.getRecipe() == breakfastRecipe);
         assertThat(plan.getCartItems().get(0).getOfferLines()).hasSize(1);
@@ -1121,6 +1122,26 @@ class MealPlanServiceTest {
         assertThat(plan.getTotalCostUah()).isEqualByComparingTo("1900.00");
         assertThat(plan.getWarningsJson()).contains("BUDGET_EXCEEDED");
         verify(solver, never()).solve(any());
+    }
+
+    @Test
+    @DisplayName("No store offer: the line is the catalog price, marked as catalog fallback and without a Silpo link")
+    void catalogFallbackLineIsMarked() {
+        MealPlan plan = oatsPlan();
+        when(mealPlanRepository.findByIdAndUserId(20L, 1L)).thenReturn(Optional.of(plan));
+        when(profileRepository.findByUserId(1L)).thenReturn(Optional.of(profile));
+        when(offerSyncService.syncOffers(any())).thenReturn(new OfferSyncResult(0, false, "ok"));
+        when(productOfferRepository.findByProductIdInAndIsAvailableTrue(any())).thenReturn(List.of());
+
+        RefreshPricesResponse r = mealPlanService.refreshCartPrices(1L, 20L);
+
+        assertThat(r.shoppingCart()).singleElement().satisfies(line -> assertThat(line.offers()).singleElement()
+                .satisfies(o -> {
+                    assertThat(o.isCatalogFallback()).isTrue();
+                    assertThat(o.offerId()).isNull();
+                    assertThat(o.productUrl()).isNull();
+                    assertThat(o.title()).isEqualTo("Вівсяні пластівці");
+                }));
     }
 
     @Test
