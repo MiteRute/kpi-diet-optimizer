@@ -634,6 +634,87 @@ class MealPlanServiceTest {
         assertThat(journal).allSatisfy(m -> assertThat(m.getPlanId()).isEqualTo(55L));
     }
 
+    /**
+     * Два тижні поспіль, як у користувача: тиждень 1 бере 20 г вівсянки з запасів і лишає 180 г, тиждень 2
+     * використовує всі 180 г і лишає 180 г з нової пачки; яйця тиждень 1 лишає 60 г, тиждень 2 з'їдає їх повністю.
+     */
+    private MealPlan[] twoWeeks() {
+        MealPlan week1 = MealPlan.builder().id(61L).user(user).startDate(LocalDate.now()).status(PlanStatus.FEASIBLE)
+                .cartItems(new ArrayList<>()).build();
+        week1.getCartItems().add(ShoppingCartItem.builder().id(11L).plan(week1).product(oats).packagesToBuy(1)
+                .totalNeededG(320).pantryUsedG(20).leftoverG(180).totalCostUah(BigDecimal.TEN).build());
+        week1.getCartItems().add(ShoppingCartItem.builder().id(12L).plan(week1).product(eggs).packagesToBuy(1)
+                .totalNeededG(240).pantryUsedG(0).leftoverG(60).totalCostUah(BigDecimal.TEN).build());
+        MealPlan week2 = MealPlan.builder().id(62L).user(user).startDate(LocalDate.now().plusWeeks(1))
+                .status(PlanStatus.FEASIBLE).cartItems(new ArrayList<>()).build();
+        week2.getCartItems().add(ShoppingCartItem.builder().id(21L).plan(week2).product(oats).packagesToBuy(1)
+                .totalNeededG(480).pantryUsedG(180).leftoverG(180).totalCostUah(BigDecimal.TEN).build());
+        week2.getCartItems().add(ShoppingCartItem.builder().id(22L).plan(week2).product(eggs).packagesToBuy(0)
+                .totalNeededG(60).pantryUsedG(60).leftoverG(0).totalCostUah(BigDecimal.ZERO).build());
+        when(mealPlanRepository.findByIdAndUserId(61L, 1L)).thenReturn(Optional.of(week1));
+        when(mealPlanRepository.findByIdAndUserId(62L, 1L)).thenReturn(Optional.of(week2));
+        lenient().when(mealPlanRepository.findByUserIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(week2, week1));
+        return new MealPlan[]{week1, week2};
+    }
+
+    @Test
+    @DisplayName("Two weeks: purchase both, unmark week 2 then week 1; grams and dates come back exactly")
+    void twoWeeksRevertInReverseOrder() throws InterruptedException {
+        twoWeeksPurchaseAndRevert(false);
+    }
+
+    @Test
+    @DisplayName("Two weeks: purchase both, unmark week 1 first; week 2 stays as bought, then everything comes back exactly")
+    void twoWeeksRevertInForwardOrder() throws InterruptedException {
+        twoWeeksPurchaseAndRevert(true);
+    }
+
+    private void twoWeeksPurchaseAndRevert(boolean forward) throws InterruptedException {
+        {
+            LocalDateTime oatsAdded = LocalDateTime.of(2026, 11, 1, 9, 0);
+            fakePantryStore(List.of(
+                    PantryItem.builder().id(100L).user(user).product(oats).quantityG(20).addedAt(oatsAdded).build()));
+            twoWeeks();
+
+            mealPlanService.setPurchased(1L, 61L, true);
+            LocalDateTime week1Added = pantryRow(14L).orElseThrow().getAddedAt();
+            assertThat(pantryRow(14L).orElseThrow().getQuantityG()).isEqualTo(180);
+            assertThat(pantryRow(6L).orElseThrow().getQuantityG()).isEqualTo(60);
+            Thread.sleep(5);
+            mealPlanService.setPurchased(1L, 62L, true);
+            LocalDateTime week2Added = pantryRow(14L).orElseThrow().getAddedAt();
+            assertThat(week2Added).isAfter(week1Added);
+            assertThat(pantryRow(14L).orElseThrow().getQuantityG()).isEqualTo(180);
+            assertThat(pantryRow(6L)).isEmpty();
+
+            if (forward) {
+                // Тиждень 1 першим: тиждень 2 лишається купленим з тими самими грамами й датою
+                mealPlanService.setPurchased(1L, 61L, false);
+                assertThat(pantryRow(14L)).get().satisfies(pi -> {
+                    assertThat(pi.getQuantityG()).isEqualTo(180);
+                    assertThat(pi.getAddedAt()).isEqualTo(week2Added);
+                });
+                assertThat(pantryRow(6L)).isEmpty();
+                mealPlanService.setPurchased(1L, 62L, false);
+            } else {
+                mealPlanService.setPurchased(1L, 62L, false);
+                assertThat(pantryRow(14L)).get().satisfies(pi -> {
+                    assertThat(pi.getQuantityG()).isEqualTo(180);
+                    assertThat(pi.getAddedAt()).isEqualTo(week1Added);
+                });
+                assertThat(pantryRow(6L).orElseThrow().getQuantityG()).isEqualTo(60);
+                mealPlanService.setPurchased(1L, 61L, false);
+            }
+
+            assertThat(pantryRows).as("order forward=%s", forward).hasSize(1);
+            assertThat(pantryRow(14L)).get().satisfies(pi -> {
+                assertThat(pi.getQuantityG()).isEqualTo(20);
+                assertThat(pi.getAddedAt()).isEqualTo(oatsAdded);
+            });
+            assertThat(journal.stream().mapToInt(PantryMovement::getDeltaG).sum()).isZero();
+        }
+    }
+
     @Test
     @DisplayName("Generation ignores expired pantry: MEDIUM after 14 days and SHORT after 3 days; LONG never expires")
     void generateIgnoresExpiredPantry() {

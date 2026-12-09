@@ -318,7 +318,7 @@ public class MealPlanService {
         MealPlan plan = getOwnedPlan(userId, planId);
         if (plan.getPurchasedAt() != null) {
             // Спершу повертаємо запаси за журналом, щоб видалення плану не лишило списаних грамів
-            revertPurchaseFromPantry(userId, plan);
+            revertPurchaseKeepingLaterOnes(userId, plan);
         }
         mealPlanRepository.delete(plan);
     }
@@ -717,17 +717,46 @@ public class MealPlanService {
     public MealPlanResponse setPurchased(Long userId, Long planId, boolean purchased) {
         MealPlan plan = getOwnedPlan(userId, planId);
         if (purchased && plan.getPurchasedAt() == null) {
-            applyPurchaseToPantry(userId, plan);
-            plan.setPurchasedAt(LocalDateTime.now());
+            LocalDateTime now = LocalDateTime.now();
+            applyPurchaseToPantry(userId, plan, now);
+            plan.setPurchasedAt(now);
         } else if (!purchased && plan.getPurchasedAt() != null) {
-            revertPurchaseFromPantry(userId, plan);
+            revertPurchaseKeepingLaterOnes(userId, plan);
             plan.setPurchasedAt(null);
         }
         mealPlanRepository.save(plan);
         return toPlanResponse(plan, null);
     }
 
-    private void applyPurchaseToPantry(Long userId, MealPlan plan) {
+    /**
+     * Зняття позначки з плану, після якого куплено інші тижні. Журнал працює як стек: пізніші покупки могли
+     * використати залишки цього плану, тож прямий відкат обрізав би грами на нулі й переписав би їхні дати.
+     * Тому пізніші покупки тимчасово відкочуємо (від останньої), відкочуємо план, а потім застосовуємо
+     * пізніші знову з їхнім початковим часом покупки: вони лишаються купленими з тими самими датами.
+     */
+    private void revertPurchaseKeepingLaterOnes(Long userId, MealPlan plan) {
+        LocalDateTime purchasedAt = plan.getPurchasedAt();
+        List<MealPlan> later = purchasedAt == null ? List.of()
+                : mealPlanRepository.findByUserIdOrderByCreatedAtDesc(userId).stream()
+                .filter(p -> !Objects.equals(p.getId(), plan.getId()))
+                .filter(p -> p.getPurchasedAt() != null && p.getPurchasedAt().isAfter(purchasedAt))
+                .sorted(Comparator.comparing(MealPlan::getPurchasedAt))
+                .toList();
+        for (int i = later.size() - 1; i >= 0; i--) {
+            revertPurchaseFromPantry(userId, later.get(i));
+        }
+        revertPurchaseFromPantry(userId, plan);
+        for (MealPlan p : later) {
+            applyPurchaseToPantry(userId, p, p.getPurchasedAt());
+        }
+        if (!later.isEmpty()) {
+            log.info("Unmarked plan {}: re-applied later purchases {}", plan.getId(),
+                    later.stream().map(MealPlan::getId).toList());
+        }
+    }
+
+    /** [at]: час покупки; від нього рахується термін придатності залишків. */
+    private void applyPurchaseToPantry(Long userId, MealPlan plan, LocalDateTime at) {
         User user = plan.getUser() != null
                 ? plan.getUser()
                 : userRepository.findById(userId)
@@ -736,7 +765,7 @@ public class MealPlanService {
         for (PantryItem pi : pantryItemRepository.findByUserIdOrderByProductNameAsc(userId)) {
             pantryByProductId.put(pi.getProduct().getId(), pi);
         }
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = at;
         List<PantryMovement> movements = new ArrayList<>();
 
         for (ShoppingCartItem cartItem : plan.getCartItems()) {
