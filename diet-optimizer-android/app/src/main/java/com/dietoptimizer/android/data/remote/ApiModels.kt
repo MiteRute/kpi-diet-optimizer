@@ -295,6 +295,12 @@ data class CartOfferLineResponse(
  * Рядок кошика: продукт і куплені пропозиції [offers]. [packageSizeG]/[unitPriceUah] null,
  * коли куплено кілька різних пропозицій.
  */
+/**
+ * Залишок менше 20 г (20 мл) у кошику не показується і вважається з'їденим (як на бекенді: такі залишки
+ * не потрапляють у запаси, `MealPlanService.MIN_PANTRY_LEFTOVER_G`).
+ */
+const val MIN_VISIBLE_LEFTOVER_G = 20
+
 data class ShoppingCartItemResponse(
     val id: Long? = null,
     val productId: Long,
@@ -321,6 +327,9 @@ data class ShoppingCartItemResponse(
 ) {
     fun effectiveShelfLife(): ShelfLifeCategory =
         shelfLifeCategory ?: if (isPerishable) ShelfLifeCategory.SHORT else ShelfLifeCategory.LONG
+
+    /** Залишок, який показуємо: менше [MIN_VISIBLE_LEFTOVER_G] вважається з'їденим (0). */
+    fun visibleLeftoverG(): Int = if (leftoverG < MIN_VISIBLE_LEFTOVER_G) 0 else leftoverG
 
     /** Куплені грами: з сервера, або (старі відповіді) упаковки × розмір. */
     fun boughtGrams(): Int = purchasedG

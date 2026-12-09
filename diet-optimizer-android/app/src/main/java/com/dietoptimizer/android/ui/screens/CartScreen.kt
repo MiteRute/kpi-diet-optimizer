@@ -141,20 +141,17 @@ fun CartScreen(
             else -> item.packagesToBuy
         }
     }
-    val perishableItems = cartItems.filter { it.leftoverG > 0 && it.effectiveShelfLife() == ShelfLifeCategory.SHORT }
-    val perishableLeftover = perishableItems.sumOf { it.leftoverG }
+    // Залишки менше 20 г (20 мл) не показуються і рахуються як з'їдене
+    val perishableItems = cartItems.filter { it.visibleLeftoverG() > 0 && it.effectiveShelfLife() == ShelfLifeCategory.SHORT }
+    val perishableLeftover = perishableItems.sumOf { it.visibleLeftoverG() }
     val carryOverItems = cartItems.filter {
-        it.leftoverG > 0 && it.effectiveShelfLife() != ShelfLifeCategory.SHORT
+        it.visibleLeftoverG() > 0 && it.effectiveShelfLife() != ShelfLifeCategory.SHORT
     }
-    val homeLeftover = carryOverItems.sumOf { it.leftoverG }
+    val homeLeftover = carryOverItems.sumOf { it.visibleLeftoverG() }
     val overBudget = plan.weekTotalUah() > budgetLimit
     // Разом до сплати = «Спожите» + «Запас на потім» (MEDIUM/LONG) + «Може зіпсуватися» (SHORT):
     // кожна позиція ділиться за середньою ціною грама купленого на з'їдене за меню і залишок
-    val costSplit = CartCostSplit.of(
-        totalUah = plan.weekTotalUah(),
-        laterUah = carryOverItems.sumOf { it.leftoverCostUah() },
-        spoilUah = perishableItems.sumOf { it.leftoverCostUah() }
-    )
+    val costSplit = CartCostSplit.forCart(plan.weekTotalUah(), cartItems)
     var costDetailsExpanded by rememberSaveable(plan.id) { mutableStateOf(false) }
     val pantryByProductId = uiState.pantry.associate { it.productId to it.quantityG }
 
@@ -605,8 +602,8 @@ private fun CartItemRow(
                 if (item.pantryUsedG > 0) {
                     add("з запасів ${formatProductAmount(item.pantryUsedG, item.displayUnit, item.unitWeightG)}")
                 }
-                if (item.leftoverG > 0) {
-                    add("залишок ${formatProductAmount(item.leftoverG, item.displayUnit, item.unitWeightG)}")
+                if (item.visibleLeftoverG() > 0) {
+                    add("залишок ${formatProductAmount(item.visibleLeftoverG(), item.displayUnit, item.unitWeightG)}")
                 }
             }.joinToString(" · ")
         }
@@ -765,6 +762,21 @@ internal data class CartCostSplit(val totalUah: Double, val consumedUah: Double,
             val spoilKop = Math.round(spoilUah * 100).coerceIn(0, totalKop - laterKop)
             val consumedKop = totalKop - laterKop - spoilKop
             return CartCostSplit(totalKop / 100.0, consumedKop / 100.0, laterKop / 100.0, spoilKop / 100.0)
+        }
+
+        /**
+         * Розклад кошика: «Запас на потім» (MEDIUM/LONG) і «Може зіпсуватися» (SHORT) лише з показаних залишків
+         * (від 20 г); вартість менших залишків іде у «Спожите».
+         */
+        fun forCart(totalUah: Double, items: List<ShoppingCartItemResponse>): CartCostSplit {
+            val withLeftover = items.filter { it.visibleLeftoverG() > 0 }
+            return of(
+                totalUah = totalUah,
+                laterUah = withLeftover.filter { it.effectiveShelfLife() != ShelfLifeCategory.SHORT }
+                    .sumOf { it.leftoverCostUah() },
+                spoilUah = withLeftover.filter { it.effectiveShelfLife() == ShelfLifeCategory.SHORT }
+                    .sumOf { it.leftoverCostUah() }
+            )
         }
     }
 }
