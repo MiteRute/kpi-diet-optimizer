@@ -56,7 +56,12 @@ fun SummaryScreen(
             screenTitle = "Підсумок плану",
             icon = Icons.Rounded.BarChart,
             title = "Підсумку ще немає",
-            subtitle = if (isPastWeek) "На цей минулий тиждень плану немає." else "На цей тиждень меню ще немає.",
+            subtitle = if (isPastWeek) {
+                "На цей минулий тиждень плану немає."
+            } else {
+                "На цей тиждень меню ще немає.\nТут з'являться вартість тижня, час готування, середня калорійність і попередження."
+            },
+            subtitleMinLines = 1,
             buttonText = when {
                 isPastWeek -> "До поточного тижня"
                 uiState.isGeneratingPlan -> "Генерація плану..."

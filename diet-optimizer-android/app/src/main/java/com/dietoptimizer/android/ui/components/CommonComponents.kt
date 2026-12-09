@@ -436,7 +436,9 @@ fun EmptyPlanStateCard(
     /** Звичайний текст під кнопкою: поточні параметри генерації (сам не натискається). */
     paramsText: String? = null,
     /** Текстова кнопка «Змінити параметри» під [paramsText]: редагування профілю з кроку 1. */
-    onEditParams: (() -> Unit)? = null
+    onEditParams: (() -> Unit)? = null,
+    /** Мінімум рядків підзаголовка: 3 вирівнює картки Меню й Кошика; коротший текст може взяти 1. */
+    subtitleMinLines: Int = 3
 ) {
     Column(
         modifier = modifier
@@ -475,7 +477,7 @@ fun EmptyPlanStateCard(
                     text = subtitle,
                     style = MaterialTheme.typography.bodyMedium,
                     textAlign = TextAlign.Center,
-                    minLines = 3
+                    minLines = subtitleMinLines
                 )
                 Spacer(Modifier.height(18.dp))
                 PrimaryGreenButton(
