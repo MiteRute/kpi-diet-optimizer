@@ -32,7 +32,7 @@ public final class PlanChecks {
     private PlanChecks() {
     }
 
-    /** «День 3: 2380 ккал, поза денним коридором від 1840 до 2160 ккал (±8 %)». */
+    /** «День 3: 2380 ккал при цілі 2000. Допустимо 1840-2160 ккал.» */
     public static Optional<PlanWarningDto> dayCalories(int day, double kcal, Integer target) {
         if (target == null || target <= 0) {
             return Optional.empty();
@@ -43,8 +43,8 @@ public final class PlanChecks {
             return Optional.empty();
         }
         return Optional.of(new PlanWarningDto("CALORIES_DAY_OUT_OF_RANGE",
-                String.format("День %d: %d ккал, поза денним коридором від %d до %d ккал (±8 %%).",
-                        day, Math.round(kcal), min, max),
+                String.format("День %d: %d ккал при цілі %d. Допустимо %d-%d ккал.",
+                        day, Math.round(kcal), target, min, max),
                 day, null, null));
     }
 
@@ -84,7 +84,7 @@ public final class PlanChecks {
     }
 
     /**
-     * «Середня калорійність тижня 2240 ккал/день, поза межами від 1940 до 2060 ккал (±3 % від цілі 2000)».
+     * «У середньому 2167 ккал на день при цілі 2100. Допустимо 2037-2163 ккал.»
      * Межі ті самі, що в обмеженні решателя на суму тижня: floor(7·ціль·0.97) і ceil(7·ціль·1.03);
      * порівнюємо суму тижня з допуском {@link #KCAL_CHECK_SLACK_PER_DAY} ккал на день.
      */
@@ -102,8 +102,8 @@ public final class PlanChecks {
         long min = Math.round(minWeekly / (double) DAYS);
         long max = Math.round(maxWeekly / (double) DAYS);
         return Optional.of(new PlanWarningDto("CALORIES_OUT_OF_RANGE",
-                String.format("Середня калорійність тижня %d ккал/день, поза межами від %d до %d ккал (±3 %% від цілі %d).",
-                        Math.round(avgKcal), min, max, target),
+                String.format("У середньому %d ккал на день при цілі %d. Допустимо %d-%d ккал.",
+                        Math.round(avgKcal), target, min, max),
                 null, null, null));
     }
 

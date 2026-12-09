@@ -19,7 +19,7 @@ class PlanChecksTest {
         assertThat(PlanChecks.dayCalories(3, 2160.9, 2000)).isEmpty();
         assertThat(PlanChecks.dayCalories(3, 2162, 2000)).get()
                 .extracting(PlanWarningDto::code, PlanWarningDto::message)
-                .containsExactly("CALORIES_DAY_OUT_OF_RANGE", "День 3: 2162 ккал, поза денним коридором від 1840 до 2160 ккал (±8 %).");
+                .containsExactly("CALORIES_DAY_OUT_OF_RANGE", "День 3: 2162 ккал при цілі 2000. Допустимо 1840-2160 ккал.");
         assertThat(PlanChecks.dayCalories(3, 1838, 2000)).isPresent();
 
         assertThat(PlanChecks.dayCookTime(2, 45, 45)).isEmpty();
@@ -51,7 +51,10 @@ class PlanChecksTest {
 
         assertThat(PlanChecks.weeklyCalories(2164.5, 2100)).get()
                 .extracting(PlanWarningDto::message)
-                .isEqualTo("Середня калорійність тижня 2165 ккал/день, поза межами від 2037 до 2163 ккал (±3 % від цілі 2100).");
+                .isEqualTo("У середньому 2165 ккал на день при цілі 2100. Допустимо 2037-2163 ккал.");
+        assertThat(PlanChecks.weeklyCalories(2167, 2100)).get()
+                .extracting(PlanWarningDto::message)
+                .isEqualTo("У середньому 2167 ккал на день при цілі 2100. Допустимо 2037-2163 ккал.");
         assertThat(PlanChecks.weeklyCalories(2035.5, 2100)).isPresent();
     }
 
