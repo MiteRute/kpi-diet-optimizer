@@ -127,7 +127,7 @@ public class MealPlanService {
     }
 
     /**
-     * @param syncOffers false — не синхронізувати пропозиції (перерахунок після «Оновити ціни»
+     * @param syncOffers false: не синхронізувати пропозиції (перерахунок після «Оновити ціни»
      *                   іде на щойно оновлених пропозиціях)
      */
     private MealPlanResponse doGeneratePlan(Long userId, LocalDate requestedStartDate, boolean syncOffers) {
@@ -509,7 +509,7 @@ public class MealPlanService {
         }
 
         List<PlanWarningDto> previousWarnings = deserializeWarnings(plan.getWarningsJson());
-        // План складено з послабленим лімітом повторів — це лишається правдою й після заміни
+        // План складено з послабленим лімітом повторів: це лишається правдою й після заміни
         previousWarnings.stream().filter(w -> "VARIETY_RELAXED".equals(w.code())).forEach(warnings::add);
         if (profile != null) {
             Map<Long, Integer> repeats = new LinkedHashMap<>();
@@ -576,9 +576,9 @@ public class MealPlanService {
 
     /**
      * «Оновити ціни»: синхронізує пропозиції продуктів кошика й заново підбирає упаковки ({@link OfferSelector})
-     * для тих самих потреб — меню не змінюється. Якщо нова вартість перевищує бюджет, меню <b>не</b>
+     * для тих самих потреб: меню не змінюється. Якщо нова вартість перевищує бюджет, меню <b>не</b>
      * перераховується мовчки: кошик оновлюється, додається BUDGET_EXCEEDED, а у відповіді
-     * {@code replanProposed=true} і текст із цифрами — користувач сам вирішує ({@link #replanWeek}).
+     * {@code replanProposed=true} і текст із цифрами: користувач сам вирішує ({@link #replanWeek}).
      * Для купленого плану ({@code purchased_at}) оновлюються лише ціни, які показуємо, для тих самих
      * збережених упаковок; план, кошик і сума в БД не змінюються.
      */
@@ -706,8 +706,8 @@ public class MealPlanService {
 
     /**
      * «Оновити ціни» для купленого плану: кошик і сума лишаються такими, як куплено («Разом до сплати» і
-     * «Підсумок» = сума покупки); у кожному рядку — сьогоднішня ціна тієї ж пропозиції ({@code currentPriceUah}),
-     * а сьогоднішня сума тих самих упаковок — лише в повідомленні ({@code newTotalCostUah}). Нічого не зберігає.
+     * «Підсумок» = сума покупки); у кожному рядку: сьогоднішня ціна тієї ж пропозиції ({@code currentPriceUah}),
+     * а сьогоднішня сума тих самих упаковок: лише в повідомленні ({@code newTotalCostUah}). Нічого не зберігає.
      */
     private RefreshPricesResponse refreshPurchasedPrices(MealPlan plan, NutritionProfile profile,
                                                          OfferSyncResult refreshResult, OfferCatalog offerCatalog) {
@@ -721,7 +721,7 @@ public class MealPlanService {
             for (CartOfferLineResponse line : bought.offers()) {
                 ProductOffer current = line.offerId() != null ? offerCatalog.entities().get(line.offerId()) : null;
                 BigDecimal todayPrice = current != null ? current.getPriceUah() : null;
-                // Пропозиція зникла або це резерв каталогу — рахуємо за ціною покупки
+                // Пропозиція зникла або це резерв каталогу: рахуємо за ціною покупки
                 todayTotal = todayTotal.add((todayPrice != null ? todayPrice : line.unitPriceUah())
                         .multiply(BigDecimal.valueOf(line.packagesToBuy())));
                 lines.add(line.withCurrentPrice(todayPrice));
@@ -1105,7 +1105,7 @@ public class MealPlanService {
                 selection.costUah(), stale, selection.purchasedG(), selection.picks());
     }
 
-    /** Новий рядок кошика з розрахунку (plan = null — лише для попереднього перегляду). */
+    /** Новий рядок кошика з розрахунку (plan = null: лише для попереднього перегляду). */
     private ShoppingCartItem toCartItem(MealPlan plan, CalculatedCartLine line, Map<Long, ProductOffer> offerEntities) {
         ShoppingCartItem item = ShoppingCartItem.builder()
                 .plan(plan)
@@ -1143,10 +1143,10 @@ public class MealPlanService {
 
     /**
      * Синхронізація пропозицій перед генерацією плану: лише продукти без пропозицій або з пропозиціями,
-     * старшими за {@code offers-max-age-hours}. Загальний ліміт — {@code plan-sync-budget-seconds}; після нього
+     * старшими за {@code offers-max-age-hours}. Загальний ліміт: {@code plan-sync-budget-seconds}; після нього
      * генерація йде на збережених пропозиціях або резерві каталогу (синхронізація дописує результат у фоні).
      */
-    /** Вхід решателя з профілю, каталогу, пропозицій і запасів — однаковий для генерації та експериментів. */
+    /** Вхід решателя з профілю, каталогу, пропозицій і запасів: однаковий для генерації та експериментів. */
     private DietOptimizationInput buildSolverInput(NutritionProfile profile, List<Product> products,
                                                    OfferCatalog offerCatalog, List<Recipe> recipes,
                                                    PantryStock pantry) {
@@ -1309,7 +1309,7 @@ public class MealPlanService {
                 p.isWeighted(), priceProvider.isPriceStale(p), true));
     }
 
-    /** Збережені упаковки рядка кошика; для старих планів без знімків — упаковки каталогу. */
+    /** Збережені упаковки рядка кошика; для старих планів без знімків: упаковки каталогу. */
     private static List<PackageCount> storedOfferLines(ShoppingCartItem item) {
         if (!item.getOfferLines().isEmpty()) {
             return item.getOfferLines().stream()
@@ -1322,7 +1322,7 @@ public class MealPlanService {
                 : List.of();
     }
 
-    /** «1000 г × 2 + 750 г × 1»; без покупки — «не купуємо». */
+    /** «1000 г × 2 + 750 г × 1»; без покупки: «не купуємо». */
     private static String describePackages(List<PackageCount> packages) {
         List<PackageCount> bought = packages.stream().filter(p -> p.count() > 0)
                 .sorted(Comparator.comparingInt(PackageCount::sizeG).reversed()).toList();
@@ -1543,7 +1543,7 @@ public class MealPlanService {
                             null))
                     .toList();
         } else if (packages > 0) {
-            // Старий план без знімків пропозицій — одна упаковка каталогу
+            // Старий план без знімків пропозицій: одна упаковка каталогу
             offers = List.of(new CartOfferLineResponse(null, p.getName(), p.getPackageSizeG(), p.getPriceUah(), null,
                     false, packages, c.getTotalCostUah(), Boolean.TRUE.equals(c.getIsPriceStale()), p.isWeighted(),
                     null, null));
@@ -1551,7 +1551,7 @@ public class MealPlanService {
             offers = List.of();
         }
         int purchasedG = offers.stream().mapToInt(o -> o.packageSizeG() * o.packagesToBuy()).sum();
-        // Старі поля: одна пропозиція — з неї; кілька — null; нічого не куплено — упаковка каталогу
+        // Старі поля: одна пропозиція, з неї; кілька: null; нічого не куплено: упаковка каталогу
         Integer packageSizeG = offers.size() > 1 ? null
                 : offers.size() == 1 ? Integer.valueOf(offers.get(0).packageSizeG()) : p.getPackageSizeG();
         BigDecimal unitPriceUah = offers.size() > 1 ? null

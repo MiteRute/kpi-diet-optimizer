@@ -102,7 +102,7 @@ public record DietOptimizationInput(
     /**
      * Реальна пропозиція магазину для продукту (або синтетична резервна пропозиція каталогу,
      * {@code isCatalogFallback = true}, {@code offerId = null}).
-     * {@code maxPackages} — скільки упаковок є на складі магазину ({@code stock}); null — без обмеження.
+     * {@code maxPackages}: скільки упаковок є на складі магазину ({@code stock}); null: без обмеження.
      */
     public record OfferData(
             Long offerId,

@@ -63,7 +63,7 @@ class AppContainer(context: Context) {
         .addInterceptor(createLoggingInterceptor())
         .connectTimeout(15, TimeUnit.SECONDS)
         // Генерація: синхронізація цін до 10 с + решатель до 28 с (+ діагностика INFEASIBLE);
-        // «Оновити ціни» може ще й перерахувати меню — тому із запасом
+        // «Оновити ціни» може ще й перерахувати меню: тому із запасом
         .readTimeout(90, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
         .build()

@@ -56,9 +56,9 @@ tasks.named('test') {
     }
 }
 
-// Експеримент пріоритетів A–H на реальній БД: gradlew.bat experimentTest -Dexperiment.label=before
+// Експеримент пріоритетів A-H на реальній БД: gradlew.bat experimentTest -Dexperiment.label=before
 tasks.register('experimentTest', Test) {
-    description = 'Runs the priority experiment (A–H) against the real database.'
+    description = 'Runs the priority experiment (A-H) against the real database.'
     group = 'verification'
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath

@@ -125,7 +125,7 @@ fun CartScreen(
     val lastRefresh = uiState.lastRefreshPricesResponse?.takeIf { it.planId == plan.id }
     val refreshWarning = lastRefresh?.warning
     val isPurchased = plan.purchasedAt != null
-    // Упаковки рахуємо по куплених пропозиціях: вагова пропозиція — одна позиція
+    // Упаковки рахуємо по куплених пропозиціях: вагова пропозиція, одна позиція
     val totalPackages = cartItems.sumOf { item ->
         when {
             item.packagesToBuy <= 0 -> 0
@@ -187,7 +187,7 @@ fun CartScreen(
             .background(DietColors.AppBackground)
             .statusBarsPadding()
     ) {
-        // Pinned Header — hide duplicate top refresh button when amber stale-price banner is shown
+        // Pinned Header: hide duplicate top refresh button when amber stale-price banner is shown
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -317,8 +317,8 @@ fun CartScreen(
             // Refresh prices budget warning if triggered
             if (!refreshWarning.isNullOrBlank()) {
                 item {
-                    // Червоний лише коли підсумок справді понад бюджет; інакше (меню перераховано в бюджет) — жовтий
-                    // Куплений план — лише довідка про сьогоднішні ціни, без тривоги про бюджет
+                    // Червоний лише коли підсумок справді понад бюджет; інакше (меню перераховано в бюджет): жовтий
+                    // Куплений план: лише довідка про сьогоднішні ціни, без тривоги про бюджет
                     val alarm = overBudget && lastRefresh?.purchased != true
                     StatusBannerCard(
                         title = when {
@@ -333,7 +333,7 @@ fun CartScreen(
                         contentColor = if (alarm) DietColors.ErrorText else DietColors.WarningText,
                         action = if (alarm && lastRefresh?.replanProposed == true && uiState.pendingReplanProposal == null) {
                             {
-                                // Користувач обрав «Залишити» — можна повернутися до пропозиції
+                                // Користувач обрав «Залишити»: можна повернутися до пропозиції
                                 OutlinedButton(
                                     onClick = onReopenReplan,
                                     enabled = !uiState.isRefreshingPrices && !uiState.isReplanning,
@@ -593,7 +593,7 @@ private fun CartOfferRow(item: ShoppingCartItemResponse, offer: CartOfferLineRes
     }
     val uriHandler = LocalUriHandler.current
     val url = offer.productUrl
-    // Рядок товару відкриває сторінку товару в Сільпо — звірити товар і ціну
+    // Рядок товару відкриває сторінку товару в Сільпо: звірити товар і ціну
     val clickModifier = if (url != null) {
         Modifier.clickable { runCatching { uriHandler.openUri(url) } }
     } else {
@@ -625,7 +625,7 @@ private fun CartOfferRow(item: ShoppingCartItemResponse, offer: CartOfferLineRes
                 }
             }
             Spacer(Modifier.width(10.dp))
-            // Ціна цієї пропозиції; акція — тут же, праворуч від ціни, стара ціна під нею
+            // Ціна цієї пропозиції; акція: тут же, праворуч від ціни, стара ціна під нею
             Column(horizontalAlignment = Alignment.End) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -656,7 +656,7 @@ private fun CartOfferRow(item: ShoppingCartItemResponse, offer: CartOfferLineRes
                         )
                     }
                 }
-                // Куплений план: сьогоднішня ціна тих самих упаковок — лише підказкою
+                // Куплений план: сьогоднішня ціна тих самих упаковок, лише підказкою
                 offer.currentPriceUah?.takeIf { kotlin.math.abs(it - offer.unitPriceUah) >= 0.005 }?.let { today ->
                     Text(
                         text = "сьогодні ${formatPrice(today * offer.packagesToBuy)}",

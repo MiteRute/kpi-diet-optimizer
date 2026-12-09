@@ -22,8 +22,8 @@ public final class PlanWeek {
     }
 
     /**
-     * Початок тижня за замовчуванням: у суботу та неділю — наступний понеділок
-     * (поточний тиждень майже минув), інакше — понеділок поточного тижня.
+     * Початок тижня за замовчуванням: у суботу та неділю, наступний понеділок
+     * (поточний тиждень майже минув), інакше, понеділок поточного тижня.
      */
     public static LocalDate defaultStart(LocalDate today) {
         DayOfWeek dow = today.getDayOfWeek();
@@ -33,7 +33,7 @@ public final class PlanWeek {
         return mondayOf(today);
     }
 
-    /** Понеділок тижня плану: запитана дата нормалізується до понеділка, без дати — правило за замовчуванням. */
+    /** Понеділок тижня плану: запитана дата нормалізується до понеділка, без дати, правило за замовчуванням. */
     public static LocalDate resolveStart(LocalDate requested, LocalDate today) {
         return requested != null ? mondayOf(requested) : defaultStart(today);
     }

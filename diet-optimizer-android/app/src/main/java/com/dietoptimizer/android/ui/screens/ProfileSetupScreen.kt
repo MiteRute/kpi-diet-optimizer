@@ -777,7 +777,7 @@ private fun Step1NutritionContent(
         }
     }
 
-    // Excluded products («Не пропонувати») — «+ Додати продукт» button ON TOP, excluded chips BELOW
+    // Excluded products («Не пропонувати»): «+ Додати продукт» button ON TOP, excluded chips BELOW
     DietCard(modifier = Modifier.fillMaxWidth()) {
         Text(text = "Не пропонувати (алергени та виключення)", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(4.dp))

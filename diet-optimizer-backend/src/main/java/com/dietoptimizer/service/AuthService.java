@@ -66,7 +66,7 @@ public class AuthService {
             return new RegisterResponse(true, existing.getEmail(), dispatch.resendCooldownSeconds(), dispatch.codeSent());
         }
 
-        // Do NOT create a dummy nutrition profile for newly registered users —
+        // Do NOT create a dummy nutrition profile for newly registered users:
         // they will configure their own profile on Step 1 of 2 after email verification.
         User user = User.builder()
                 .email(normalizedEmail)

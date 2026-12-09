@@ -61,7 +61,7 @@ public class MealPlan {
     @Column(name = "budget_limit_uah", precision = 10, scale = 2)
     private BigDecimal budgetLimitUah;
 
-    /** Коли користувач позначив кошик як куплений (null — ще не куплено). */
+    /** Коли користувач позначив кошик як куплений (null: ще не куплено). */
     @Column(name = "purchased_at")
     private LocalDateTime purchasedAt;
 

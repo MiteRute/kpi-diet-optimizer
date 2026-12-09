@@ -179,7 +179,7 @@ fun DishDetailScreen(
                 }
             }
 
-            // 3 equal white stat cards in a row (Порція, Час, Вартість — no truncation)
+            // 3 equal white stat cards in a row (Порція, Час, Вартість: no truncation)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

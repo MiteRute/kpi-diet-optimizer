@@ -103,8 +103,8 @@ public record DietOptimizationResult(
     }
 
     /**
-     * Рядок кошика на продукт. {@code packagesToBuy} — сума упаковок усіх куплених пропозицій,
-     * {@code purchasedG} — сумарно куплені грами, {@code offers} — вибрані пропозиції.
+     * Рядок кошика на продукт. {@code packagesToBuy}: сума упаковок усіх куплених пропозицій,
+     * {@code purchasedG}: сумарно куплені грами, {@code offers}, вибрані пропозиції.
      */
     public record CartLine(
             Long productId,

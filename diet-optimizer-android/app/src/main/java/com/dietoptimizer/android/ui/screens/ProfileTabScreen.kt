@@ -137,7 +137,7 @@ fun ProfileTabScreen(
                         val mealsWord = if (profile.mealsPerDay == 5) "прийомів" else "прийоми"
                         ProfileKeyValue("Прийомів на день", "${profile.mealsPerDay} $mealsWord · до ${profile.maxCookTimeMin} хв/день")
                         ProfileKeyValue("Виключено продуктів", "${profile.excludedProductIds.size}")
-                        // Пріоритети оптимізації (1–5), які сервер враховує у вагах цільової функції
+                        // Пріоритети оптимізації (1-5), які сервер враховує у вагах цільової функції
                         ProfileKeyValue(
                             "Пріоритети",
                             "вартість ${profile.priorityCost} · КБЖВ ${profile.priorityMacros} · " +

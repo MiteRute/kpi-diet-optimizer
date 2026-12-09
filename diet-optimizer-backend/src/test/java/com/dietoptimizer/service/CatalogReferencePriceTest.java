@@ -50,8 +50,8 @@ class CatalogReferencePriceTest {
         when(products.findAllByOrderByIdAsc()).thenReturn(List.of(buckwheat, rice, oil));
         when(offers.findByProductIdInAndIsAvailableTrue(any())).thenReturn(List.of(
                 offer(buckwheat, 1000, "94.99", fresh),
-                offer(buckwheat, 800, "52.00", fresh),   // 65.00 / кг — найдешевша
-                offer(buckwheat, 1000, "30.00", old),    // застаріла — не враховується
+                offer(buckwheat, 800, "52.00", fresh),   // 65.00 / кг: найдешевша
+                offer(buckwheat, 1000, "30.00", old),    // застаріла: не враховується
                 offer(rice, 1000, "20.00", old)));       // лише застаріла -> ціна каталогу
 
         List<ProductResponse> r = new CatalogService(products, mock(RecipeRepository.class), priceProvider, offers)

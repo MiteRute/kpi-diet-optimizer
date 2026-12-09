@@ -117,7 +117,7 @@ public final class PlanChecks {
             for (PlanWarningDto w : planWarnings) {
                 if ("VARIETY_RELAXED".equals(w.code()) && w.message() != null) {
                     Matcher m = RELAXED_LIMIT.matcher(w.message());
-                    // Без числа — план складено взагалі без ліміту повторів
+                    // Без числа: план складено взагалі без ліміту повторів
                     limit = m.find() ? Math.max(limit, Integer.parseInt(m.group(1))) : Integer.MAX_VALUE;
                 }
             }

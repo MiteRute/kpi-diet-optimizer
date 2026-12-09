@@ -61,7 +61,7 @@ class TokenAuthenticator(
                     null
                 }
             } catch (_: Exception) {
-                // Network issue during refresh — do not wipe session prematurely
+                // Network issue during refresh: do not wipe session prematurely
                 null
             }
         }

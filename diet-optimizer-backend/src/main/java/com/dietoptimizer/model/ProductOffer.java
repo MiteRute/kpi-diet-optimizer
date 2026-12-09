@@ -30,7 +30,7 @@ public class ProductOffer {
     @Column(nullable = false)
     private String title;
 
-    /** Вага упаковки, г (для вагового товару — крок продукту). */
+    /** Вага упаковки, г (для вагового товару: крок продукту). */
     @Column(name = "package_size_g", nullable = false)
     private Integer packageSizeG;
 
@@ -60,13 +60,13 @@ public class ProductOffer {
     @Column(name = "slug")
     private String slug;
 
-    /** Залишок у магазині кошика (фасований — штук, ваговий — кг); null — невідомо. */
+    /** Залишок у магазині кошика (фасований: штук, ваговий, кг); null: невідомо. */
     @Column(name = "stock", precision = 12, scale = 3)
     private BigDecimal stock;
 
     /**
-     * Скільки упаковок цієї пропозиції можна купити за залишком: фасований — ⌊stock⌋,
-     * ваговий — ⌊stock·1000 / package_size_g⌋; null — без обмеження (залишок невідомий).
+     * Скільки упаковок цієї пропозиції можна купити за залишком: фасований, ⌊stock⌋,
+     * ваговий: ⌊stock·1000 / package_size_g⌋; null: без обмеження (залишок невідомий).
      */
     public Integer maxPackages() {
         if (stock == null || packageSizeG == null || packageSizeG <= 0) {

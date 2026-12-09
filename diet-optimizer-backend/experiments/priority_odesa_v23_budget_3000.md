@@ -1,4 +1,4 @@
-# Експеримент пріоритетів A–H — odesa_v23_budget_3000
+# Експеримент пріоритетів A-H: odesa_v23_budget_3000
 
 Дата: 2026-12-08T00:50:39. Дані: 38 продуктів, 75 рецептів, 89 пропозицій Сільпо (35 продуктів з пропозиціями, ліміт на продукт: усі збережені). Налаштування: Settings[kcal=2100, minP=90, maxP=120, minF=60, maxF=75, minC=230, maxC=315, budget=3000, cookLimit=45, mealsPerDay=3, prepTypes=[READY_MADE, SEMI_FINISHED, FROM_SCRATCH], excluded=[], pantry={}, source=профіль користувача 1 з БД, бюджет 3000]. Решатель: 8 потоків, ліміт 15 с.
 

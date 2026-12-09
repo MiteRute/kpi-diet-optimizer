@@ -11,15 +11,15 @@ import java.util.*;
  * Підбір упаковок для відомого дефіциту продукту (заміна страви, оновлення цін) за тим самим складеним
  * критерієм, що й решатель (пріоритет «Вартість» нейтральний):
  * <pre>
- *   score = Σ q[o]·price_o                                   — вартість
- *         + Σ l[o]·price_o/size_o·k_shelf                    — залишок за ціною купленої пропозиції
+ *   score = Σ q[o]·price_o: вартість
+ *         + Σ l[o]·price_o/size_o·k_shelf: залишок за ціною купленої пропозиції
  *                                                              (спершу на найдешевшу за грам), SHORT: без
  *                                                              мікрозалишку ≤ 50 г і ≤ 15 % покупки
- *         + 4 ₴·(кількість різних пропозицій − 1)            — додатковий бренд / розмір
+ *         + 4 ₴·(кількість різних пропозицій − 1): додатковий бренд / розмір
  * </pre>
- * Пропозицій у продукту небагато (≤ 5), тому перебираються всі підмножини, а для кожної —
+ * Пропозицій у продукту небагато (≤ 5), тому перебираються всі підмножини, а для кожної:
  * точне динамічне програмування за грамами (мінімальна вартість кожної суми грамів до дефіциту + max розмір).
- * За рівного score — менший залишок, потім менше різних пропозицій.
+ * За рівного score: менший залишок, потім менше різних пропозицій.
  * <p>
  * Залишок на складі ({@link OfferData#maxPackages()}) обмежує кількість упаковок кожної пропозиції, як і в
  * решателі. Меню тут уже зафіксоване, тож якщо разом зі складом дефіцит покрити неможливо, підбір
@@ -55,10 +55,10 @@ public final class OfferSelector {
     }
 
     /**
-     * @param deficitG    скільки грамів треба купити (потреба мінус запаси); 0 — нічого не купуємо
+     * @param deficitG    скільки грамів треба купити (потреба мінус запаси); 0: нічого не купуємо
      * @param offers      доступні пропозиції продукту (або одна резервна пропозиція каталогу)
      * @param shelfLife   категорія зберігання (частка залишку, що пропаде)
-     * @param displayUnit одиниця відображення («шт» — мікрозалишки не поглинаються)
+     * @param displayUnit одиниця відображення («шт»: мікрозалишки не поглинаються)
      */
     public static Selection selectCheapest(int deficitG, List<OfferData> offers, ShelfLifeCategory shelfLife,
                                            String displayUnit) {
@@ -76,14 +76,14 @@ public final class OfferSelector {
 
         Candidate best = selectWithin(deficitG, usable, shelfLife, displayUnit);
         if (best == null) {
-            // Разом на складі менше, ніж потрібно зафіксованому меню, — купуємо понад залишок
+            // Разом на складі менше, ніж потрібно зафіксованому меню, купуємо понад залишок
             best = selectWithin(deficitG, usable.stream().map(OfferData::withoutStockLimit).toList(),
                     shelfLife, displayUnit);
         }
         return best.toSelection();
     }
 
-    /** Найкращий підбір з урахуванням залишків; null — залишків не вистачає на дефіцит. */
+    /** Найкращий підбір з урахуванням залишків; null: залишків не вистачає на дефіцит. */
     private static Candidate selectWithin(int deficitG, List<OfferData> usable, ShelfLifeCategory shelfLife,
                                           String displayUnit) {
         int maxSize = usable.stream().mapToInt(OfferData::packageSizeG).max().orElseThrow();
@@ -102,7 +102,7 @@ public final class OfferSelector {
                 continue;
             }
             // Мінімальна вартість (коп.) кожної точної суми грамів: пропозиції додаються по черзі,
-            // count[o][g] — скільки упаковок пропозиції o у найкращому наборі на g грамів
+            // count[o][g]: скільки упаковок пропозиції o у найкращому наборі на g грамів
             long[] cost = new long[limitG + 1];
             Arrays.fill(cost, Long.MAX_VALUE);
             cost[0] = 0L;

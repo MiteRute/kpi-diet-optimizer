@@ -4,12 +4,12 @@ import java.math.BigDecimal;
 import java.util.List;
 
 /**
- * Результат «Оновити ціни». {@code packageChanges} — зміни підбору упаковок («Гречка: 1000 г × 2 → 850 г × 2»).
+ * Результат «Оновити ціни». {@code packageChanges}: зміни підбору упаковок («Гречка: 1000 г × 2 → 850 г × 2»).
  * <p>Меню тут ніколи не перераховується мовчки: якщо нова вартість перевищила бюджет, кошик оновлюється
  * з попередженням BUDGET_EXCEEDED, а {@code replanProposed = true} і {@code replanProposal} (з цифрами) пропонують
- * користувачу перерахувати меню — це робить окремий запит {@code POST /api/plans/{id}/replan}.
- * <p>{@code purchased = true} — кошик позначено як куплений: збережені суми не змінено, {@code shoppingCart} і
- * {@code newTotalCostUah} — поточні ціни тих самих упаковок (лише для показу), перерахунок не пропонується.
+ * користувачу перерахувати меню: це робить окремий запит {@code POST /api/plans/{id}/replan}.
+ * <p>{@code purchased = true}: кошик позначено як куплений: збережені суми не змінено, {@code shoppingCart} і
+ * {@code newTotalCostUah}: поточні ціни тих самих упаковок (лише для показу), перерахунок не пропонується.
  */
 public record RefreshPricesResponse(
         Long planId,

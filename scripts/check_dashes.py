@@ -1,12 +1,15 @@
-"""Перевіряє, що в рядках Android-застосунку та повідомленнях бекенду немає довгих тире (U+2014, U+2013).
+"""Перевіряє, що в проєкті немає довгих тире (U+2014, U+2013): ні в рядках застосунку, ні в коментарях, ні в документації.
 
-Сканує рядкові літерали (не коментарі) у:
-  - diet-optimizer-android/app/src/main/**/*.kt
-  - diet-optimizer-android/app/src/main/res/**/*.xml
-  - diet-optimizer-backend/src/main/java/**/*.java
-  - diet-optimizer-backend/src/main/resources/**/*.properties, *.yml
+Сканує файли проєкту з розширеннями:
+  - код: .kt, .kts, .java, .gradle, .py (рядки й коментарі);
+  - документація: .md;
+  - конфігурація й дані: .yml, .yaml, .xml, .properties, .sql.
 
-Виняток: підказка «Від ~2800 ₴ …» (її приберуть окремо).
+Пропускає `local.properties` і `.env` (не відкриває їх), каталоги збірки, IDE, `db-backups/`, `Claude outputs/` і вже застосовані міграції Flyway
+(`V1`-`V24`): Flyway рахує контрольну суму разом із коментарями, тож зміна старої міграції зламала б
+перевірку під час старту. Нові міграції перевіряються.
+
+Діапазони пишуться через дефіс (90-120 г, A-H), решта через кому, двокрапку або крапку.
 
 Запуск:  python scripts/check_dashes.py   (код виходу 1, якщо знайдено тире)
 """
@@ -17,85 +20,46 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-DASHES = ("—", "–")
-ALLOWED_SUBSTRINGS = ("Від ~2800",)
+DASHES = (chr(0x2014), chr(0x2013))
+EXTENSIONS = {".kt", ".kts", ".java", ".gradle", ".py", ".md", ".yml", ".yaml", ".xml", ".properties", ".sql"}
+SKIP_DIRS = {".git", ".gradle", ".idea", "build", "node_modules", "db-backups", "Claude outputs"}
+# Локальні файли з секретами не відкриваються взагалі
+SKIP_FILES = {"local.properties", ".env", ".silpo-tokens.json"}
+# Остання міграція, вже застосована до робочої БД: її текст змінювати не можна
+LAST_APPLIED_MIGRATION = 24
+MIGRATION = re.compile(r"^V(\d+)__.*\.sql$")
 
 
-def string_literals(source: str):
-    """Повертає (номер рядка, текст) для рядкових літералів Kotlin/Java, пропускаючи коментарі."""
-    i, n, line = 0, len(source), 1
-    while i < n:
-        ch = source[i]
-        if ch == "\n":
-            line += 1
-            i += 1
-        elif source.startswith("//", i):
-            j = source.find("\n", i)
-            i = n if j < 0 else j
-        elif source.startswith("/*", i):
-            j = source.find("*/", i + 2)
-            j = n if j < 0 else j + 2
-            line += source.count("\n", i, j)
-            i = j
-        elif source.startswith('"""', i):
-            j = source.find('"""', i + 3)
-            j = n if j < 0 else j + 3
-            yield line, source[i + 3:j - 3]
-            line += source.count("\n", i, j)
-            i = j
-        elif ch == '"':
-            j = i + 1
-            while j < n and source[j] != '"' and source[j] != "\n":
-                j += 2 if source[j] == "\\" else 1
-            yield line, source[i + 1:j]
-            i = j + 1
-        elif ch == "'":
-            # символьний літерал: '—' теж рахується рядком
-            m = re.match(r"'(\\.|[^'\\\n])'", source[i:])
-            if m:
-                yield line, m.group(1)
-                i += m.end()
-            else:
-                i += 1
-        else:
-            i += 1
+def is_frozen_migration(path: pathlib.Path) -> bool:
+    m = MIGRATION.match(path.name)
+    return bool(m) and "migration" in path.parts and int(m.group(1)) <= LAST_APPLIED_MIGRATION
 
 
-def check_code(path: pathlib.Path):
-    for line, text in string_literals(path.read_text(encoding="utf-8")):
-        if any(d in text for d in DASHES) and not any(a in text for a in ALLOWED_SUBSTRINGS):
-            yield line, text
-
-
-def check_plain(path: pathlib.Path):
-    for number, text in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-        stripped = text.strip()
-        if stripped.startswith(("#", "<!--")):
+def files():
+    for path in sorted(ROOT.rglob("*")):
+        rel = path.relative_to(ROOT)
+        if any(part in SKIP_DIRS for part in rel.parts) or path.name in SKIP_FILES:
             continue
-        if any(d in text for d in DASHES) and not any(a in text for a in ALLOWED_SUBSTRINGS):
-            yield number, stripped
+        if path.is_file() and path.suffix in EXTENSIONS and not is_frozen_migration(path):
+            yield path
 
 
 def main() -> int:
-    targets = [
-        (ROOT / "diet-optimizer-android/app/src/main", "*.kt", check_code),
-        (ROOT / "diet-optimizer-android/app/src/main/res", "*.xml", check_plain),
-        (ROOT / "diet-optimizer-backend/src/main/java", "*.java", check_code),
-        (ROOT / "diet-optimizer-backend/src/main/resources", "*.properties", check_plain),
-        (ROOT / "diet-optimizer-backend/src/main/resources", "*.yml", check_plain),
-    ]
     found = 0
-    for base, pattern, check in targets:
-        if not base.exists():
+    for path in files():
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
             continue
-        for path in sorted(base.rglob(pattern)):
-            for line, text in check(path):
+        for number, line in enumerate(text.splitlines(), start=1):
+            if any(d in line for d in DASHES):
                 found += 1
-                print(f"{path.relative_to(ROOT).as_posix()}:{line}: {text}")
+                print(f"{path.relative_to(ROOT).as_posix()}:{number}: {line.strip()}")
     if found:
         print(f"\nЗнайдено рядків із довгим тире: {found}")
         return 1
-    print("Довгих тире в рядках Android і повідомленнях бекенду немає (крім підказки «Від ~2800 ₴ …»).")
+    print("Довгих тире немає (код, коментарі, документація, конфігурація; застосовані міграції V1-V%d не перевіряються)."
+          % LAST_APPLIED_MIGRATION)
     return 0
 
 

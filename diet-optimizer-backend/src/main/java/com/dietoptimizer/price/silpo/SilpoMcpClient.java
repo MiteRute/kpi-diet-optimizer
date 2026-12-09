@@ -186,7 +186,7 @@ public class SilpoMcpClient {
 
                 JsonNode branchNode = findNestedNode(cartDetails, "branchId", "branch_id");
                 if (branchNode == null) {
-                    // Реальна відповідь: {"cart": {"shipments": [{"branchId": ...}]}} — магазин кошика в shipments
+                    // Реальна відповідь: {"cart": {"shipments": [{"branchId": ...}]}}, магазин кошика в shipments
                     branchNode = findShipmentBranchId(cartDetails);
                 }
                 if (branchNode == null && cartDetails.has("branch")) {

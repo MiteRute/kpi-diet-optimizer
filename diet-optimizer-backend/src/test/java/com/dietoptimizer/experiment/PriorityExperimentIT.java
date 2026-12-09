@@ -28,7 +28,7 @@ import java.time.LocalDateTime;
 import java.util.*;
 
 /**
- * Експеримент «A–H»: 9 профілів, що відрізняються лише пріоритетами (Вартість / КБЖВ / Час / Різноманітність),
+ * Експеримент «A-H»: 9 профілів, що відрізняються лише пріоритетами (Вартість / КБЖВ / Час / Різноманітність),
  * на реальному каталозі з БД. Запуск (потрібна БД з даними застосунку):
  * <pre>
  *   gradlew.bat experimentTest -Dexperiment.label=before
@@ -51,7 +51,7 @@ class PriorityExperimentIT {
     private record Profile(String code, int cost, int macros, int time, int variety) {}
 
     /**
-     * Налаштування профілю, крім пріоритетів. За замовчуванням — спільні для A–H; з -Dexperiment.userId=N —
+     * Налаштування профілю, крім пріоритетів. За замовчуванням: спільні для A-H; з -Dexperiment.userId=N:
      * реальний профіль харчування, запаси й виключення користувача з БД (як у MealPlanService.buildSolverInput).
      */
     private record Settings(int kcal, int minP, int maxP, int minF, int maxF, int minC, int maxC, BigDecimal budget,
@@ -60,7 +60,7 @@ class PriorityExperimentIT {
 
     private static final Settings DEFAULT_SETTINGS = new Settings(TARGET_KCAL, MIN_P, MAX_P, MIN_F, MAX_F, MIN_C, MAX_C,
             BUDGET, COOK_LIMIT, MEALS_PER_DAY, EnumSet.allOf(PrepType.class), Set.of(), Map.of(),
-            "спільний профіль A–H");
+            "спільний профіль A-H");
 
     private static final List<Profile> PROFILES = List.of(
             new Profile("0", 3, 3, 3, 3),
@@ -190,7 +190,7 @@ class PriorityExperimentIT {
                         rs.getInt("portion_weight_g"), ingredients.getOrDefault(id, List.of())));
             }
         }
-        // Реальні пропозиції (після V15); на старій схемі таблиці немає — тоді лише резерв каталогу
+        // Реальні пропозиції (після V15); на старій схемі таблиці немає: тоді лише резерв каталогу
         List<OfferData> offers = new ArrayList<>();
         int limit = Integer.getInteger("experiment.offersPerProduct", Integer.MAX_VALUE);
         Map<Long, Integer> perProduct = new HashMap<>();
@@ -217,7 +217,7 @@ class PriorityExperimentIT {
         return new CatalogData(products, recipes, names, offers, source);
     }
 
-    /** Як ProductOffer.maxPackages(): залишок на складі в упаковках; null — невідомо або схема до V21. */
+    /** Як ProductOffer.maxPackages(): залишок на складі в упаковках; null: невідомо або схема до V21. */
     private static Integer stockPackages(ResultSet rs) {
         try {
             BigDecimal stock = rs.getBigDecimal("stock");
@@ -299,9 +299,9 @@ class PriorityExperimentIT {
 
     private String[] metrics(Profile p, DietOptimizationResult r, double wallSec, CatalogData d) {
         if (r.status().name().equals("INFEASIBLE")) {
-            return new String[]{p.code(), p.cost() + "/" + p.macros() + "/" + p.time() + "/" + p.variety(), "—",
+            return new String[]{p.code(), p.cost() + "/" + p.macros() + "/" + p.time() + "/" + p.variety(), "-",
                     r.solverStatus() + " (план INFEASIBLE)", String.format(Locale.ROOT, "%.2f", r.solveTimeSec()),
-                    String.format(Locale.ROOT, "%.2f", wallSec), "—", "—", "—", "—", "—", "—", "—"};
+                    String.format(Locale.ROOT, "%.2f", wallSec), "-", "-", "-", "-", "-", "-", "-"};
         }
         Map<Long, ProductData> byId = new HashMap<>();
         d.products().forEach(pd -> byId.put(pd.id(), pd));
@@ -360,7 +360,7 @@ class PriorityExperimentIT {
         Path dir = Path.of("experiments");
         Files.createDirectories(dir);
         StringBuilder md = new StringBuilder();
-        md.append("# Експеримент пріоритетів A–H — ").append(label).append("\n\n");
+        md.append("# Експеримент пріоритетів A-H: ").append(label).append("\n\n");
         md.append("Дата: ").append(LocalDateTime.now().withNano(0)).append(". Дані: ").append(d.source())
                 .append(". Налаштування: ").append(reportSettings).append(". ")
                 .append("Решатель: ").append(Integer.getInteger("experiment.workers", 4)).append(" потоків, ліміт ")

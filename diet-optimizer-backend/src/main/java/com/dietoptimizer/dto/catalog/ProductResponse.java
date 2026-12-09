@@ -7,7 +7,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 /**
- * Продукт каталогу. {@code referencePricePerKgUah} — опорна ціна за кг для оцінки вартості страв: найдешевша
+ * Продукт каталогу. {@code referencePricePerKgUah}: опорна ціна за кг для оцінки вартості страв: найдешевша
  * свіжа доступна пропозиція магазину, інакше ціна каталогу ({@code priceUah / packageSizeG}).
  */
 public record ProductResponse(

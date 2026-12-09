@@ -57,7 +57,7 @@ app:
     offers-per-product: ${SILPO_OFFERS_PER_PRODUCT:5}
     offers-max-age-hours: ${SILPO_OFFERS_MAX_AGE_HOURS:24}
     plan-sync-budget-seconds: ${SILPO_PLAN_SYNC_BUDGET_SECONDS:10}
-    # Зафіксований магазин для цін; порожній branch-id — магазин з кошика Сільпо, як раніше
+    # Зафіксований магазин для цін; порожній branch-id: магазин з кошика Сільпо, як раніше
     store:
       branch-id: ${SILPO_STORE_BRANCH_ID:1edb6b68-3321-6ff6-9ff3-b1c3429a642e}
       delivery-type: ${SILPO_STORE_DELIVERY_TYPE:DeliveryHome}

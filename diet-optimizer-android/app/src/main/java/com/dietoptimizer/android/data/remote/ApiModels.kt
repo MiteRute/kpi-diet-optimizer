@@ -270,7 +270,7 @@ data class MealPlanDayResponse(
     val fiberG: Double = 0.0
 )
 
-/** Конкретний товар магазину в рядку кошика; offerId = null — упаковка каталогу. */
+/** Конкретний товар магазину в рядку кошика; offerId = null: упаковка каталогу. */
 data class CartOfferLineResponse(
     val offerId: Long? = null,
     val title: String,
@@ -285,7 +285,7 @@ data class CartOfferLineResponse(
     val isPriceStale: Boolean = false,
     @SerializedName("isWeighted")
     val isWeighted: Boolean = false,
-    /** Сторінка товару Сільпо (https://silpo.ua/product/<slug>); null — резерв каталогу. */
+    /** Сторінка товару Сільпо (https://silpo.ua/product/<slug>); null: резерв каталогу. */
     val productUrl: String? = null,
     /** Лише після «Оновити ціни» купленого плану: сьогоднішня ціна тієї ж пропозиції. */
     val currentPriceUah: Double? = null
@@ -361,9 +361,9 @@ data class MealPlanResponse(
     val days: List<MealPlanDayResponse> = emptyList(),
     val shoppingCart: List<ShoppingCartItemResponse> = emptyList(),
     val createdAt: String? = null,
-    /** Позначка «Я купив(ла)»: null — кошик ще не куплено. */
+    /** Позначка «Я купив(ла)»: null, кошик ще не куплено. */
     val purchasedAt: String? = null,
-    /** «Сільпо, Одеса, вул. Євгена Танцюри, 51» — звідки ціни кошика; null — ціни каталогу. */
+    /** «Сільпо, Одеса, вул. Євгена Танцюри, 51»: звідки ціни кошика; null: ціни каталогу. */
     val priceSource: String? = null
 )
 
@@ -418,10 +418,10 @@ data class RefreshPricesResponse(
     val shoppingCart: List<ShoppingCartItemResponse> = emptyList(),
     /** Зміни підбору упаковок, напр. «Гречка: 1000 г × 2 → 850 г × 2». */
     val packageChanges: List<String> = emptyList(),
-    /** true — ціни перевищили бюджет; меню не змінено, сервер пропонує перерахувати ([replanProposal]). */
+    /** true: ціни перевищили бюджет; меню не змінено, сервер пропонує перерахувати ([replanProposal]). */
     val replanProposed: Boolean = false,
     val replanProposal: String? = null,
-    /** true — план куплено: оновлено лише показані ціни, у БД нічого не змінилося. */
+    /** true: план куплено: оновлено лише показані ціни, у БД нічого не змінилося. */
     val purchased: Boolean = false
 )
 

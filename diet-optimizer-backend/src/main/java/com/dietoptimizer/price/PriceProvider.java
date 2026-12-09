@@ -6,7 +6,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 /**
- * Резервне джерело цін — знімок каталогу ({@code products.package_size_g / price_uah}) і правило застарілості цін.
+ * Резервне джерело цін: знімок каталогу ({@code products.package_size_g / price_uah}) і правило застарілості цін.
  * Реальні пропозиції магазину синхронізує {@link ProductOfferSyncService}.
  */
 public interface PriceProvider {

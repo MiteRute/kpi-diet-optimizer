@@ -272,7 +272,7 @@ fun MenuScreen(
             }
         }
 
-        // Horizontally swipeable days — each day scrolls vertically (DarkHeroCard + Meals together)
+        // Horizontally swipeable days: each day scrolls vertically (DarkHeroCard + Meals together)
         HorizontalPager(
             state = pagerState,
             modifier = Modifier

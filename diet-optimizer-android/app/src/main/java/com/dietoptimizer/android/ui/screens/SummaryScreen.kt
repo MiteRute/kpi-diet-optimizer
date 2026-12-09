@@ -125,7 +125,7 @@ private fun FeasibleSummaryContent(
     onOpenWarningDish: (MealPlanItemResponse) -> Unit,
     regenerateLockedReason: String? = null
 ) {
-    // Попередження про час одним блоком («дні 1, 4, 5, 7») — і для старих планів з окремим на кожен день
+    // Попередження про час одним блоком («дні 1, 4, 5, 7»): і для старих планів з окремим на кожен день
     val warnings = groupCookTimeWarnings(plan.warnings)
     Column(
         modifier = Modifier
@@ -150,7 +150,7 @@ private fun FeasibleSummaryContent(
             contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Soft-green banner «План складено»; with any warning — yellow «План складено з обмеженнями»
+            // Soft-green banner «План складено»; with any warning: yellow «План складено з обмеженнями»
             item {
                 if (warnings.isEmpty()) {
                     StatusBannerCard(
@@ -379,7 +379,7 @@ private fun WarningItemCard(
     plan: MealPlanResponse,
     onOpenWarningDish: (MealPlanItemResponse) -> Unit
 ) {
-    // М'які обмеження (ціна, різноманітність) — жовті; перевищення бюджету / часу — червоні
+    // М'які обмеження (ціна, різноманітність): жовті; перевищення бюджету / часу: червоні
     val isSoft = warning.code == "STALE_PRICE" || warning.code == "VARIETY_RELAXED" || warning.code == "VARIETY_EXCEEDED"
     val bg = if (isSoft) DietColors.WarningBg else DietColors.ErrorBg
     val border = if (isSoft) DietColors.WarningBorder else DietColors.ErrorBorder
@@ -518,7 +518,7 @@ private fun InfeasibleSummaryContent(
             contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Не встигли (таймаут) — жовтий банер і повтор; доведена нерозв'язність — червоний
+            // Не встигли (таймаут): жовтий банер і повтор; доведена нерозв'язність: червоний
             item {
                 if (budgetTooSmall) {
                     StatusBannerCard(

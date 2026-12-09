@@ -426,7 +426,7 @@ class SilpoPriceMatcherTest {
     void freshProduceStricterPriceGuard() {
         Product tomatoes = Product.builder().id(22L).name("Помідори свіжі").packageSizeG(50)
                 .priceUah(new BigDecimal("8.46")).unitWeightG(1).isWeighted(true).build();
-        // каталог 169.2 ₴/кг: «Наомі» 348 ₴/кг = 2.06x — відсікається, хоча ×4 і навіть ×2.5 його пропустили б
+        // каталог 169.2 ₴/кг: «Наомі» 348 ₴/кг = 2.06x, відсікається, хоча ×4 і навіть ×2.5 його пропустили б
         assertThat(matcher.matchOffers(tomatoes, List.of(
                 item(4301L, "Помідор Наомі", "174.00", false, "500г")), 5)).isEmpty();
         assertThat(matcher.matchOffers(tomatoes, List.of(
@@ -475,7 +475,7 @@ class SilpoPriceMatcherTest {
                 .priceUah(new BigDecimal("51.49")).unitWeightG(1).pieceWeightG(200).build();
         List<OfferMatch> offers = matcher.matchOffers(avocado, List.of(
                 item(4701L, "Авокадо Хасс стиглий", "51.49", false, "шт"),
-                // 169 ₴/шт = 845 ₴/кг при 257 ₴/кг каталогу — понад ×1,8 для штучної оцінки
+                // 169 ₴/шт = 845 ₴/кг при 257 ₴/кг каталогу: понад ×1,8 для штучної оцінки
                 item(4702L, "Авокадо SanLucar", "169.00", false, "шт")), 5);
         assertThat(offers).extracting(m -> m.candidate().externalId()).containsExactly(4701L);
         assertThat(offers.get(0).packageSizeG()).isEqualTo(200);

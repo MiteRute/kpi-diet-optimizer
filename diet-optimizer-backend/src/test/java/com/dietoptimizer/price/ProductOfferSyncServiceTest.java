@@ -123,7 +123,7 @@ class ProductOfferSyncServiceTest {
         assertThat(created.productUrl()).isEqualTo("https://silpo.ua/product/krupa-hrechana-yadrytsia-y-102");
         assertThat(created.getStock()).isEqualByComparingTo("3");
         assertThat(created.maxPackages()).isEqualTo(3);
-        // Без поля stock у відповіді залишок невідомий — без обмеження
+        // Без поля stock у відповіді залишок невідомий: без обмеження
         assertThat(existingKept.getStock()).isNull();
         assertThat(existingKept.maxPackages()).isNull();
 

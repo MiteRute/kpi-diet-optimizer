@@ -78,7 +78,7 @@ public class Product {
 
     /**
      * Вага однієї штуки для товарів Сільпо з displayRatio «шт» (V23): «Авокадо Хасс стиглий» 51,49 ₴/шт → 200 г.
-     * NULL — штучні товари без ваги пропускаються (або використовується unit_weight_g, якщо він > 1).
+     * NULL: штучні товари без ваги пропускаються (або використовується unit_weight_g, якщо він > 1).
      */
     @Column(name = "piece_weight_g")
     private Integer pieceWeightG;
@@ -93,7 +93,7 @@ public class Product {
     @Column(name = "silpo_search_query", length = 255)
     private String silpoSearchQuery;
 
-    /** false — пропозиції Сільпо не шукаються, продукт купується упаковкою каталогу. */
+    /** false: пропозиції Сільпо не шукаються, продукт купується упаковкою каталогу. */
     @Column(name = "silpo_match_enabled", nullable = false)
     @Builder.Default
     private Boolean silpoMatchEnabled = true;

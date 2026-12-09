@@ -12,9 +12,9 @@ public record StoreContext(
         String timeslotStart,
         String timeslotEnd,
         Instant cachedAt,
-        /** «Одеса, вул. …» — для логів; null, якщо магазин не знайдено в silpo_list_branches. */
+        /** «Одеса, вул. …»: для логів; null, якщо магазин не знайдено в silpo_list_branches. */
         String branchName,
-        /** Звідки магазин: «cart» — кошик користувача, інакше — запасний варіант. */
+        /** Звідки магазин: «cart», кошик користувача, інакше, запасний варіант. */
         String source
 ) {
     public StoreContext(String branchId, boolean numericBranchId, String deliveryType, String timeslotStart,

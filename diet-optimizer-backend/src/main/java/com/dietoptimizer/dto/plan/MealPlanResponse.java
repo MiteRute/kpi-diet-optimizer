@@ -27,8 +27,8 @@ public record MealPlanResponse(
         List<MealPlanDayResponse> days,
         List<ShoppingCartItemResponse> shoppingCart,
         LocalDateTime createdAt,
-        /** Коли кошик позначено як куплений (null — не куплено). */
+        /** Коли кошик позначено як куплений (null: не куплено). */
         LocalDateTime purchasedAt,
-        /** «Сільпо, Одеса, вул. Євгена Танцюри, 51» — рядок «Ціни: …» у кошику; null — ціни каталогу. */
+        /** «Сільпо, Одеса, вул. Євгена Танцюри, 51»: рядок «Ціни: …» у кошику; null: ціни каталогу. */
         String priceSource
 ) {}

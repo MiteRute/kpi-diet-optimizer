@@ -2,7 +2,7 @@ package com.dietoptimizer.dto.plan;
 
 import java.math.BigDecimal;
 
-/** Конкретний товар (пропозиція магазину) у рядку кошика. offerId = null — резервна упаковка каталогу. */
+/** Конкретний товар (пропозиція магазину) у рядку кошика. offerId = null: резервна упаковка каталогу. */
 public record CartOfferLineResponse(
         Long offerId,
         String title,
@@ -14,10 +14,10 @@ public record CartOfferLineResponse(
         BigDecimal totalCostUah,
         boolean isPriceStale,
         boolean isWeighted,
-        /** Сторінка товару Сільпо (https://silpo.ua/product/{slug}); null — резерв каталогу або slug невідомий. */
+        /** Сторінка товару Сільпо (https://silpo.ua/product/{slug}); null: резерв каталогу або slug невідомий. */
         String productUrl,
         /**
-         * Лише в «Оновити ціни» купленого плану: сьогоднішня ціна цієї ж пропозиції (null — пропозиція зникла).
+         * Лише в «Оновити ціни» купленого плану: сьогоднішня ціна цієї ж пропозиції (null: пропозиція зникла).
          * {@code unitPriceUah}/{@code totalCostUah} лишаються цінами покупки.
          */
         BigDecimal currentPriceUah

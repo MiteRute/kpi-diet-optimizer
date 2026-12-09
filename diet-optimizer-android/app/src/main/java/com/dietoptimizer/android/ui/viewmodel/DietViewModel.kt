@@ -75,7 +75,7 @@ data class ProfileDraft(
             mealsPerDay = p.mealsPerDay.coerceIn(3, 5),
             allowedPrepTypes = p.allowedPrepTypes.ifEmpty { PrepType.entries.toSet() },
             excludedProductIds = p.excludedProductIds,
-            // Пріоритети оптимізації (1–5) беремо з сервера, щоб вони не скидалися до 3 після перезапуску
+            // Пріоритети оптимізації (1-5) беремо з сервера, щоб вони не скидалися до 3 після перезапуску
             priorityCost = p.priorityCost.coerceIn(1, 5),
             priorityMacros = p.priorityMacros.coerceIn(1, 5),
             priorityTime = p.priorityTime.coerceIn(1, 5),
@@ -131,11 +131,11 @@ data class DietUiState(
     val swapPreview: SwapPreviewResponse? = null,
     val pendingSwapRecipeId: Long? = null,
     val lastRefreshPricesResponse: RefreshPricesResponse? = null,
-    /** Відповідь «Оновити ціни» з пропозицією перерахувати меню — показуємо діалог «Перерахувати меню?». */
+    /** Відповідь «Оновити ціни» з пропозицією перерахувати меню: показуємо діалог «Перерахувати меню?». */
     val pendingReplanProposal: RefreshPricesResponse? = null,
     val isReplanning: Boolean = false,
     val isSettingPurchased: Boolean = false,
-    /** Сервер відмовив замінити куплений тиждень — діалог «Тиждень позначено як куплений. Замінити план?». */
+    /** Сервер відмовив замінити куплений тиждень: діалог «Тиждень позначено як куплений. Замінити план?». */
     val purchasedPlanNotice: String? = null
 )
 
@@ -1006,7 +1006,7 @@ class DietViewModel(
                         state.copy(
                             isRefreshingPrices = false,
                             // Куплений план: «Разом до сплати» і «Підсумок» лишаються сумою покупки,
-                            // рядки — з цінами покупки й підказкою сьогоднішньої ціни
+                            // рядки: з цінами покупки й підказкою сьогоднішньої ціни
                             activePlan = updatedPlan ?: state.activePlan?.copy(
                                 shoppingCart = resp.shoppingCart
                             ),
@@ -1122,7 +1122,7 @@ class DietViewModel(
         }
     }
 
-    /** «Перерахувати меню?» → «Залишити»: меню й кошик лишаються, попередження про бюджет — у кошику. */
+    /** «Перерахувати меню?» → «Залишити»: меню й кошик лишаються, попередження про бюджет лишається в кошику. */
     fun declineReplan() {
         _uiState.update { it.copy(pendingReplanProposal = null) }
     }
@@ -1190,7 +1190,7 @@ class DietViewModel(
         val recipe = _uiState.value.recipes.find { it.id == recipeId } ?: return 0.0
         val productsById = _uiState.value.products.associateBy { it.id }
         var sum = 0.0
-        // Вартість страви — за опорною ціною за кг (найдешевша свіжа пропозиція або ціна каталогу)
+        // Вартість страви: за опорною ціною за кг (найдешевша свіжа пропозиція або ціна каталогу)
         for (ing in recipe.ingredients) {
             val p = productsById[ing.productId] ?: continue
             val perKg = p.referencePricePerKgUah

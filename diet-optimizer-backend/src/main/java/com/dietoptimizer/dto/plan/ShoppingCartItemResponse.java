@@ -8,7 +8,7 @@ import java.util.List;
 /**
  * Рядок кошика: один продукт і список куплених пропозицій ({@code offers}).
  * Старі поля {@code packageSizeG}/{@code unitPriceUah} заповнені, лише коли куплено одну пропозицію
- * (або нічого не куплено); за кількох пропозицій вони null, а {@code packagesToBuy} — сума упаковок.
+ * (або нічого не куплено); за кількох пропозицій вони null, а {@code packagesToBuy}: сума упаковок.
  */
 public record ShoppingCartItemResponse(
         Long id,

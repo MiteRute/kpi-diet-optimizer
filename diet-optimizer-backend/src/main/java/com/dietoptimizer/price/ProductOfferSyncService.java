@@ -22,7 +22,7 @@ import java.util.stream.Collectors;
  * {@code app.silpo.offers-per-product} пропозицій ({@link SilpoPriceMatcher#matchOffers}), upsert за
  * {@code (product_id, silpo_external_id)}. Пропозиції, яких немає в новій відповіді, позначаються
  * недоступними, а не видаляються (на них можуть посилатися старі кошики).
- * Якщо Сільпо вимкнено, немає файла токенів або сталася помилка — нічого не змінюється.
+ * Якщо Сільпо вимкнено, немає файла токенів або сталася помилка, нічого не змінюється.
  */
 @Slf4j
 @Service
@@ -39,7 +39,7 @@ public class ProductOfferSyncService {
     /** Результат синхронізації. */
     public record OfferSyncResult(int updatedProducts, boolean usedFallback, String note) {}
 
-    /** Час останньої спроби синхронізації продукту (у т. ч. без знайдених товарів) — щоб не шукати їх щоразу. */
+    /** Час останньої спроби синхронізації продукту (у т. ч. без знайдених товарів): щоб не шукати їх щоразу. */
     private final Map<Long, Instant> lastAttemptByProduct = new ConcurrentHashMap<>();
 
     public boolean isEnabled() {
@@ -48,7 +48,7 @@ public class ProductOfferSyncService {
 
     /**
      * Звідки ціни кошика, для рядка «Ціни: …»: «Сільпо, Одеса, вул. Євгена Танцюри, 51» для зафіксованого магазину,
-     * «Сільпо» — магазин з кошика, null — Сільпо вимкнено (ціни каталогу).
+     * «Сільпо»: магазин з кошика, null, Сільпо вимкнено (ціни каталогу).
      */
     public String priceSourceLabel() {
         if (!isEnabled()) {
@@ -155,7 +155,7 @@ public class ProductOfferSyncService {
                         ? List.of()
                         : searchResults.getOrDefault(query, List.of());
                 if (candidates.isEmpty()) {
-                    // Порожня відповідь — не знаємо, чи товари зникли; залишаємо збережені пропозиції
+                    // Порожня відповідь: не знаємо, чи товари зникли; залишаємо збережені пропозиції
                     continue;
                 }
                 List<OfferMatch> matches = priceMatcher.matchOffers(product, candidates, limit);

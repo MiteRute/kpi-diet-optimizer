@@ -26,7 +26,7 @@ public final class VarietyLimits {
     private VarietyLimits() {
     }
 
-    /** Базовий ліміт для пріоритету 1–5; значення поза діапазоном трактуються як 3. */
+    /** Базовий ліміт для пріоритету 1-5; значення поза діапазоном трактуються як 3. */
     public static int baseLimit(int priorityVariety) {
         int p = priorityVariety < 1 || priorityVariety > 5 ? PriorityWeights.NEUTRAL_PRIORITY : priorityVariety;
         return switch (p) {

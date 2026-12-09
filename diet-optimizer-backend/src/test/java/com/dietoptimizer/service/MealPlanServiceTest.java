@@ -1093,7 +1093,7 @@ class MealPlanServiceTest {
         when(mealPlanRepository.findByIdAndUserId(20L, 1L)).thenReturn(Optional.of(plan));
         when(profileRepository.findByUserId(1L)).thenReturn(Optional.of(profile));
         when(offerSyncService.syncOffers(any())).thenReturn(new OfferSyncResult(1, false, "ok"));
-        // Сьогодні той самий товар дорожчий, а дешевша пачка 400 г, яку підбір узяв би, — ігнорується
+        // Сьогодні той самий товар дорожчий, а дешевша пачка 400 г, яку підбір узяв би, ігнорується
         when(productOfferRepository.findByProductIdInAndIsAvailableTrue(any()))
                 .thenReturn(List.of(bought, oatsOffer(502L, "Пластівці вівсяні Y 400 г", 400, "5.00")));
 
@@ -1104,13 +1104,13 @@ class MealPlanServiceTest {
         assertThat(r.packageChanges()).isEmpty();
         assertThat(r.previousTotalCostUah()).isEqualByComparingTo("39.90");
         assertThat(r.newTotalCostUah()).isEqualByComparingTo("45.50");
-        // Сьогоднішня сума тих самих упаковок — лише в повідомленні
+        // Сьогоднішня сума тих самих упаковок: лише в повідомленні
         assertThat(r.warning()).contains("сума покупки 39.90 ₴").contains("сьогодні коштували б 45.50 ₴").contains("+5.60 ₴");
         var line = r.shoppingCart().get(0);
         assertThat(line.offers()).hasSize(1);
         assertThat(line.offers().get(0).offerId()).isEqualTo(501L);
         assertThat(line.offers().get(0).packagesToBuy()).isEqualTo(1);
-        // Рядок кошика й «Разом до сплати» = ціни покупки; сьогоднішня ціна — окремим полем
+        // Рядок кошика й «Разом до сплати» = ціни покупки; сьогоднішня ціна: окремим полем
         assertThat(line.offers().get(0).unitPriceUah()).isEqualByComparingTo("39.90");
         assertThat(line.offers().get(0).currentPriceUah()).isEqualByComparingTo("45.50");
         assertThat(line.totalCostUah()).isEqualByComparingTo("39.90");
@@ -1184,7 +1184,7 @@ class MealPlanServiceTest {
         verify(mealPlanRepository, never()).save(any());
     }
 
-    /** День 1 — «Курка з рисом» (обід, 45 хв), дні 2–7 — «Вівсянка»; пріоритет різноманітності 5 → ліміт 2. */
+    /** День 1: «Курка з рисом» (обід, 45 хв), дні 2-7: «Вівсянка»; пріоритет різноманітності 5 → ліміт 2. */
     private MealPlan mixedPlan(Recipe chickenRecipe) {
         MealPlan plan = oatsPlan();
         plan.getItems().get(0).setRecipe(chickenRecipe);
