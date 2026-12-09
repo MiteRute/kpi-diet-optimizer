@@ -16,6 +16,13 @@ import androidx.compose.material.icons.rounded.ShoppingCart
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -135,13 +142,15 @@ fun CartScreen(
         it.leftoverG > 0 && it.effectiveShelfLife() != ShelfLifeCategory.SHORT
     }
     val homeLeftover = carryOverItems.sumOf { it.leftoverG }
-    val totalLeftover = cartItems.sumOf { it.leftoverG.coerceAtLeast(0) }
     val overBudget = plan.totalCostUah > budgetLimit
-    // Разом до сплати = вартість спожитого + «Залишиться вдома» (MEDIUM/LONG) + «Ризик втрат» (SHORT):
+    // Разом до сплати = «Спожите» + «Запас на потім» (MEDIUM/LONG) + «Може зіпсуватися» (SHORT):
     // кожна позиція ділиться за середньою ціною грама купленого на з'їдене за меню і залишок
-    val consumedCost = cartItems.sumOf { it.consumedCostUah() }
-    val homeCost = carryOverItems.sumOf { it.leftoverCostUah() }
-    val wasteRiskCost = perishableItems.sumOf { it.leftoverCostUah() }
+    val costSplit = CartCostSplit.of(
+        totalUah = plan.totalCostUah,
+        laterUah = carryOverItems.sumOf { it.leftoverCostUah() },
+        spoilUah = perishableItems.sumOf { it.leftoverCostUah() }
+    )
+    var costDetailsExpanded by rememberSaveable(plan.id) { mutableStateOf(false) }
     val pantryByProductId = uiState.pantry.associate { it.productId to it.quantityG }
 
     uiState.pendingReplanProposal?.takeIf { it.planId == plan.id }?.let { proposal ->
@@ -390,69 +399,32 @@ fun CartScreen(
                                 .weight(1f)
                                 .fillMaxHeight()
                         )
+                        // Жовта плитка: швидкопсувні залишки, які можуть зіпсуватися до наступного тижня
                         DarkHeroStatTile(
-                            label = "Після тижня",
-                            value = "$totalLeftover\u00A0г",
-                            labelMaxLines = 1,
+                            label = "Може зіпсуватися",
+                            value = "$perishableLeftover\u00A0г (${formatInt(costSplit.spoilUah.roundToInt())}\u00A0₴)",
+                            labelMaxLines = 2,
+                            valueMaxLines = 2,
+                            backgroundColor = DietColors.WarningBg,
+                            labelColor = DietColors.WarningText,
+                            valueColor = DietColors.WarningText,
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
                         )
                     }
-                    Spacer(Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Вартість спожитого",
-                            color = DietColors.DarkForestMutedText,
-                            fontSize = 13.sp
-                        )
-                        Text(
-                            text = formatPrice(consumedCost),
-                            color = Color.White,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                    Text(
-                        text = "Грами, що йдуть у страви меню",
-                        color = DietColors.DarkForestMutedText,
-                        fontSize = 11.sp,
-                        lineHeight = 14.sp
-                    )
-                    if (homeLeftover > 0) {
-                        Spacer(Modifier.height(8.dp))
-                        HeroCostRow(
-                            label = "Залишиться вдома",
-                            value = "${formatPrice(homeCost)} · $homeLeftover г",
-                            color = Color.White
-                        )
-                    }
-                    if (perishableLeftover > 0) {
-                        Spacer(Modifier.height(8.dp))
-                        HeroCostRow(
-                            label = "Ризик втрат",
-                            value = formatPrice(wasteRiskCost),
-                            color = DietColors.WarningBorder
-                        )
-                        Text(
-                            text = "Швидкопсувні залишки: $perishableLeftover г",
-                            color = DietColors.WarningBorder,
-                            fontSize = 11.sp,
-                            lineHeight = 14.sp
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "Спожите + вдома + ризик втрат = разом до сплати",
-                        color = DietColors.DarkForestMutedText,
-                        fontSize = 11.sp,
-                        lineHeight = 14.sp
-                    )
                 }
+            }
+
+            // «Деталі витрат» (згорнуто): з чого складається «Разом до сплати»
+            item {
+                CostDetailsCard(
+                    split = costSplit,
+                    laterGrams = homeLeftover,
+                    spoilGrams = perishableLeftover,
+                    expanded = costDetailsExpanded,
+                    onToggle = { costDetailsExpanded = !costDetailsExpanded }
+                )
             }
 
             // «Я купив(ла)»: після позначки «Оновити ціни» лише показує сьогоднішні ціни
@@ -513,7 +485,7 @@ fun CartScreen(
                         borderColor = if (isPurchased) DietColors.CardBorder else DietColors.SoftGreenBorder
                     ) {
                         Text(
-                            text = "Залишиться вдома: ${formatPrice(homeCost)} · $homeLeftover г (${carryOverItems.size} поз.)",
+                            text = "Залишиться вдома: ${formatPrice(costSplit.laterUah)} · $homeLeftover г (${carryOverItems.size} поз.)",
                             style = MaterialTheme.typography.titleMedium,
                             color = if (isPurchased) DietColors.TextSecondary else DietColors.PrimaryGreen
                         )
@@ -717,29 +689,78 @@ private fun productWordForm(count: Int): String = when {
     else -> "товарів"
 }
 
-/**
- * Вартість грамів, які з'їдаються за меню: куплені грами × частка, що піде в страви
- * ((потрібно − із запасів) / куплено), за середньою ціною грама купленого.
- */
-@Composable
-private fun HeroCostRow(label: String, value: String, color: Color) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(text = label, color = if (color == Color.White) DietColors.DarkForestMutedText else color, fontSize = 13.sp)
-        Text(text = value, color = color, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-    }
-}
-
-/** Вартість залишку позиції (MEDIUM/LONG — «вдома», SHORT — «ризик втрат»): решта після спожитого. */
+/** Вартість залишку позиції (MEDIUM/LONG: «запас на потім», SHORT: «може зіпсуватися»): решта після спожитого. */
 private fun ShoppingCartItemResponse.leftoverCostUah(): Double =
     (totalCostUah - consumedCostUah()).coerceAtLeast(0.0)
 
+/**
+ * Вартість грамів, які з'їдаються за меню: куплені грами × частка, що піде в страви
+ * ((потрібно - із запасів) / куплено), за середньою ціною грама купленого.
+ */
 private fun ShoppingCartItemResponse.consumedCostUah(): Double {
     val bought = purchasedG ?: offers.sumOf { it.packageSizeG * it.packagesToBuy }
     if (bought <= 0 || totalCostUah <= 0.0) return 0.0
     val eatenFromPurchase = (totalNeededG - pantryUsedG).coerceIn(0, bought)
     return totalCostUah * eatenFromPurchase / bought
+}
+
+/**
+ * Розклад «Разом до сплати» на три частини в копійках. «Спожите» береться як решта, тож сума трьох показаних
+ * частин завжди точно дорівнює підсумку кошика.
+ */
+internal data class CartCostSplit(val totalUah: Double, val consumedUah: Double, val laterUah: Double, val spoilUah: Double) {
+    companion object {
+        fun of(totalUah: Double, laterUah: Double, spoilUah: Double): CartCostSplit {
+            val totalKop = Math.round(totalUah * 100)
+            val laterKop = Math.round(laterUah * 100).coerceIn(0, totalKop)
+            val spoilKop = Math.round(spoilUah * 100).coerceIn(0, totalKop - laterKop)
+            val consumedKop = totalKop - laterKop - spoilKop
+            return CartCostSplit(totalKop / 100.0, consumedKop / 100.0, laterKop / 100.0, spoilKop / 100.0)
+        }
+    }
+}
+
+@Composable
+private fun CostDetailsCard(
+    split: CartCostSplit,
+    laterGrams: Int,
+    spoilGrams: Int,
+    expanded: Boolean,
+    onToggle: () -> Unit
+) {
+    DietCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggle)
+                .padding(vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Деталі витрат", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            Icon(
+                imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = if (expanded) "Згорнути" else "Розгорнути",
+                tint = DietColors.TextSecondary
+            )
+        }
+        if (expanded) {
+            CostDetailsRow("Спожите", formatPrice(split.consumedUah), DietColors.TextPrimary)
+            CostDetailsRow("Запас на потім", "${formatPrice(split.laterUah)} · $laterGrams\u00A0г", DietColors.TextPrimary)
+            CostDetailsRow("Може зіпсуватися", "${formatPrice(split.spoilUah)} · $spoilGrams\u00A0г", DietColors.WarningText)
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun CostDetailsRow(label: String, value: String, color: Color) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = DietColors.TextSecondary)
+        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, color = color)
+    }
 }

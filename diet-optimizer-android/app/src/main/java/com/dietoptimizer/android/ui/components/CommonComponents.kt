@@ -666,18 +666,22 @@ fun DarkHeroStatTile(
     label: String,
     value: String,
     modifier: Modifier = Modifier,
-    labelMaxLines: Int = 1
+    labelMaxLines: Int = 1,
+    valueMaxLines: Int = 1,
+    backgroundColor: Color = DietColors.DarkForestTile,
+    labelColor: Color = DietColors.DarkForestMutedText,
+    valueColor: Color = Color.White
 ) {
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(DietColors.DarkForestTile)
+            .background(backgroundColor)
             .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
             text = label,
-            color = DietColors.DarkForestMutedText,
+            color = labelColor,
             fontSize = 11.sp,
             lineHeight = 14.sp,
             maxLines = labelMaxLines,
@@ -686,10 +690,11 @@ fun DarkHeroStatTile(
         Spacer(Modifier.height(4.dp))
         Text(
             text = value,
-            color = Color.White,
+            color = valueColor,
             fontWeight = FontWeight.Bold,
             fontSize = 15.sp,
-            maxLines = 1,
+            lineHeight = 18.sp,
+            maxLines = valueMaxLines,
             overflow = TextOverflow.Ellipsis
         )
     }
