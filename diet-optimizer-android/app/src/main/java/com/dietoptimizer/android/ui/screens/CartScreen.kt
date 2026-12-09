@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -425,40 +426,12 @@ fun CartScreen(
                         )
                     }
                     Spacer(Modifier.height(14.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(IntrinsicSize.Max),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        DarkHeroStatTile(
-                            label = "Позицій",
-                            value = "${cartItems.size}",
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                        )
-                        DarkHeroStatTile(
-                            label = "Упаковок",
-                            value = "$totalPackages шт",
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                        )
-                        // Жовта плитка: швидкопсувні залишки, які можуть зіпсуватися до наступного тижня
-                        DarkHeroStatTile(
-                            label = "Може зіпсуватися",
-                            value = "$perishableLeftover\u00A0г (${formatInt(costSplit.spoilUah.roundToInt())}\u00A0₴)",
-                            labelMaxLines = 2,
-                            valueMaxLines = 2,
-                            backgroundColor = DietColors.WarningBg,
-                            labelColor = DietColors.WarningText,
-                            valueColor = DietColors.WarningText,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                        )
-                    }
+                    CartTotalsTiles(
+                        positions = cartItems.size,
+                        packages = totalPackages,
+                        spoilGrams = perishableLeftover,
+                        spoilUah = costSplit.spoilUah.roundToInt()
+                    )
                 }
             }
 
@@ -626,6 +599,44 @@ private fun CartItemRow(
             Spacer(Modifier.height(6.dp))
             StalePriceBadge()
         }
+    }
+}
+
+/**
+ * Плитки підсумку кошика: однакової висоти, підпис і число одне під одним угорі. Третя плитка ширша
+ * й має окремий рядок для ₴; її підпис завжди в один рядок (шрифт зменшується за потреби).
+ */
+@Composable
+internal fun CartTotalsTiles(positions: Int, packages: Int, spoilGrams: Int, spoilUah: Int) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Max),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        DarkHeroStatTile(
+            label = "Позицій",
+            value = "$positions",
+            fitLabelToOneLine = true,
+            modifier = Modifier.weight(1f).fillMaxHeight().testTag("cartTile0")
+        )
+        DarkHeroStatTile(
+            label = "Упаковок",
+            value = "$packages\u00A0шт",
+            fitLabelToOneLine = true,
+            modifier = Modifier.weight(1f).fillMaxHeight().testTag("cartTile1")
+        )
+        // Жовта плитка: швидкопсувні залишки, які можуть зіпсуватися до наступного тижня
+        DarkHeroStatTile(
+            label = "Може зіпсуватися",
+            value = "$spoilGrams\u00A0г",
+            secondaryValue = "${formatInt(spoilUah)}\u00A0₴",
+            fitLabelToOneLine = true,
+            backgroundColor = DietColors.WarningBg,
+            labelColor = DietColors.WarningText,
+            valueColor = DietColors.WarningText,
+            modifier = Modifier.weight(1.3f).fillMaxHeight().testTag("cartTile2")
+        )
     }
 }
 

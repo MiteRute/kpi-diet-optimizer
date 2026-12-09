@@ -17,7 +17,12 @@ import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -746,23 +751,51 @@ fun DarkHeroStatTile(
     valueMaxLines: Int = 1,
     backgroundColor: Color = DietColors.DarkForestTile,
     labelColor: Color = DietColors.DarkForestMutedText,
-    valueColor: Color = Color.White
+    valueColor: Color = Color.White,
+    /** Додатковий рядок під значенням (напр. «45 ₴» під «320 г»). */
+    secondaryValue: String? = null,
+    /** Підпис завжди в один рядок: шрифт зменшується (до 7 sp), поки підпис не вміститься. */
+    fitLabelToOneLine: Boolean = false
 ) {
+    // Підпис і значення одне під одним угорі плитки; плитки ряду мають однакову висоту (fillMaxHeight),
+    // тож вільне місце лишається внизу, а не між підписом і числом
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
             .background(backgroundColor)
             .padding(horizontal = 10.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.SpaceBetween
+        verticalArrangement = Arrangement.Top
     ) {
-        Text(
-            text = label,
-            color = labelColor,
-            fontSize = 11.sp,
-            lineHeight = 14.sp,
-            maxLines = labelMaxLines,
-            overflow = TextOverflow.Ellipsis
-        )
+        if (fitLabelToOneLine) {
+            var labelSize by remember(label) { mutableStateOf(11.sp) }
+            var fitted by remember(label) { mutableStateOf(false) }
+            Text(
+                text = label,
+                color = labelColor,
+                fontSize = labelSize,
+                lineHeight = 14.sp,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip,
+                modifier = Modifier.drawWithContent { if (fitted) drawContent() },
+                onTextLayout = { layout ->
+                    if (layout.didOverflowWidth && labelSize.value > 7f) {
+                        labelSize = (labelSize.value - 0.5f).sp
+                    } else {
+                        fitted = true
+                    }
+                }
+            )
+        } else {
+            Text(
+                text = label,
+                color = labelColor,
+                fontSize = 11.sp,
+                lineHeight = 14.sp,
+                maxLines = labelMaxLines,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
         Spacer(Modifier.height(4.dp))
         Text(
             text = value,
@@ -773,6 +806,17 @@ fun DarkHeroStatTile(
             maxLines = valueMaxLines,
             overflow = TextOverflow.Ellipsis
         )
+        if (secondaryValue != null) {
+            Text(
+                text = secondaryValue,
+                color = valueColor,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp,
+                lineHeight = 16.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
