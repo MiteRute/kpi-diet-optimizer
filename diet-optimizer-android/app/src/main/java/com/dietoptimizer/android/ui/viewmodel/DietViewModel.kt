@@ -1057,7 +1057,7 @@ class DietViewModel(
                             isGeneratingPlan = false,
                             activePlan = WeekLocks.planForSelectedWeek(it.selectedWeekStart, it.activePlan, plan),
                             planHistory = history,
-                            infoMessage = "Взято найдешевший тиждень за ${formatPrice(plan.totalCostUah)}, понад бюджет"
+                            infoMessage = "Взято найдешевший тиждень за ${formatPrice(plan.weekTotalUah())}, понад бюджет"
                         )
                     }
                 }
@@ -1121,7 +1121,7 @@ class DietViewModel(
                                 activePlan = WeekLocks.planForSelectedWeek(state.selectedWeekStart, state.activePlan, plan),
                                 planHistory = history,
                                 lastRefreshPricesResponse = null,
-                                infoMessage = "Меню перераховано: нова вартість ${formatPrice(plan.totalCostUah)} " +
+                                infoMessage = "Меню перераховано: нова вартість ${formatPrice(plan.weekTotalUah())} " +
                                     "(ліміт ${formatPrice(proposal.maxWeeklyBudgetUah ?: plan.budgetLimitUah ?: 0.0)}). " +
                                     "Ручні заміни страв скинуто."
                             )

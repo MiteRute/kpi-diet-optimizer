@@ -77,4 +77,23 @@ public class MealPlan {
     @OneToMany(mappedBy = "plan", cascade = CascadeType.ALL, orphanRemoval = true)
     @Builder.Default
     private List<ShoppingCartItem> cartItems = new ArrayList<>();
+
+    /**
+     * Вартість тижня: одне джерело для «Підсумку», «Кошика», історії й перевірки бюджету. Це сума рядків
+     * кошика (кожен рядок: сума його упаковок); без рядків (старі або порожні плани): збережене значення.
+     */
+    public BigDecimal cartTotalUah() {
+        if (cartItems == null || cartItems.isEmpty()) {
+            return totalCostUah != null ? totalCostUah : BigDecimal.ZERO;
+        }
+        return cartItems.stream()
+                .map(c -> c.getTotalCostUah() != null ? c.getTotalCostUah() : BigDecimal.ZERO)
+                .reduce(BigDecimal.ZERO, BigDecimal::add)
+                .setScale(2, java.math.RoundingMode.HALF_UP);
+    }
+
+    /** Записує в план вартість, рівну сумі рядків кошика. */
+    public void syncTotalWithCart() {
+        totalCostUah = cartTotalUah();
+    }
 }

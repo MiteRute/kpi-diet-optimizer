@@ -5,6 +5,7 @@ import com.dietoptimizer.dto.plan.CartOfferLineResponse;
 import com.dietoptimizer.dto.plan.ShoppingCartItemResponse;
 import com.dietoptimizer.dto.plan.InfeasibilityReportDto;
 import com.dietoptimizer.dto.plan.MealPlanResponse;
+import com.dietoptimizer.dto.plan.MealPlanSummaryResponse;
 import com.dietoptimizer.dto.plan.PlanWarningDto;
 import com.dietoptimizer.dto.plan.RefreshPricesResponse;
 import com.dietoptimizer.dto.profile.ProfileRequest;
@@ -949,6 +950,32 @@ class MealPlanServiceTest {
                 .packagesToBuy(1).totalNeededG(700).pantryUsedG(0).leftoverG(100)
                 .totalCostUah(new BigDecimal("39.90")).isPriceStale(false).build());
         return plan;
+    }
+
+    @Test
+    @DisplayName("Week total has one source: the cart rows; «Підсумок», «Кошик» and history show the same sum")
+    void weekTotalIsTheSumOfCartRows() {
+        // Розбіжність як у звіті: збережено 1956.23 ₴, а рядки кошика дають 1962.03 ₴
+        MealPlan plan = oatsPlan();
+        plan.setTotalCostUah(new BigDecimal("1956.23"));
+        plan.getCartItems().get(0).setTotalCostUah(new BigDecimal("1900.00"));
+        plan.getCartItems().add(ShoppingCartItem.builder().id(31L).plan(plan).product(oats)
+                .packagesToBuy(1).totalNeededG(0).pantryUsedG(0).leftoverG(0)
+                .totalCostUah(new BigDecimal("62.03")).isPriceStale(false).build());
+        when(mealPlanRepository.findByIdAndUserId(20L, 1L)).thenReturn(Optional.of(plan));
+        when(mealPlanRepository.findByUserIdAndStatusNotOrderByCreatedAtDesc(1L, PlanStatus.INFEASIBLE))
+                .thenReturn(List.of(plan));
+        lenient().when(profileRepository.findByUserId(1L)).thenReturn(Optional.of(profile));
+
+        MealPlanResponse response = mealPlanService.getPlan(1L, 20L);
+        BigDecimal rows = response.shoppingCart().stream().map(ShoppingCartItemResponse::totalCostUah)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        assertThat(response.totalCostUah()).isEqualByComparingTo("1962.03").isEqualByComparingTo(rows);
+        assertThat(mealPlanService.listPlans(1L)).singleElement()
+                .extracting(MealPlanSummaryResponse::totalCostUah).satisfies(t -> assertThat(t).isEqualByComparingTo("1962.03"));
+        // Збережене значення вирівнюється за рядками
+        plan.syncTotalWithCart();
+        assertThat(plan.getTotalCostUah()).isEqualByComparingTo("1962.03");
     }
 
     private ProductOffer oatsOffer(long id, String title, int size, String price) {

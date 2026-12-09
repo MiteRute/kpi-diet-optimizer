@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dietoptimizer.android.data.remote.CartOfferLineResponse
 import com.dietoptimizer.android.data.remote.PlanStatus
+import com.dietoptimizer.android.data.remote.weekTotalUah
 import com.dietoptimizer.android.data.remote.ShelfLifeCategory
 import com.dietoptimizer.android.data.remote.ShoppingCartItemResponse
 import com.dietoptimizer.android.ui.components.*
@@ -142,11 +143,11 @@ fun CartScreen(
         it.leftoverG > 0 && it.effectiveShelfLife() != ShelfLifeCategory.SHORT
     }
     val homeLeftover = carryOverItems.sumOf { it.leftoverG }
-    val overBudget = plan.totalCostUah > budgetLimit
+    val overBudget = plan.weekTotalUah() > budgetLimit
     // Разом до сплати = «Спожите» + «Запас на потім» (MEDIUM/LONG) + «Може зіпсуватися» (SHORT):
     // кожна позиція ділиться за середньою ціною грама купленого на з'їдене за меню і залишок
     val costSplit = CartCostSplit.of(
-        totalUah = plan.totalCostUah,
+        totalUah = plan.weekTotalUah(),
         laterUah = carryOverItems.sumOf { it.leftoverCostUah() },
         spoilUah = perishableItems.sumOf { it.leftoverCostUah() }
     )
@@ -365,7 +366,7 @@ fun CartScreen(
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = formatPrice(plan.totalCostUah),
+                                text = formatPrice(plan.weekTotalUah()),
                                 color = Color.White,
                                 fontSize = 28.sp,
                                 fontWeight = FontWeight.Bold

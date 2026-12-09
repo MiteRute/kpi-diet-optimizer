@@ -291,6 +291,7 @@ public class MealPlanService {
             }
             plan.getCartItems().add(cartItem);
         }
+        plan.syncTotalWithCart();
 
         return plan;
     }
@@ -337,7 +338,7 @@ public class MealPlanService {
                         p.getId(),
                         p.getStartDate(),
                         p.getStatus(),
-                        p.getTotalCostUah(),
+                        p.cartTotalUah(),
                         p.getAvgCalories(),
                         p.getAvgProtein(),
                         p.getAvgFat(),
@@ -562,7 +563,7 @@ public class MealPlanService {
         }
 
         BigDecimal daysBd = BigDecimal.valueOf(DAYS);
-        plan.setTotalCostUah(recalculated.totalCostUah());
+        plan.syncTotalWithCart();
         plan.setAvgCalories(totalCal.divide(daysBd, 2, RoundingMode.HALF_UP));
         plan.setAvgProtein(totalProt.divide(daysBd, 2, RoundingMode.HALF_UP));
         plan.setAvgFat(totalFat.divide(daysBd, 2, RoundingMode.HALF_UP));
@@ -587,7 +588,7 @@ public class MealPlanService {
         MealPlan plan = getOwnedPlan(userId, planId);
         NutritionProfile profile = profileRepository.findByUserId(userId).orElse(null);
 
-        BigDecimal previousTotal = plan.getTotalCostUah();
+        BigDecimal previousTotal = plan.cartTotalUah();
         List<Product> cartProducts = plan.getCartItems().stream()
                 .map(ShoppingCartItem::getProduct)
                 .distinct()
@@ -649,7 +650,7 @@ public class MealPlanService {
                 hasStaleItems = true;
             }
         }
-        plan.setTotalCostUah(newTotal);
+        plan.syncTotalWithCart();
 
         List<PlanWarningDto> warnings = deserializeWarnings(plan.getWarningsJson()).stream()
                 .filter(w -> !"STALE_PRICE".equals(w.code()) && !"BUDGET_EXCEEDED".equals(w.code()))
@@ -711,7 +712,7 @@ public class MealPlanService {
      */
     private RefreshPricesResponse refreshPurchasedPrices(MealPlan plan, NutritionProfile profile,
                                                          OfferSyncResult refreshResult, OfferCatalog offerCatalog) {
-        BigDecimal paidTotal = (plan.getTotalCostUah() != null ? plan.getTotalCostUah() : BigDecimal.ZERO)
+        BigDecimal paidTotal = plan.cartTotalUah()
                 .setScale(2, RoundingMode.HALF_UP);
         BigDecimal todayTotal = BigDecimal.ZERO;
         List<ShoppingCartItemResponse> cartResponses = new ArrayList<>();
@@ -1494,13 +1495,13 @@ public class MealPlanService {
             budgetLimitUah = currentProfile.getMaxWeeklyBudgetUah();
         }
         List<PlanWarningDto> warnings = currentWarnings(deserializeWarnings(plan.getWarningsJson()), itemResponses,
-                avgCalories, plan.getTotalCostUah(), budgetLimitUah, currentProfile);
+                avgCalories, plan.cartTotalUah(), budgetLimitUah, currentProfile);
 
         return new MealPlanResponse(
                 plan.getId(),
                 plan.getStartDate(),
                 plan.getStatus(),
-                plan.getTotalCostUah(),
+                plan.cartTotalUah(),
                 budgetLimitUah,
                 avgCalories,
                 avgProtein,

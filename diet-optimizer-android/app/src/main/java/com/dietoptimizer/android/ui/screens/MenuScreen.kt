@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.sp
 import com.dietoptimizer.android.data.remote.MealPlanItemResponse
 import com.dietoptimizer.android.data.remote.MealPlanSummaryResponse
 import com.dietoptimizer.android.data.remote.PlanStatus
+import com.dietoptimizer.android.data.remote.weekTotalUah
 import com.dietoptimizer.android.ui.components.*
 import com.dietoptimizer.android.ui.theme.DietColors
 import com.dietoptimizer.android.ui.viewmodel.DietUiState
@@ -160,7 +161,7 @@ fun MenuScreen(
     }
 
     val budgetLimit = plan.budgetLimitUah ?: profile?.maxWeeklyBudgetUah ?: uiState.profileDraft.maxWeeklyBudgetUah.toDouble()
-    val overBudget = plan.totalCostUah > budgetLimit
+    val overBudget = plan.weekTotalUah() > budgetLimit
     val baseDate = parseIsoDateOrNull(plan.startDate)
     val planDurationDays = (plan.days.maxOfOrNull { it.dayOfWeek } ?: 7).coerceAtLeast(1)
     val lastPlanDate = baseDate?.plusDays((planDurationDays - 1).toLong())
@@ -194,7 +195,7 @@ fun MenuScreen(
             )
             Spacer(Modifier.width(8.dp))
             SoftPillBadge(
-                text = "${formatInt(plan.totalCostUah.roundToInt())} / ${formatInt(budgetLimit.roundToInt())}\u00A0₴",
+                text = "${formatInt(plan.weekTotalUah().roundToInt())} / ${formatInt(budgetLimit.roundToInt())}\u00A0₴",
                 bgColor = if (overBudget) DietColors.WarningBg else DietColors.SoftGreenBg,
                 borderColor = if (overBudget) DietColors.WarningBorder else DietColors.SoftGreenBorder,
                 textColor = if (overBudget) DietColors.WarningText else DietColors.PrimaryGreen,

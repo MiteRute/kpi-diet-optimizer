@@ -367,6 +367,14 @@ data class MealPlanResponse(
     val priceSource: String? = null
 )
 
+/**
+ * Вартість тижня: одне джерело для «Підсумку», «Кошика» і «Меню». Сума рядків кошика (як на сервері,
+ * `MealPlan.cartTotalUah`), тож навіть план із підміненими рядками не покаже двох різних сум.
+ */
+fun MealPlanResponse.weekTotalUah(): Double =
+    if (shoppingCart.isEmpty()) totalCostUah
+    else Math.round(shoppingCart.sumOf { it.totalCostUah } * 100) / 100.0
+
 data class PurchasedRequest(
     val purchased: Boolean
 )

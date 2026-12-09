@@ -25,6 +25,7 @@ import com.dietoptimizer.android.data.remote.InfeasibilityReportDto
 import com.dietoptimizer.android.data.remote.MealPlanItemResponse
 import com.dietoptimizer.android.data.remote.MealPlanResponse
 import com.dietoptimizer.android.data.remote.PlanStatus
+import com.dietoptimizer.android.data.remote.weekTotalUah
 import com.dietoptimizer.android.data.remote.PlanWarningDto
 import com.dietoptimizer.android.ui.components.*
 import com.dietoptimizer.android.ui.theme.DietColors
@@ -182,7 +183,7 @@ private fun FeasibleSummaryContent(
                         Text(text = "Вартість тижня", style = MaterialTheme.typography.labelMedium, color = DietColors.TextSecondary)
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = formatPrice(plan.totalCostUah),
+                            text = formatPrice(plan.weekTotalUah()),
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
                             color = DietColors.PrimaryGreen
