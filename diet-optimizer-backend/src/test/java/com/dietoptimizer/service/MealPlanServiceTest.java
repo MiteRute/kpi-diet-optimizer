@@ -658,6 +658,28 @@ class MealPlanServiceTest {
     }
 
     @Test
+    @DisplayName("Leftovers under 20 g are not written to the pantry; 20 g and more are; the cart keeps its leftover")
+    void smallLeftoversStayOutOfPantry() {
+        fakePantryStore(List.of());
+        MealPlan plan = leftoverPlan();
+        plan.getCartItems().removeIf(ci -> ci.getProduct().getId().equals(1L));
+        plan.getCartItems().get(0).setLeftoverG(10);   // вівсянка: 10 г, як морква «на вагу» 2 × 50 г при потребі 90 г
+        plan.getCartItems().get(0).setPantryUsedG(0);
+        plan.getCartItems().get(1).setLeftoverG(20);   // яйця: рівно поріг
+        when(mealPlanRepository.findByIdAndUserId(55L, 1L)).thenReturn(Optional.of(plan));
+
+        mealPlanService.setPurchased(1L, 55L, true);
+
+        assertThat(pantryRow(14L)).isEmpty();
+        assertThat(pantryRow(6L)).get().extracting(PantryItem::getQuantityG).isEqualTo(20);
+        assertThat(journal).extracting(PantryMovement::getDeltaG).containsExactly(20);
+        assertThat(plan.getCartItems().get(0).getLeftoverG()).isEqualTo(10);
+
+        mealPlanService.setPurchased(1L, 55L, false);
+        assertThat(pantryRows).isEmpty();
+    }
+
+    @Test
     @DisplayName("Two weeks: purchase both, unmark week 2 then week 1; grams and dates come back exactly")
     void twoWeeksRevertInReverseOrder() throws InterruptedException {
         twoWeeksPurchaseAndRevert(false);

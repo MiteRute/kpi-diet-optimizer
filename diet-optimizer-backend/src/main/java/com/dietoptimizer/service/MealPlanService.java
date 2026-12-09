@@ -53,6 +53,11 @@ import java.util.stream.Collectors;
 public class MealPlanService {
 
     private static final int DAYS = 7;
+    /**
+     * Залишок менше 20 г (20 мл) у запаси не пишемо: це здебільшого крок вагового товару (морква 90 г
+     * купується як 2 × 50 г і лишає 10 г) або дрібниця, яку ніхто не облікує. У кошику «залишок» лишається.
+     */
+    static final int MIN_PANTRY_LEFTOVER_G = 20;
 
     /**
      * «Ціни змінилися: було 2321.00 ₴, стало 2867.33 ₴, понад ліміт 2500.00 ₴ (найбільше подорожчали: …).
@@ -786,7 +791,8 @@ public class MealPlanService {
 
             int leftover = cartItem.getLeftoverG() != null ? cartItem.getLeftoverG() : 0;
             ShelfLifeCategory shelfLife = effectiveShelfLife(prod);
-            if (leftover > 0 && (shelfLife == ShelfLifeCategory.MEDIUM || shelfLife == ShelfLifeCategory.LONG)) {
+            if (leftover >= MIN_PANTRY_LEFTOVER_G
+                    && (shelfLife == ShelfLifeCategory.MEDIUM || shelfLife == ShelfLifeCategory.LONG)) {
                 if (row == null) {
                     row = PantryItem.builder().user(user).product(prod).quantityG(0).addedAt(now).build();
                     pantryByProductId.put(prod.getId(), row);
