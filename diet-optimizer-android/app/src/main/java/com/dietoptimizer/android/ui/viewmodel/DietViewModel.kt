@@ -31,7 +31,7 @@ data class ProfileDraft(
     val maxFat: Int = 85,
     val minCarbs: Int = 170,
     val maxCarbs: Int = 270,
-    val maxWeeklyBudgetUah: Int = 1800,
+    val maxWeeklyBudgetUah: Int = 2500,
     val maxCookTimeMin: Int = 45,
     val mealsPerDay: Int = 3,
     val allowedPrepTypes: Set<PrepType> = PrepType.entries.toSet(),

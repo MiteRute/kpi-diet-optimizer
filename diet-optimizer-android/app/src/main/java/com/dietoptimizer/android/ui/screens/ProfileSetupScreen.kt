@@ -1008,7 +1008,9 @@ private fun Step2BudgetAndPrepContent(
         }
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(1800, 2500, 3000, 3500).forEach { preset ->
+            // Замір профілю користувача при 2000 ₴ (experiments/budget_2000_user1.md): 10/10 планів, але щоразу з
+            // послабленим лімітом повторів і за 23-28 с, тож найменша мітка 2500 ₴
+            BUDGET_PRESETS_UAH.forEach { preset ->
                 SelectableDietChip(
                     text = "$preset ₴",
                     selected = draft.maxWeeklyBudgetUah == preset,
@@ -1027,13 +1029,6 @@ private fun Step2BudgetAndPrepContent(
                 )
             }
         }
-        Spacer(Modifier.height(8.dp))
-        // Замір на цінах магазину (experiments/budget_sweep_user1_odesa_v23.md): від 2800 ₴ — базовий ліміт повторів 10/10
-        Text(
-            text = "Від ~2800 ₴ — без компромісів у різноманітності",
-            style = MaterialTheme.typography.labelMedium,
-            color = DietColors.TextSecondary
-        )
     }
 
     // 2. Optimization priorities (1..5): scale the solver's objective weights on the backend
@@ -1495,3 +1490,6 @@ private fun ProductExclusionDialog(
         }
     }
 }
+
+/** Мітки тижневого бюджету в редакторі профілю. */
+internal val BUDGET_PRESETS_UAH = listOf(2500, 3000, 3500, 4000)
