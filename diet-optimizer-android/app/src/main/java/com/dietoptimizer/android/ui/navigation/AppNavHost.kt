@@ -41,8 +41,6 @@ import com.dietoptimizer.android.ui.viewmodel.DietViewModel
 object Routes {
     const val AUTH = "auth"
     const val PROFILE_SETUP = "profile_setup"
-    /** Редагування профілю одразу на кроці 2 (бюджет і пріоритети): «Змінити параметри». */
-    const val PROFILE_PARAMS = "profile_params"
     const val MENU = "menu"
     const val CART = "cart"
     const val SUMMARY = "summary"
@@ -117,7 +115,7 @@ fun AppNavHost(viewModel: DietViewModel) {
         if (currentRoute != Routes.DISH_DETAIL) {
             dishDetailSnackbarHostState.currentSnackbarData?.dismiss()
         }
-        if (currentRoute != Routes.PROFILE_SETUP && currentRoute != Routes.PROFILE_PARAMS) {
+        if (currentRoute != Routes.PROFILE_SETUP) {
             profileSetupSnackbarHostState.currentSnackbarData?.dismiss()
         }
     }
@@ -126,7 +124,7 @@ fun AppNavHost(viewModel: DietViewModel) {
         val msg = uiState.infoMessage ?: uiState.errorMessage
         if (!msg.isNullOrBlank() && uiState.isLoggedIn) {
             val targetHost = when (currentRouteState) {
-                Routes.PROFILE_SETUP, Routes.PROFILE_PARAMS -> profileSetupSnackbarHostState
+                Routes.PROFILE_SETUP -> profileSetupSnackbarHostState
                 Routes.DISH_DETAIL -> dishDetailSnackbarHostState
                 else -> mainSnackbarHostState
             }
@@ -260,8 +258,7 @@ fun AppNavHost(viewModel: DietViewModel) {
                 )
             }
 
-            for (setupRoute in listOf(Routes.PROFILE_SETUP, Routes.PROFILE_PARAMS)) {
-            composable(setupRoute) {
+            composable(Routes.PROFILE_SETUP) {
                 val canPop = navController.previousBackStackEntry != null
                 // Форма редагування стартує зі збереженого профілю (один раз, не після повороту екрана)
                 var editStarted by rememberSaveable { mutableStateOf(false) }
@@ -277,7 +274,6 @@ fun AppNavHost(viewModel: DietViewModel) {
                     showBackButton = canPop,
                     onBack = { navController.popBackStack() },
                     onUpdateDraft = viewModel::updateProfileDraft,
-                    initialStep = if (setupRoute == Routes.PROFILE_PARAMS && uiState.profile != null) 2 else 1,
                     generationLockedReason = viewModel.generationLockedReason(),
                     onSubmitAndGenerate = {
                         viewModel.saveProfileAndGeneratePlan { status ->
@@ -289,7 +285,6 @@ fun AppNavHost(viewModel: DietViewModel) {
                         }
                     }
                 )
-            }
             }
 
             composable(Routes.MENU) {
@@ -312,7 +307,7 @@ fun AppNavHost(viewModel: DietViewModel) {
                     },
                     onGoToCurrentWeek = viewModel::goToCurrentWeek,
                     onGoToProfileSetup = { navController.navigate(Routes.PROFILE_SETUP) },
-                    onEditGenerationParams = { navController.navigate(Routes.PROFILE_PARAMS) },
+                    onEditGenerationParams = { navController.navigate(Routes.PROFILE_SETUP) },
                     onGoToSummary = { navigateToMainTab(Routes.SUMMARY) }
                 )
               }
@@ -334,7 +329,7 @@ fun AppNavHost(viewModel: DietViewModel) {
                     },
                     onRefreshPrices = viewModel::refreshCartPrices,
                     onGoToProfileSetup = { navController.navigate(Routes.PROFILE_SETUP) },
-                    onEditGenerationParams = { navController.navigate(Routes.PROFILE_PARAMS) },
+                    onEditGenerationParams = { navController.navigate(Routes.PROFILE_SETUP) },
                     onGoToSummary = { navigateToMainTab(Routes.SUMMARY) },
                     onAcceptReplan = viewModel::acceptReplan,
                     onDeclineReplan = viewModel::declineReplan,
@@ -350,7 +345,7 @@ fun AppNavHost(viewModel: DietViewModel) {
                 SummaryScreen(
                     uiState = uiState,
                     onEditParameters = { navController.navigate(Routes.PROFILE_SETUP) },
-                    onEditGenerationParams = { navController.navigate(Routes.PROFILE_PARAMS) },
+                    onEditGenerationParams = { navController.navigate(Routes.PROFILE_SETUP) },
                     onOpenWarningDish = { item ->
                         navController.navigate(Routes.dishDetail(item.id))
                     },
