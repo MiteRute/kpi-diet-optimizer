@@ -215,7 +215,8 @@ public class MealPlanService {
                     List.of(),
                     null,
                     null,
-                    offerSyncService.priceSourceLabel()
+                    offerSyncService.priceSourceLabel(),
+                    false
             );
         }
 
@@ -326,6 +327,7 @@ public class MealPlanService {
             mealPlanRepository.flush();
         }
         plan.setStatus(PlanStatus.FEASIBLE);
+        plan.setAcceptedOverBudget(true);
         MealPlan saved = mealPlanRepository.save(plan);
         log.info("User {} took the cheapest week over budget [plan={}, cost={}]", userId, saved.getId(), saved.getTotalCostUah());
         return toPlanResponse(saved, null);
@@ -638,7 +640,7 @@ public class MealPlanService {
                 plan.getId(), previousTotal, newTotal, maxBudget, refreshResult.note(), packageChanges.size(),
                 topDeltas.isEmpty() ? "none" : topDeltas);
 
-        if (exceedsBudget) {
+        if (exceedsBudget && !plan.isAcceptedOverBudget()) {
             log.info("Refresh prices [plan={}]: before sync {} UAH -> after sync {} UAH > budget {} UAH -> "
                     + "replan proposed to the user (menu unchanged)", plan.getId(), previousTotal, newTotal, maxBudget);
         }
@@ -666,8 +668,20 @@ public class MealPlanService {
             warnings.add(DietOptimizationSolver.buildConsolidatedStalePriceWarning(staleNames));
         }
 
+        // Найдешевший тиждень, свідомо взятий понад бюджет: у бюджет не вкластися, тож замість перерахунку
+        // пропонуємо збільшити бюджет до нової вартості × 1,15
+        boolean overBudgetByChoice = plan.isAcceptedOverBudget() && exceedsBudget;
+        BigDecimal suggestedBudget = overBudgetByChoice ? InfeasibilityReportDto.suggestedBudget(newTotal) : null;
         String warningMessage = null;
-        if (exceedsBudget) {
+        if (overBudgetByChoice) {
+            warningMessage = String.format(
+                    "Ціни оновлено: найдешевший тиждень тепер коштує %s ₴ при бюджеті %s ₴. "
+                            + "Меню в межах бюджету не скласти, можна збільшити бюджет до %s ₴.",
+                    newTotal, maxBudget, suggestedBudget.setScale(0, RoundingMode.UNNECESSARY));
+            warnings.add(new PlanWarningDto("BUDGET_EXCEEDED", String.format(
+                    "Вартість кошика (%s ₴) перевищує тижневий бюджет (%s ₴). Це найдешевший тиждень, без оптимізації КБЖВ і різноманітності.",
+                    newTotal, maxBudget), null, null, null));
+        } else if (exceedsBudget) {
             warningMessage = String.format(
                     "Ціни змінилися: було %s ₴, стало %s ₴, понад бюджет %s ₴ на %s ₴.",
                     previousTotal, newTotal, maxBudget, newTotal.subtract(maxBudget).setScale(2, RoundingMode.HALF_UP)
@@ -699,9 +713,10 @@ public class MealPlanService {
                 warningMessage,
                 cartResponses,
                 packageChanges,
-                exceedsBudget,
-                exceedsBudget ? replanProposal(previousTotal, newTotal, maxBudget, topDeltas) : null,
-                false
+                exceedsBudget && !overBudgetByChoice,
+                exceedsBudget && !overBudgetByChoice ? replanProposal(previousTotal, newTotal, maxBudget, topDeltas) : null,
+                false,
+                suggestedBudget
         );
     }
 
@@ -756,7 +771,8 @@ public class MealPlanService {
                 List.of(),
                 false,
                 null,
-                true
+                true,
+                null
         );
     }
 
@@ -1518,7 +1534,8 @@ public class MealPlanService {
                 cartResponses,
                 plan.getCreatedAt(),
                 plan.getPurchasedAt(),
-                offerSyncService.priceSourceLabel()
+                offerSyncService.priceSourceLabel(),
+                plan.isAcceptedOverBudget()
         );
     }
 

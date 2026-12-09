@@ -65,6 +65,11 @@ public class MealPlan {
     @Column(name = "purchased_at")
     private LocalDateTime purchasedAt;
 
+    /** Користувач свідомо взяв найдешевший тиждень понад бюджет (V25): «Оновити ціни» не пропонує перерахунок. */
+    @Column(name = "accepted_over_budget", nullable = false)
+    @Builder.Default
+    private boolean acceptedOverBudget = false;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     @Builder.Default
     private LocalDateTime createdAt = LocalDateTime.now();

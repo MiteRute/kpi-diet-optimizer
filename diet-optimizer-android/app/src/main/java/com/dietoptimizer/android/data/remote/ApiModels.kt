@@ -364,7 +364,9 @@ data class MealPlanResponse(
     /** Позначка «Я купив(ла)»: null, кошик ще не куплено. */
     val purchasedAt: String? = null,
     /** «Сільпо, Одеса, вул. Євгена Танцюри, 51»: звідки ціни кошика; null: ціни каталогу. */
-    val priceSource: String? = null
+    val priceSource: String? = null,
+    /** Найдешевший тиждень, свідомо взятий понад бюджет: «Оновити ціни» не пропонує перерахунок. */
+    val acceptedOverBudget: Boolean = false
 )
 
 /**
@@ -430,7 +432,9 @@ data class RefreshPricesResponse(
     val replanProposed: Boolean = false,
     val replanProposal: String? = null,
     /** true: план куплено: оновлено лише показані ціни, у БД нічого не змінилося. */
-    val purchased: Boolean = false
+    val purchased: Boolean = false,
+    /** План, взятий понад бюджет: замість «Перерахувати меню?» кнопка «Збільшити бюджет до N ₴ і скласти». */
+    val suggestedBudgetUah: Double? = null
 )
 
 data class BackendErrorResponse(

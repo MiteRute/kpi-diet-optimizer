@@ -275,6 +275,8 @@ class MealPlanServiceTest {
 
         assertThat(candidate.getStatus()).isEqualTo(PlanStatus.FEASIBLE);
         assertThat(response.status()).isEqualTo(PlanStatus.FEASIBLE);
+        assertThat(candidate.isAcceptedOverBudget()).isTrue();
+        assertThat(response.acceptedOverBudget()).isTrue();
         verify(mealPlanRepository).deleteAll(List.of(sameWeek));
     }
 
@@ -1023,6 +1025,32 @@ class MealPlanServiceTest {
     }
 
     @Test
+    @DisplayName("Refresh of the cheapest week taken over budget: prices only, no re-plan proposal, raise the budget instead")
+    void refreshOfPlanTakenOverBudgetSuggestsBudgetNotReplan() {
+        MealPlan plan = oatsPlan();
+        plan.setAcceptedOverBudget(true);
+        when(mealPlanRepository.findByIdAndUserId(20L, 1L)).thenReturn(Optional.of(plan));
+        when(profileRepository.findByUserId(1L)).thenReturn(Optional.of(profile));
+        when(offerSyncService.syncOffers(any())).thenReturn(new OfferSyncResult(1, false, "ok"));
+        // 2 × 400 г по 950 ₴ = 1900 ₴ > бюджету 1800 ₴
+        when(productOfferRepository.findByProductIdInAndIsAvailableTrue(any()))
+                .thenReturn(List.of(oatsOffer(501L, "Пластівці вівсяні Х 400 г", 400, "950.00")));
+
+        RefreshPricesResponse r = mealPlanService.refreshCartPrices(1L, 20L);
+
+        assertThat(r.replanProposed()).isFalse();
+        assertThat(r.replanProposal()).isNull();
+        assertThat(r.exceedsBudget()).isTrue();
+        assertThat(r.newTotalCostUah()).isEqualByComparingTo("1900.00");
+        // 1900 × 1,15 = 2185 → 2200
+        assertThat(r.suggestedBudgetUah()).isEqualByComparingTo("2200");
+        assertThat(r.warning()).contains("найдешевший тиждень тепер коштує 1900.00 ₴").contains("до 2200 ₴");
+        assertThat(plan.getTotalCostUah()).isEqualByComparingTo("1900.00");
+        assertThat(plan.getWarningsJson()).contains("BUDGET_EXCEEDED");
+        verify(solver, never()).solve(any());
+    }
+
+    @Test
     @DisplayName("Refresh: prices above budget -> no silent re-plan, a proposal with numbers is returned")
     void refreshOverBudgetProposesReplan() {
         MealPlan plan = oatsPlan();
@@ -1036,6 +1064,7 @@ class MealPlanServiceTest {
         RefreshPricesResponse r = mealPlanService.refreshCartPrices(1L, 20L);
 
         assertThat(r.replanProposed()).isTrue();
+        assertThat(r.suggestedBudgetUah()).isNull();
         assertThat(r.replanProposal())
                 .contains("було 39.90 ₴, стало 1900.00 ₴")
                 .contains("ліміт 1800.00 ₴")

@@ -1074,13 +1074,14 @@ class DietViewModel(
     }
 
     /** «Збільшити бюджет до N ₴ і скласти»: зберігає профіль з новим бюджетом і складає меню того ж тижня. */
-    fun raiseBudgetAndGenerate(onResult: ((PlanStatus) -> Unit)? = null) {
+    fun raiseBudgetAndGenerate(budgetUah: Double? = null, onResult: ((PlanStatus) -> Unit)? = null) {
         val state = _uiState.value
-        val report = state.activePlan?.infeasibilityReport ?: return
-        val newBudget = report.suggestedBudgetUah?.roundToInt() ?: return
+        val plan = state.activePlan ?: return
+        // Бюджет із кнопки «Оновити ціни» (план понад бюджет) або з відповіді «Бюджет замалий»
+        val newBudget = (budgetUah ?: plan.infeasibilityReport?.suggestedBudgetUah)?.roundToInt() ?: return
         val profile = state.profile ?: return
         if (state.isGeneratingPlan) return
-        val week = parseIsoDateOrNull(state.activePlan.startDate)?.let(::mondayOf)?.toString() ?: generationWeekOrNull()
+        val week = parseIsoDateOrNull(plan.startDate)?.let(::mondayOf)?.toString() ?: generationWeekOrNull()
         viewModelScope.launch {
             _uiState.update { it.copy(isGeneratingPlan = true, errorMessage = null, lastRefreshPricesResponse = null) }
             val request = ProfileDraft.fromResponse(profile).copy(maxWeeklyBudgetUah = newBudget).toRequest()

@@ -10,6 +10,8 @@ import java.util.List;
  * користувачу перерахувати меню: це робить окремий запит {@code POST /api/plans/{id}/replan}.
  * <p>{@code purchased = true}: кошик позначено як куплений: збережені суми не змінено, {@code shoppingCart} і
  * {@code newTotalCostUah}: поточні ціни тих самих упаковок (лише для показу), перерахунок не пропонується.
+ * <p>План, свідомо взятий понад бюджет («найдешевший тиждень»): ціни оновлюються, перерахунок не пропонується
+ * (у бюджет не вкластися), {@code suggestedBudgetUah} пропонує збільшити бюджет.
  */
 public record RefreshPricesResponse(
         Long planId,
@@ -24,5 +26,10 @@ public record RefreshPricesResponse(
         List<String> packageChanges,
         boolean replanProposed,
         String replanProposal,
-        boolean purchased
+        boolean purchased,
+        /**
+         * Лише для плану, свідомо взятого понад бюджет: перерахунок у бюджет не пропонується, натомість
+         * «Збільшити бюджет до N ₴ і скласти» (нова вартість × 1,15, вгору до 100 ₴). Інакше null.
+         */
+        BigDecimal suggestedBudgetUah
 ) {}

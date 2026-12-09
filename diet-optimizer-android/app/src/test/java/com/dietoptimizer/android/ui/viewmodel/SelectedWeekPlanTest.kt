@@ -169,6 +169,21 @@ class SelectedWeekPlanTest {
         assertNull(WeekLocks.regenerateLockedReason(state.selectedWeekStart, state.activePlan))
     }
 
+    @Test
+    fun refreshOfWeekTakenOverBudgetOffersBudgetNotReplan() {
+        responses["refreshCartPrices"] = {
+            RefreshPricesResponse(
+                planId = planA.id!!, previousTotalCostUah = 2097.7, newTotalCostUah = 2110.0, deltaCostUah = 12.3,
+                maxWeeklyBudgetUah = 2000.0, exceedsBudget = true, usedFallbackSnapshot = false,
+                warning = "Ціни оновлено", replanProposed = false, suggestedBudgetUah = 2500.0
+            )
+        }
+        vm.refreshCartPrices(planA.id!!)
+        val state = await { !it.isRefreshingPrices && it.lastRefreshPricesResponse != null }
+        assertNull("діалог «Перерахувати меню?» для тижня понад бюджет за вибором", state.pendingReplanProposal)
+        assertEquals(2500.0, state.lastRefreshPricesResponse!!.suggestedBudgetUah!!, 0.0)
+    }
+
     private fun assertWeekBShownUnlocked() {
         val state = vm.uiState.value
         assertEquals(weekB.toString(), state.selectedWeekStart)

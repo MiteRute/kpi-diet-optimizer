@@ -346,6 +346,7 @@ fun AppNavHost(viewModel: DietViewModel) {
                     onAcceptReplan = viewModel::acceptReplan,
                     onDeclineReplan = viewModel::declineReplan,
                     onReopenReplan = viewModel::reopenReplanProposal,
+                    onRaiseBudget = { budget -> viewModel.raiseBudgetAndGenerate(budget) },
                     onSetPurchased = viewModel::setPlanPurchased
                 )
               }

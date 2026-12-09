@@ -58,6 +58,8 @@ fun CartScreen(
     onAcceptReplan: () -> Unit = {},
     onDeclineReplan: () -> Unit = {},
     onReopenReplan: () -> Unit = {},
+    /** План понад бюджет за вибором: «Збільшити бюджет до N ₴ і скласти» після «Оновити ціни». */
+    onRaiseBudget: (Double) -> Unit = {},
     onSetPurchased: (Long, Boolean) -> Unit = { _, _ -> }
 ) {
     val plan = uiState.activePlan
@@ -320,7 +322,9 @@ fun CartScreen(
                 item {
                     // Червоний лише коли підсумок справді понад бюджет; інакше (меню перераховано в бюджет): жовтий
                     // Куплений план: лише довідка про сьогоднішні ціни, без тривоги про бюджет
-                    val alarm = overBudget && lastRefresh?.purchased != true
+                    // Найдешевший тиждень, свідомо взятий понад бюджет: не тривога, а довідка і пропозиція бюджету
+                    val raiseTo = lastRefresh?.suggestedBudgetUah?.takeIf { lastRefresh.purchased != true }
+                    val alarm = overBudget && lastRefresh?.purchased != true && raiseTo == null
                     StatusBannerCard(
                         title = when {
                             lastRefresh?.purchased == true -> "Ціни на сьогодні"
@@ -347,6 +351,18 @@ fun CartScreen(
                             }
                         } else null
                     )
+                }
+                lastRefresh?.suggestedBudgetUah?.takeIf { lastRefresh.purchased != true }?.let { budget ->
+                    item {
+                        TwoLineDietButton(
+                            title = "Збільшити бюджет до ${formatInt(budget.roundToInt())} ₴",
+                            subtitle = "і скласти меню",
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !uiState.isGeneratingPlan && !isPastWeek,
+                            outlined = true,
+                            onClick = { onRaiseBudget(budget) }
+                        )
+                    }
                 }
             }
 
