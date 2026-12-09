@@ -5,7 +5,7 @@ spring:
   application:
     name: diet-optimizer-backend
   datasource:
-    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/diet_optimizer}
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5433/diet_optimizer}
     username: ${SPRING_DATASOURCE_USERNAME:diet_user}
     password: ${SPRING_DATASOURCE_PASSWORD:diet_pass}
   jpa:

@@ -135,7 +135,7 @@ class MatchesReviewIT {
     private static List<Product> loadProducts() throws Exception {
         List<Product> products = new ArrayList<>();
         try (Connection conn = DriverManager.getConnection(
-                env("EXPERIMENT_DB_URL", "jdbc:postgresql://localhost:5432/diet_optimizer"),
+                env("EXPERIMENT_DB_URL", "jdbc:postgresql://localhost:5433/diet_optimizer"),
                 env("EXPERIMENT_DB_USER", "diet_user"),
                 env("EXPERIMENT_DB_PASSWORD", "diet_pass"));
              Statement st = conn.createStatement();

@@ -11,7 +11,7 @@ Monolithic REST API backend in `diet-optimizer-backend/` for a mobile app that g
 - **Optimization Engine:** Google OR-Tools (`com.google.ortools:ortools-java`) using **CP-SAT Solver**
 - **Auth:** Spring Security + stateless JWT (email + password, min 8 chars with letters & digits). No Google OAuth or admin UI required for MVP.
 - **API Docs:** Springdoc OpenAPI (Swagger UI at `/swagger-ui.html`)
-- **Deployment:** `Dockerfile` + `docker-compose.yml` (PostgreSQL + Backend)
+- **Deployment:** `Dockerfile` + `docker-compose.yml` (PostgreSQL + Backend). Ports are bound to `127.0.0.1` only: PostgreSQL `127.0.0.1:5433` (5432 inside Docker, `POSTGRES_PORT`), backend `127.0.0.1:8080`. Outside Docker the default datasource URL is `jdbc:postgresql://localhost:5433/diet_optimizer`.
 
 ## 3. Database Schema (Flyway `V1__init.sql`)
 1. `users`: `id`, `email` (unique), `password_hash`, `role` (`USER`/`ADMIN`), `created_at`

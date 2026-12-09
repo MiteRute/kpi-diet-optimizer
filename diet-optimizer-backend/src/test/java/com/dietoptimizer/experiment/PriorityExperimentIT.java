@@ -84,7 +84,7 @@ class PriorityExperimentIT {
         Profile userProfile = null;
         String userId = System.getProperty("experiment.userId", "");
         try (Connection conn = DriverManager.getConnection(
-                env("EXPERIMENT_DB_URL", "jdbc:postgresql://localhost:5432/diet_optimizer"),
+                env("EXPERIMENT_DB_URL", "jdbc:postgresql://localhost:5433/diet_optimizer"),
                 env("EXPERIMENT_DB_USER", "diet_user"),
                 env("EXPERIMENT_DB_PASSWORD", "diet_pass"))) {
             data = loadCatalog(conn);
