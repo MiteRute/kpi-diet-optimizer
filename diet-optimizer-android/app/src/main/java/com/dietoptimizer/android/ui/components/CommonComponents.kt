@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -424,7 +426,13 @@ fun generationParamsLine(profile: com.dietoptimizer.android.data.remote.ProfileR
 }
 
 @Composable
-fun EmptyPlanStateCard(
+/**
+ * Порожній стан тижня на «Меню», «Кошик» і «Підсумок»: один компонент, тож картка стоїть у тому самому місці
+ * (від верху, не по центру) і має ту саму ширину; іконка, заголовок, опис (тексти розраховані на три рядки,
+ * без резервування порожніх рядків), однаковий відступ до кнопки, далі рядок параметрів і «Змінити параметри».
+ * Між екранами відрізняються лише іконка, заголовок і опис.
+ */
+fun EmptyWeekStateCard(
     icon: ImageVector,
     title: String,
     subtitle: String,
@@ -436,9 +444,7 @@ fun EmptyPlanStateCard(
     /** Звичайний текст під кнопкою: поточні параметри генерації (сам не натискається). */
     paramsText: String? = null,
     /** Текстова кнопка «Змінити параметри» під [paramsText]: редагування профілю з кроку 1. */
-    onEditParams: (() -> Unit)? = null,
-    /** Мінімум рядків підзаголовка: 3 вирівнює картки Меню й Кошика; коротший текст може взяти 1. */
-    subtitleMinLines: Int = 3
+    onEditParams: (() -> Unit)? = null
 ) {
     Column(
         modifier = modifier
@@ -451,8 +457,9 @@ fun EmptyPlanStateCard(
         modifier = Modifier
             .weight(1f)
             .fillMaxWidth()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.Center,
+            .verticalScroll(rememberScrollState())
+            .padding(start = 18.dp, end = 18.dp, top = EMPTY_WEEK_CARD_TOP, bottom = 24.dp),
+        verticalArrangement = Arrangement.Top,
         horizontalAlignment = Alignment.CenterHorizontally
       ) {
         DietCard(modifier = Modifier.fillMaxWidth()) {
@@ -476,10 +483,11 @@ fun EmptyPlanStateCard(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodyMedium,
+                    color = DietColors.TextSecondary,
                     textAlign = TextAlign.Center,
-                    minLines = subtitleMinLines
+                    modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(EMPTY_WEEK_BUTTON_GAP))
                 PrimaryGreenButton(
                     text = buttonText,
                     modifier = Modifier.fillMaxWidth(),
@@ -874,3 +882,7 @@ fun PlanGeneratingDialog() {
         }
     }
 }
+
+/** Відступ картки порожнього тижня від тижневої смуги і від опису до кнопки: однакові на всіх трьох екранах. */
+private val EMPTY_WEEK_CARD_TOP = 24.dp
+private val EMPTY_WEEK_BUTTON_GAP = 20.dp

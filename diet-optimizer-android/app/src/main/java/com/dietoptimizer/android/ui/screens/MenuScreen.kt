@@ -74,7 +74,7 @@ fun MenuScreen(
 
     if (plan == null && profile != null && !uiState.isSwitchingPlan) {
         if (isPastWeek) {
-            EmptyPlanStateCard(
+            EmptyWeekStateCard(
                 screenTitle = "Меню на тиждень",
                 icon = Icons.Rounded.CalendarMonth,
                 title = "На цей тиждень плану немає",
@@ -83,11 +83,11 @@ fun MenuScreen(
                 onButtonClick = onGoToCurrentWeek
             )
         } else {
-            EmptyPlanStateCard(
+            EmptyWeekStateCard(
                 screenTitle = "Меню на тиждень",
                 icon = Icons.Rounded.CalendarMonth,
                 title = "На цей тиждень меню ще немає",
-                subtitle = "Складемо меню на 7 днів з урахуванням бюджету, КБЖВ і домашніх запасів.",
+                subtitle = "Складемо меню на 7 днів з урахуванням бюджету, КБЖВ і домашніх запасів. Це займе до 30 секунд.",
                 buttonText = if (uiState.isGeneratingPlan) "Генерація плану..." else "Скласти меню на цей тиждень",
                 onButtonClick = { if (!uiState.isGeneratingPlan) onGenerateWeekPlan() },
                 paramsText = generationParamsLine(profile),
@@ -110,7 +110,7 @@ fun MenuScreen(
     }
 
     if (plan == null) {
-        EmptyPlanStateCard(
+        EmptyWeekStateCard(
             screenTitle = "Меню на тиждень",
             icon = Icons.Rounded.CalendarMonth,
             title = "Ще немає активного меню",

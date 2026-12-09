@@ -55,16 +55,15 @@ fun SummaryScreen(
     }
 
     if (plan == null && profile != null) {
-        EmptyPlanStateCard(
+        EmptyWeekStateCard(
             screenTitle = "Підсумок плану",
             icon = Icons.Rounded.BarChart,
             title = "Підсумку ще немає",
             subtitle = if (isPastWeek) {
                 "На цей минулий тиждень плану немає."
             } else {
-                "На цей тиждень меню ще немає.\nТут з'являться вартість тижня, час готування, середня калорійність і попередження."
+                "На цей тиждень меню ще немає. Тут з'являться вартість тижня, час готування, середня калорійність і попередження."
             },
-            subtitleMinLines = 1,
             buttonText = when {
                 isPastWeek -> "До поточного тижня"
                 uiState.isGeneratingPlan -> "Генерація плану..."
@@ -83,7 +82,7 @@ fun SummaryScreen(
     }
 
     if (plan == null) {
-        EmptyPlanStateCard(
+        EmptyWeekStateCard(
             screenTitle = "Підсумок плану",
             icon = Icons.Rounded.BarChart,
             title = "Немає результатів оптимізації",

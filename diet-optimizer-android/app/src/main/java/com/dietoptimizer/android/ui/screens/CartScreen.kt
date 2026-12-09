@@ -81,7 +81,7 @@ fun CartScreen(
     }
 
     if (plan == null && profile != null) {
-        EmptyPlanStateCard(
+        EmptyWeekStateCard(
             screenTitle = "Кошик покупок",
             icon = Icons.Rounded.ShoppingCart,
             title = "Кошик порожній",
@@ -108,7 +108,7 @@ fun CartScreen(
     }
 
     if (plan == null || plan.status != PlanStatus.FEASIBLE || plan.id == null) {
-        EmptyPlanStateCard(
+        EmptyWeekStateCard(
             screenTitle = "Кошик покупок",
             icon = Icons.Rounded.ShoppingCart,
             title = "Кошик порожній",
