@@ -21,7 +21,7 @@ docker compose up -d --build
 
 Налаштування беруться з файлу `.env` поруч із `docker-compose.yml` (у репозиторій не додається): `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `APP_JWT_SECRET`, `MAIL_*`, `GOOGLE_WEB_CLIENT_ID`, `SILPO_*`. Без `APP_JWT_SECRET` (або з ключем коротшим за 32 байти) backend не стартує. API доступне на `http://localhost:8080`, документація Swagger: `http://localhost:8080/swagger-ui.html`.
 
-Значення за замовчуванням у `docker-compose.yml` (назва бази, користувач, пароль, порти) призначені лише для локальної розробки.
+Значення за замовчуванням у `docker-compose.yml` (назва бази, користувач, пароль, порти) призначені лише для локальної розробки. Порти PostgreSQL і backend відкриті тільки на `127.0.0.1`.
 
 ## Збірка Android
 
