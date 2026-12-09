@@ -275,10 +275,12 @@ fun TwoLineDietButton(
     enabled: Boolean = true,
     outlined: Boolean = false
 ) {
-    val content: @Composable RowScope.() -> Unit = {
+    // Колір тексту задаємо явно: тема дає LocalTextStyle з кольором, і він перебиває contentColor кнопки
+    val content: @Composable RowScope.(Color) -> Unit = { textColor ->
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 text = title,
+                color = textColor,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 15.sp,
                 lineHeight = 19.sp,
@@ -286,6 +288,7 @@ fun TwoLineDietButton(
             )
             Text(
                 text = subtitle,
+                color = textColor,
                 fontWeight = FontWeight.Medium,
                 fontSize = 13.sp,
                 lineHeight = 17.sp,
@@ -309,7 +312,7 @@ fun TwoLineDietButton(
                 disabledContainerColor = DietColors.CardSurface,
                 disabledContentColor = DietColors.TextSecondary.copy(alpha = 0.6f)
             ),
-            content = content
+            content = { content(Color.Unspecified) }
         )
     } else {
         Button(
@@ -325,7 +328,7 @@ fun TwoLineDietButton(
                 disabledContentColor = Color.White
             ),
             elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
-            content = content
+            content = { content(Color.White) }
         )
     }
 }
