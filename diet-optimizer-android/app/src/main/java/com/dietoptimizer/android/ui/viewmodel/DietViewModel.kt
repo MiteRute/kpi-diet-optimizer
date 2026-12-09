@@ -1076,7 +1076,8 @@ class DietViewModel(
                             products = products,
                             recipes = recipes,
                             lastRefreshPricesResponse = resp,
-                            pendingReplanProposal = resp.takeIf { it.replanProposed && !it.purchased },
+                            // Нічого не змінилося: без діалогу, червоний банер з «Перерахувати» лишається
+                            pendingReplanProposal = resp.takeIf { it.replanProposed && !it.purchased && !it.unchanged },
                             infoMessage = if (resp.warning.isNullOrBlank()) "Ціни успішно оновлено" else null
                         )
                     }

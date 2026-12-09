@@ -434,7 +434,9 @@ data class RefreshPricesResponse(
     /** true: план куплено: оновлено лише показані ціни, у БД нічого не змінилося. */
     val purchased: Boolean = false,
     /** План, взятий понад бюджет: замість «Перерахувати меню?» кнопка «Збільшити бюджет до N ₴ і скласти». */
-    val suggestedBudgetUah: Double? = null
+    val suggestedBudgetUah: Double? = null,
+    /** Було = стало (підсумок, ціни, упаковки): діалог «Перерахувати меню?» не відкривається сам. */
+    val unchanged: Boolean = false
 )
 
 data class BackendErrorResponse(

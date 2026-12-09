@@ -60,14 +60,14 @@ public class MealPlanService {
     static final int MIN_PANTRY_LEFTOVER_G = 20;
 
     /**
-     * «Ціни змінилися: було 2321.00 ₴, стало 2867.33 ₴, понад ліміт 2500.00 ₴ (найбільше подорожчали: …).
+     * «Ціни змінилися: було 2321.00 ₴, стало 2867.33 ₴, понад ліміт 2500.00 ₴ (найбільші зміни: …, зі знаком).
      * Перерахувати меню тижня в межах бюджету? Ручні заміни страв буде скинуто.»
      */
     static String replanProposal(BigDecimal before, BigDecimal afterSync, BigDecimal budget, String topDeltas) {
         return String.format("Ціни змінилися: було %s ₴, стало %s ₴, понад ліміт %s ₴%s. "
                         + "Перерахувати меню тижня в межах бюджету? Ручні заміни страв буде скинуто.",
                 before, afterSync, budget,
-                topDeltas == null || topDeltas.isEmpty() ? "" : " (найбільше подорожчали: " + topDeltas + ")");
+                topDeltas == null || topDeltas.isEmpty() ? "" : " (найбільші зміни: " + topDeltas + ")");
     }
 
     /** Віртуальні потоки для синхронізації Сільпо з обмеженням часу під час генерації плану. */
@@ -649,9 +649,14 @@ public class MealPlanService {
 
         BigDecimal maxBudget = profile != null ? profile.getMaxWeeklyBudgetUah() : null;
         boolean exceedsBudget = maxBudget != null && newTotal.compareTo(maxBudget) > 0;
+        // Було = стало: ні підсумок, ні ціни, ні упаковки не змінилися. Діалог «Перерахувати меню?» не потрібен,
+        // червоний банер з «Перерахувати» лишається
+        boolean unchanged = previousTotal.compareTo(newTotal) == 0 && packageChanges.isEmpty()
+                && deltaByProduct.values().stream().allMatch(d -> d.signum() == 0);
         String topDeltas = deltaByProduct.entrySet().stream()
                 .filter(e -> e.getValue().signum() != 0)
-                .sorted(Map.Entry.<String, BigDecimal>comparingByValue().reversed())
+                // Найбільші зміни за модулем, зі знаком: і подорожчання, і здешевлення
+                .sorted(Comparator.comparing((Map.Entry<String, BigDecimal> e) -> e.getValue().abs()).reversed())
                 .limit(5)
                 .map(e -> e.getKey() + " " + (e.getValue().signum() > 0 ? "+" : "") + e.getValue().setScale(2, RoundingMode.HALF_UP) + " ₴")
                 .collect(Collectors.joining(", "));
@@ -707,13 +712,17 @@ public class MealPlanService {
             warnings.add(new PlanWarningDto("BUDGET_EXCEEDED", String.format(
                     "Вартість кошика (%s ₴) перевищує тижневий бюджет (%s ₴). Це найдешевший тиждень, без оптимізації КБЖВ і різноманітності.",
                     newTotal, maxBudget), null, null, null));
+        } else if (exceedsBudget && unchanged) {
+            warningMessage = String.format("Ціни не змінилися: кошик %s ₴, понад бюджет %s ₴ на %s ₴.",
+                    newTotal, maxBudget, newTotal.subtract(maxBudget).setScale(2, RoundingMode.HALF_UP));
+            warnings.add(new PlanWarningDto("BUDGET_EXCEEDED", warningMessage, null, null, null));
         } else if (exceedsBudget) {
             warningMessage = String.format(
                     "Ціни змінилися: було %s ₴, стало %s ₴, понад бюджет %s ₴ на %s ₴.",
                     previousTotal, newTotal, maxBudget, newTotal.subtract(maxBudget).setScale(2, RoundingMode.HALF_UP)
             );
             if (!topDeltas.isEmpty()) {
-                warningMessage += " Найбільше подорожчали: " + topDeltas + ".";
+                warningMessage += " Найбільші зміни: " + topDeltas + ".";
             }
             warnings.add(new PlanWarningDto("BUDGET_EXCEEDED", warningMessage, null, null, null));
         } else if (refreshResult.usedFallback() && hasStaleItems) {
@@ -742,7 +751,8 @@ public class MealPlanService {
                 exceedsBudget && !overBudgetByChoice,
                 exceedsBudget && !overBudgetByChoice ? replanProposal(previousTotal, newTotal, maxBudget, topDeltas) : null,
                 false,
-                suggestedBudget
+                suggestedBudget,
+                unchanged
         );
     }
 
@@ -798,7 +808,8 @@ public class MealPlanService {
                 false,
                 null,
                 true,
-                null
+                null,
+                delta.signum() == 0
         );
     }
 

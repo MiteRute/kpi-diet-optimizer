@@ -1154,6 +1154,36 @@ class MealPlanServiceTest {
         verify(solver, never()).solve(any());
         verify(mealPlanRepository, never()).deleteAll(any());
         verify(offerSyncService, times(1)).syncOffers(any());
+        assertThat(r.unchanged()).isFalse();
+
+        // Повторне «Оновити ціни» без змін: було = стало, діалог не потрібен, банер з «Перерахувати» лишається
+        RefreshPricesResponse again = mealPlanService.refreshCartPrices(1L, 20L);
+        assertThat(again.unchanged()).isTrue();
+        assertThat(again.replanProposed()).isTrue();
+        assertThat(again.exceedsBudget()).isTrue();
+        assertThat(again.warning()).isEqualTo("Ціни не змінилися: кошик 1900.00 ₴, понад бюджет 1800.00 ₴ на 100.00 ₴.");
+    }
+
+    @Test
+    @DisplayName("Refresh over budget lists the biggest changes by size with their sign, price drops included")
+    void refreshListsBiggestChangesWithSign() {
+        MealPlan plan = oatsPlan();
+        plan.getCartItems().get(0).setTotalCostUah(new BigDecimal("1930.00"));
+        plan.getCartItems().add(ShoppingCartItem.builder().id(31L).plan(plan).product(eggs)
+                .packagesToBuy(1).totalNeededG(0).pantryUsedG(0).leftoverG(0)
+                .totalCostUah(new BigDecimal("40.00")).isPriceStale(false).build());
+        when(mealPlanRepository.findByIdAndUserId(20L, 1L)).thenReturn(Optional.of(plan));
+        when(profileRepository.findByUserId(1L)).thenReturn(Optional.of(profile));
+        when(offerSyncService.syncOffers(any())).thenReturn(new OfferSyncResult(1, false, "ok"));
+        // Вівсянка 1930 → 1900 (-30), яйця 40 → 0 (потреба 0): обидві зміни зі знаком мінус
+        when(productOfferRepository.findByProductIdInAndIsAvailableTrue(any()))
+                .thenReturn(List.of(oatsOffer(501L, "Пластівці вівсяні Х 400 г", 400, "950.00")));
+
+        RefreshPricesResponse r = mealPlanService.refreshCartPrices(1L, 20L);
+
+        assertThat(r.warning()).contains("Найбільші зміни: Яйця курячі С1 -40.00 ₴, Вівсяні пластівці -30.00 ₴.")
+                .doesNotContain("подорожчали");
+        assertThat(r.replanProposal()).contains("найбільші зміни: Яйця курячі С1 -40.00 ₴");
     }
 
     @Test
