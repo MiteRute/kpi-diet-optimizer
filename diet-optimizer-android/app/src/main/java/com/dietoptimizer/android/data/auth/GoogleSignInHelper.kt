@@ -27,7 +27,7 @@ object GoogleSignInHelper {
         val serverClientId = BuildConfig.GOOGLE_WEB_CLIENT_ID.trim()
         if (serverClientId.isBlank()) {
             return GoogleSignInResult.Error(
-                "Вхід через Google не налаштовано (додайте GOOGLE_WEB_CLIENT_ID у local.properties)"
+                "Вхід через Google не налаштовано"
             )
         }
 
