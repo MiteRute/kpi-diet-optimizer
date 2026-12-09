@@ -166,6 +166,30 @@ public class SilpoPriceMatcher {
     /** Частка від найкращої релевантності, нижче якої пропозиція відкидається. */
     static final double RELATIVE_RELEVANCE = 0.75;
 
+    /*
+     * Фасована молочка (йогурт, молоко, кефір, сир кисломолочний). Акційне відро 1 кг йогурту за 99,90 ₴/кг
+     * робило «найдешевшу за кг» опорою правила ×1,8 і відсікало всі звичайні стакани (≈200 ₴/кг), а ліміт
+     * «5 найдешевших за кг» витісняв молоко 500 мл і кефір 250 г пляшками 870-900 мл. Тому для молочки:
+     * опора ×1,8: медіана регулярних цін за кг (ціна до акції, якщо є); жирність товару в межах ±1 п. п.
+     * від жирності продукту; без смакових і дитячих; у молока й кефіру спершу найдешевша пропозиція кожної
+     * розмірної групи, далі найдешевші за кг, разом до {@link #DAIRY_OFFER_CAP}. Овочі, м'ясо, риба: як було.
+     */
+    /** Найбільше пропозицій на продукт для молока й кефіру (розмірні групи), щоб не сповільнити решатель. */
+    static final int DAIRY_OFFER_CAP = 8;
+    /** Допустима різниця жирності товару і продукту, відсоткових пунктів (2 % → 3 % так, 7 % ні). */
+    static final double DAIRY_FAT_TOLERANCE = 1.0;
+    /** Межі розмірних груп молока й кефіру, г: до 350, 350-699, від 700. */
+    static final int[] DAIRY_SIZE_GROUP_BOUNDS = {350, 700};
+
+    private static final List<String> DAIRY_HEAD_ROOTS = List.of("йогурт", "молок", "кефір");
+    private static final List<String> DAIRY_SIZE_GROUP_ROOTS = List.of("молок", "кефір");
+    private static final List<String> DAIRY_FLAVOR_ROOTS = List.of(
+            "полуниц", "суниц", "малин", "банан", "чорниц", "персик", "вишн", "фісташ", "манго", "ваніл",
+            "яблук", "інжир", "грейпфрут", "наповнювач", "смак", "какао", "шоколад", "кокос", "горіх", "злак",
+            "мюслі", "ягід", "фрукт", "карамел", "дитяч", "дітей", "малюк"
+    );
+    private static final Pattern FAT_PERCENT_PATTERN = Pattern.compile("(\\d+(?:[.,]\\d+)?)\\s*%");
+
     private static final String FILLET_ROOT = "філе";
 
     private static final List<String> NON_FILLET_CUT_ROOTS = List.of(
@@ -244,6 +268,8 @@ public class SilpoPriceMatcher {
                 : product.getName();
         List<String> queryTokens = coreTokens(referenceQuery);
         BigDecimal catalogPerKg = catalogPricePerKg(product);
+        boolean dairy = isPackagedDairy(product, queryTokens);
+        OptionalDouble productFat = dairy ? fatPercent(referenceQuery) : OptionalDouble.empty();
 
         List<ScoredCandidate> validCandidates = new ArrayList<>();
         for (int i = 0; i < candidates.size(); i++) {
@@ -252,6 +278,9 @@ public class SilpoPriceMatcher {
                     || isNonFood(candidate.title())
                     || hasDisallowedStopWord(referenceText, candidate.title())
                     || !matchesFilletCutRule(referenceText, candidate.title())) {
+                continue;
+            }
+            if (dairy && (hasDairyFlavor(candidate.title()) || !fatMatches(productFat, candidate.title()))) {
                 continue;
             }
 
@@ -353,25 +382,117 @@ public class SilpoPriceMatcher {
 
         List<OfferMatch> result = new ArrayList<>();
         Set<String> seen = new HashSet<>();
-        BigDecimal cheapestPerKg = sorted.get(0).pricePerKg();
-        BigDecimal relativeCap = cheapestPerKg.multiply(MAX_RELATIVE_PRICE_PER_KG);
+        // Опора правила ×1,8: найдешевша за кг; для молочки: медіана регулярних цін за кг
+        BigDecimal anchorPerKg = dairy ? medianRegularPerKg(sorted) : sorted.get(0).pricePerKg();
+        String anchorName = dairy ? "the median regular price" : "the cheapest offer";
+        BigDecimal relativeCap = anchorPerKg.multiply(MAX_RELATIVE_PRICE_PER_KG);
+        boolean sizeGroups = dairy && queryTokens.stream().findFirst()
+                .map(head -> DAIRY_SIZE_GROUP_ROOTS.stream().anyMatch(head::startsWith)).orElse(false);
+        List<ScoredCandidate> eligible = new ArrayList<>();
         for (ScoredCandidate sc : sorted) {
             if (sc.pricePerKg().compareTo(relativeCap) > 0) {
-                log.info("Skipping Silpo item for product [id={}, name='{}']: {} UAH/kg is more than {}x the cheapest offer ({} UAH/kg): '{}', {} g, {} UAH",
-                        product.getId(), product.getName(), sc.pricePerKg(), MAX_RELATIVE_PRICE_PER_KG, cheapestPerKg,
-                        sc.candidate().title(), sc.packageSizeG(), sc.priceUah());
+                log.info("Skipping Silpo item for product [id={}, name='{}']: {} UAH/kg is more than {}x {} ({} UAH/kg): '{}', {} g, {} UAH",
+                        product.getId(), product.getName(), sc.pricePerKg(), MAX_RELATIVE_PRICE_PER_KG, anchorName,
+                        anchorPerKg, sc.candidate().title(), sc.packageSizeG(), sc.priceUah());
                 continue;
             }
             if (!seen.add(sc.packageSizeG() + "|" + sc.priceUah().toPlainString())) {
                 continue;
             }
+            eligible.add(sc);
+        }
+        List<ScoredCandidate> chosen = sizeGroups ? pickBySizeGroups(eligible, Math.max(limit, DAIRY_OFFER_CAP))
+                : eligible.subList(0, Math.min(limit, eligible.size()));
+        for (ScoredCandidate sc : chosen) {
             result.add(new OfferMatch(sc.candidate(), sc.packageSizeG(), sc.priceUah(), sc.oldPriceUah(),
                     sc.candidate().weighted(), sc.pricePerKg()));
-            if (result.size() >= limit) {
-                break;
-            }
         }
         return result;
+    }
+
+    /**
+     * Молоко й кефір: спершу найдешевша за кг пропозиція кожної розмірної групи (щоб мала пляшка не
+     * витіснялася великими), далі решта за ціною за кг; разом не більше {@code cap}; порядок: за ціною за кг.
+     */
+    private static List<ScoredCandidate> pickBySizeGroups(List<ScoredCandidate> sortedByPerKg, int cap) {
+        List<ScoredCandidate> picked = new ArrayList<>();
+        Set<Integer> groupsTaken = new HashSet<>();
+        for (ScoredCandidate sc : sortedByPerKg) {
+            if (picked.size() < cap && groupsTaken.add(dairySizeGroup(sc.packageSizeG()))) {
+                picked.add(sc);
+            }
+        }
+        for (ScoredCandidate sc : sortedByPerKg) {
+            if (picked.size() >= cap) {
+                break;
+            }
+            if (!picked.contains(sc)) {
+                picked.add(sc);
+            }
+        }
+        picked.sort(Comparator.comparing(ScoredCandidate::pricePerKg)
+                .thenComparingInt(ScoredCandidate::positionIndex));
+        return picked;
+    }
+
+    static int dairySizeGroup(int sizeG) {
+        int group = 0;
+        while (group < DAIRY_SIZE_GROUP_BOUNDS.length && sizeG >= DAIRY_SIZE_GROUP_BOUNDS[group]) {
+            group++;
+        }
+        return group;
+    }
+
+    /** Медіана регулярних цін за кг (ціна до акції, якщо товар в акції), щоб акція не ставала опорою. */
+    private static BigDecimal medianRegularPerKg(List<ScoredCandidate> candidates) {
+        List<BigDecimal> perKg = new ArrayList<>(candidates.size());
+        for (ScoredCandidate sc : candidates) {
+            BigDecimal regular = sc.oldPriceUah() != null ? sc.oldPriceUah() : sc.priceUah();
+            perKg.add(regular.multiply(THOUSAND).divide(BigDecimal.valueOf(sc.packageSizeG()), 2, RoundingMode.HALF_UP));
+        }
+        Collections.sort(perKg);
+        int n = perKg.size();
+        return n % 2 == 1 ? perKg.get(n / 2)
+                : perKg.get(n / 2 - 1).add(perKg.get(n / 2)).divide(BigDecimal.valueOf(2), 2, RoundingMode.HALF_UP);
+    }
+
+    /** Фасована молочка: йогурт, молоко, кефір, сир кисломолочний (не ваговий товар). */
+    boolean isPackagedDairy(Product product, List<String> queryTokens) {
+        if (product == null || product.isWeighted() || queryTokens.isEmpty()) {
+            return false;
+        }
+        String head = queryTokens.get(0);
+        if (DAIRY_HEAD_ROOTS.stream().anyMatch(head::startsWith)) {
+            return true;
+        }
+        return head.startsWith("сир") && queryTokens.stream().anyMatch(t -> t.startsWith("кисломолочн"));
+    }
+
+    private boolean hasDairyFlavor(String candidateTitle) {
+        String normalized = normalizeText(candidateTitle);
+        return DAIRY_FLAVOR_ROOTS.stream().anyMatch(normalized::contains);
+    }
+
+    /** Жирність у назві («2,5%», «2.5 %»): остання згадка; немає: порожньо. */
+    static OptionalDouble fatPercent(String text) {
+        if (text == null) {
+            return OptionalDouble.empty();
+        }
+        Matcher m = FAT_PERCENT_PATTERN.matcher(text);
+        OptionalDouble last = OptionalDouble.empty();
+        while (m.find()) {
+            last = OptionalDouble.of(Double.parseDouble(m.group(1).replace(',', '.')));
+        }
+        return last;
+    }
+
+    /** Жирність товару в межах ±{@link #DAIRY_FAT_TOLERANCE} від продукту; якщо в одній із назв її немає: так. */
+    private static boolean fatMatches(OptionalDouble productFat, String candidateTitle) {
+        OptionalDouble candidateFat = fatPercent(candidateTitle);
+        if (productFat.isEmpty() || candidateFat.isEmpty()) {
+            return true;
+        }
+        return Math.abs(productFat.getAsDouble() - candidateFat.getAsDouble()) <= DAIRY_FAT_TOLERANCE + 1e-9;
     }
 
     /** Ціна резервної пропозиції каталогу за кг (опора захисту ×4). */

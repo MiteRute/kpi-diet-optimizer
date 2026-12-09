@@ -173,15 +173,16 @@ class SilpoPriceMatcherTest {
     @Test
     @DisplayName("Offers sorted by price per kg, duplicates (same size and price) removed, limited")
     void sortsDedupsAndLimits() {
-        Product milk = Product.builder()
-                .id(9L).name("Молоко 2.5%").packageSizeG(900)
-                .priceUah(new BigDecimal("48.90")).displayUnit("мл").unitWeightG(1).build();
+        // Не молочка: для молока й кефіру діє власна стеля (розмірні групи, до 8 пропозицій)
+        Product rice = Product.builder()
+                .id(15L).name("Рис басматі").packageSizeG(900)
+                .priceUah(new BigDecimal("48.90")).unitWeightG(1).build();
 
-        List<OfferMatch> offers = matcher.matchOffers(milk, List.of(
-                item(8001L, "Молоко пастеризоване 2.5% ТМ Ферма", "60.00", false, "900мл"),
-                item(8002L, "Молоко пастеризоване 2.5% ТМ Яготинське", "40.00", false, "0.9л"),
-                item(8004L, "Молоко пастеризоване 2.5% ТМ Інше", "40.00", false, "900 мл"),
-                item(8003L, "Молоко пастеризоване 2.5% ТМ Галичина", "55.00", false, "1л")
+        List<OfferMatch> offers = matcher.matchOffers(rice, List.of(
+                item(8001L, "Рис басматі ТМ Ферма", "60.00", false, "900г"),
+                item(8002L, "Рис басматі ТМ Яготинське", "40.00", false, "0.9кг"),
+                item(8004L, "Рис басматі ТМ Інше", "40.00", false, "900 г"),
+                item(8003L, "Рис басматі ТМ Галичина", "55.00", false, "1кг")
         ), 2);
 
         assertThat(offers).extracting(o -> o.candidate().externalId()).containsExactly(8002L, 8003L);
@@ -489,5 +490,64 @@ class SilpoPriceMatcherTest {
 
         assertThat(matcher.parseDisplayRatioGrams("шт", 200)).hasValue(200.0);
         assertThat(matcher.parseDisplayRatioGrams("шт", null)).isEmpty();
+    }
+
+    private static SilpoProductCandidate promo(long id, String title, String price, String oldPrice, String ratio) {
+        return new SilpoProductCandidate(id, title, new BigDecimal(price), false, ratio, true, 10.0,
+                oldPrice == null ? null : new BigDecimal(oldPrice), null, true);
+    }
+
+    @Test
+    @DisplayName("Dairy: a promo 1 kg yogurt bucket no longer drops regular cups; other fat levels and flavors stay out")
+    void yogurtCupsAndBucketBothReachTheSolver() {
+        Product yogurt = Product.builder().id(8L).name("Йогурт грецький 2%").packageSizeG(350)
+                .priceUah(new BigDecimal("45.15")).unitWeightG(1).build();
+        List<OfferMatch> offers = matcher.matchOffers(yogurt, List.of(
+                promo(5001L, "Йогурт Lekker по-грецьки білий натуральний 3%", "99.90", "179.00", "1кг"),
+                promo(5002L, "Йогурт Lekker По-грецьки білий 3% стакан", "47.99", "74.99", "230г"),
+                promo(5003L, "Йогурт Lactel Грецький стиль вершковий 7%, стакан", "45.99", "51.49", "230г"),
+                promo(5004L, "Йогурт Lekker з бананом та полуницею по-грецьки 3%", "57.99", "97.49", "230г"),
+                promo(5005L, "Йогурт «Молокія» білий по-грецьки густий 8%, стакан", "59.99", null, "300г")), 5);
+
+        // Раніше: лише відро (стакан 208,65 ₴/кг > 1,8 × 99,90). Тепер опора: медіана регулярних цін за кг
+        assertThat(offers).extracting(OfferMatch::packageSizeG).containsExactly(1000, 230);
+        assertThat(offers).extracting(m -> m.candidate().externalId()).containsExactly(5001L, 5002L);
+    }
+
+    @Test
+    @DisplayName("Dairy: milk keeps one offer per size group (500 ml is not pushed out by five 870 ml bottles), at most 8")
+    void milkKeepsSmallBottleNextToLargeOnes() {
+        Product milk = Product.builder().id(9L).name("Молоко 2.5%").packageSizeG(900)
+                .priceUah(new BigDecimal("52.75")).unitWeightG(1).build();
+        List<OfferMatch> offers = matcher.matchOffers(milk, List.of(
+                promo(5101L, "Молоко пастеризоване Молокія 2,5% пляшка", "59.99", "75.99", "870г"),
+                promo(5102L, "Молоко «Галичина» «Українське» 2,5%", "61.99", "69.99", "870г"),
+                promo(5103L, "Молоко ПростоНаше пряжене 2,5% пляшка", "62.99", "76.49", "870г"),
+                promo(5104L, "Молоко пастеризоване Селянське мікрофільтроване 2,5%", "65.99", null, "850г"),
+                promo(5105L, "Молоко ультрапастеризоване Молокія Ультра 2,5%", "72.49", null, "900г"),
+                promo(5106L, "Молоко ультрапастеризоване «Селянське» 2,5%", "49.99", null, "500г"),
+                promo(5107L, "Молоко ультрапастеризоване «Слов'яночка» 1%", "55.99", null, "1000г")), 5);
+
+        assertThat(offers).extracting(OfferMatch::packageSizeG).contains(500, 870);
+        assertThat(offers).hasSizeLessThanOrEqualTo(SilpoPriceMatcher.DAIRY_OFFER_CAP);
+        // 1 % при 2,5 % у продукту: інша жирність (понад ±1 п. п.), хоч і найдешевше за кг
+        assertThat(offers).extracting(m -> m.candidate().externalId()).doesNotContain(5107L);
+        assertThat(offers).hasSize(6);
+    }
+
+    @Test
+    @DisplayName("Non-dairy keeps the old rule: x1.8 from the cheapest offer, top 5")
+    void nonDairyStillAnchoredToTheCheapestOffer() {
+        Product buckwheat = Product.builder().id(13L).name("Крупа гречана ядриця").packageSizeG(1000)
+                .priceUah(new BigDecimal("42.90")).unitWeightG(1).build();
+        List<OfferMatch> offers = matcher.matchOffers(buckwheat, List.of(
+                promo(5201L, "Крупа гречана ядриця акція", "40.00", "90.00", "1кг"),
+                promo(5202L, "Крупа гречана ядриця Х", "80.00", null, "1кг")), 5);
+        // 80 ₴/кг > 1,8 × 40 ₴/кг: відкинуто, як і раніше
+        assertThat(offers).extracting(m -> m.candidate().externalId()).containsExactly(5201L);
+        assertThat(SilpoPriceMatcher.dairySizeGroup(250)).isEqualTo(0);
+        assertThat(SilpoPriceMatcher.dairySizeGroup(500)).isEqualTo(1);
+        assertThat(SilpoPriceMatcher.dairySizeGroup(870)).isEqualTo(2);
+        assertThat(SilpoPriceMatcher.fatPercent("Молоко 2,5% пляшка")).hasValue(2.5);
     }
 }
