@@ -102,8 +102,10 @@ fun ProfileSetupScreen(
     onBack: () -> Unit,
     onUpdateDraft: ((ProfileDraft) -> ProfileDraft) -> Unit,
     onSubmitAndGenerate: () -> Unit,
-    /** Тиждень, для якого складається меню, куплено: «Скласти меню» неактивна, підказка над кнопками. */
-    generationLockedReason: String? = null
+    /** «Лише зберегти»: зберегти профіль без перегенерації меню. */
+    onSaveOnly: () -> Unit = {},
+    /** Тиждень, для якого складається меню, куплено: доступна лише «Лише зберегти». */
+    generationLocked: Boolean = false
 ) {
     var step by remember { mutableIntStateOf(1) }
     var showProductPicker by remember { mutableStateOf(false) }
@@ -209,9 +211,10 @@ fun ProfileSetupScreen(
                         .navigationBarsPadding()
                         .padding(horizontal = 20.dp, vertical = 14.dp)
                 ) {
-                if (generationLockedReason != null) {
+                val busy = uiState.isGeneratingPlan || uiState.isSavingProfile
+                if (step == 2 && generationLocked) {
                     Text(
-                        text = generationLockedReason,
+                        text = "Меню цього тижня не зміниться",
                         style = MaterialTheme.typography.bodySmall,
                         color = DietColors.TextSecondary,
                         textAlign = TextAlign.Center,
@@ -235,16 +238,41 @@ fun ProfileSetupScreen(
                         OutlinedDietButton(
                             text = "Назад",
                             modifier = Modifier.weight(0.38f),
-                            enabled = !uiState.isGeneratingPlan,
+                            enabled = !busy,
                             onClick = { step = 1 }
                         )
-                        PrimaryGreenButton(
-                            text = if (uiState.isGeneratingPlan) "Оптимізація..." else "Скласти меню",
-                            enabled = isBudgetValid && !allProductsExcluded && !uiState.isGeneratingPlan &&
-                                generationLockedReason == null,
-                            loading = uiState.isGeneratingPlan,
-                            modifier = Modifier.weight(0.62f),
-                            onClick = onSubmitAndGenerate
+                        if (generationLocked) {
+                            // Тиждень куплено: перескласти меню не можна, профіль зберегти можна
+                            PrimaryGreenButton(
+                                text = "Лише зберегти",
+                                enabled = isBudgetValid && !allProductsExcluded && !busy,
+                                loading = uiState.isSavingProfile,
+                                modifier = Modifier.weight(0.62f),
+                                onClick = onSaveOnly
+                            )
+                        } else {
+                            PrimaryGreenButton(
+                                text = if (uiState.isGeneratingPlan) "Оптимізація..." else "Скласти меню",
+                                enabled = isBudgetValid && !allProductsExcluded && !busy,
+                                loading = uiState.isGeneratingPlan,
+                                modifier = Modifier.weight(0.62f),
+                                onClick = onSubmitAndGenerate
+                            )
+                        }
+                    }
+                }
+                if (step == 2 && !generationLocked) {
+                    TextButton(
+                        onClick = onSaveOnly,
+                        enabled = isBudgetValid && !allProductsExcluded && !busy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp)
+                    ) {
+                        Text(
+                            text = if (uiState.isSavingProfile) "Зберігаємо..." else "Лише зберегти",
+                            color = DietColors.PrimaryGreen,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }

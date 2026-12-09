@@ -274,7 +274,19 @@ fun AppNavHost(viewModel: DietViewModel) {
                     showBackButton = canPop,
                     onBack = { navController.popBackStack() },
                     onUpdateDraft = viewModel::updateProfileDraft,
-                    generationLockedReason = viewModel.generationLockedReason(),
+                    generationLocked = viewModel.generationLockedReason() != null,
+                    onSaveOnly = {
+                        viewModel.saveProfileOnly {
+                            if (canPop) {
+                                navController.popBackStack()
+                            } else {
+                                navController.navigate(Routes.MENU) {
+                                    popUpTo(navController.graph.id) { inclusive = true }
+                                    launchSingleTop = true
+                                }
+                            }
+                        }
+                    },
                     onSubmitAndGenerate = {
                         viewModel.saveProfileAndGeneratePlan { status ->
                             val target = if (status == PlanStatus.FEASIBLE) Routes.MENU else Routes.SUMMARY

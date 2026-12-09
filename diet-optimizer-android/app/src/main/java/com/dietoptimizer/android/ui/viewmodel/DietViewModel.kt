@@ -103,6 +103,8 @@ data class DietUiState(
     val isLoadingData: Boolean = false,
     val isSwitchingPlan: Boolean = false,
     val isGeneratingPlan: Boolean = false,
+    /** «Лише зберегти» в редакторі профілю: збереження без перегенерації меню. */
+    val isSavingProfile: Boolean = false,
     val isRefreshingPrices: Boolean = false,
     val isSwapping: Boolean = false,
     val isPreviewLoading: Boolean = false,
@@ -590,24 +592,58 @@ class DietViewModel(
         _uiState.update { it.copy(profileDraft = transform(it.profileDraft)) }
     }
 
+    /** Перевірка чернетки профілю перед збереженням; null, якщо все гаразд. */
+    private fun draftError(draft: ProfileDraft): String? {
+        if (draft.minProtein > draft.maxProtein || draft.minFat > draft.maxFat || draft.minCarbs > draft.maxCarbs) {
+            return "Мінімальне значення макронутрієнта не може перевищувати максимальне"
+        }
+        if (draft.allowedPrepTypes.isEmpty()) return "Оберіть хоча б один тип приготування"
+        if (draft.maxWeeklyBudgetUah !in 100..50_000) return "Тижневий бюджет має бути від 100 до 50 000 ₴"
+        val products = _uiState.value.products
+        if (products.isNotEmpty() && products.all { draft.excludedProductIds.contains(it.id) }) {
+            return "Не можна виключити всі продукти: залиште хоча б частину для формування раціону"
+        }
+        return null
+    }
+
+    /** «Лише зберегти»: зберігає профіль, меню тижня не перескладається. */
+    fun saveProfileOnly(onSaved: () -> Unit) {
+        val state = _uiState.value
+        if (state.isSavingProfile || state.isGeneratingPlan) return
+        val draft = state.profileDraft
+        draftError(draft)?.let { msg ->
+            _uiState.update { it.copy(errorMessage = msg) }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingProfile = true, errorMessage = null) }
+            repository.updateProfile(draft.toRequest())
+                .onSuccess { saved ->
+                    if (!_uiState.value.isLoggedIn) return@onSuccess
+                    profileRevision++
+                    _uiState.update {
+                        it.copy(
+                            isSavingProfile = false,
+                            profile = saved,
+                            profileDraft = ProfileDraft.fromResponse(saved),
+                            infoMessage = "Параметри збережено"
+                        )
+                    }
+                    onSaved()
+                }
+                .onFailure { err ->
+                    handleAuthenticatedFailure(err) { msg ->
+                        _uiState.update { it.copy(isSavingProfile = false, errorMessage = msg) }
+                    }
+                }
+        }
+    }
+
     fun saveProfileAndGeneratePlan(onResult: (PlanStatus) -> Unit) {
         viewModelScope.launch {
             val draft = _uiState.value.profileDraft
-            if (draft.minProtein > draft.maxProtein || draft.minFat > draft.maxFat || draft.minCarbs > draft.maxCarbs) {
-                _uiState.update { it.copy(errorMessage = "Мінімальне значення макронутрієнта не може перевищувати максимальне") }
-                return@launch
-            }
-            if (draft.allowedPrepTypes.isEmpty()) {
-                _uiState.update { it.copy(errorMessage = "Оберіть хоча б один тип приготування") }
-                return@launch
-            }
-            if (draft.maxWeeklyBudgetUah !in 100..50_000) {
-                _uiState.update { it.copy(errorMessage = "Тижневий бюджет має бути від 100 до 50 000 ₴") }
-                return@launch
-            }
-            val products = _uiState.value.products
-            if (products.isNotEmpty() && products.all { draft.excludedProductIds.contains(it.id) }) {
-                _uiState.update { it.copy(errorMessage = "Не можна виключити всі продукти: залиште хоча б частину для формування раціону") }
+            draftError(draft)?.let { msg ->
+                _uiState.update { it.copy(errorMessage = msg) }
                 return@launch
             }
 
