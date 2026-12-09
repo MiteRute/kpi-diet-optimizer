@@ -441,7 +441,7 @@ private fun WarningItemCard(
  * до мінімуму × 1,15 (вгору до 100 ₴) і скласти меню знову.
  */
 @Composable
-private fun BudgetTooSmallActions(
+internal fun BudgetTooSmallActions(
     report: InfeasibilityReportDto,
     isGenerating: Boolean,
     onAcceptCheapest: () -> Unit,
@@ -451,8 +451,9 @@ private fun BudgetTooSmallActions(
     val over = (cheapest - (report.userMaxBudgetUah ?: cheapest)).coerceAtLeast(0.0)
     Column(modifier = Modifier.fillMaxWidth()) {
         if (report.cheapestPlanId != null) {
-            PrimaryGreenButton(
-                text = "Взяти найдешевший тиждень (${formatInt(cheapest.roundToInt())} ₴)",
+            TwoLineDietButton(
+                title = "Взяти найдешевший тиждень",
+                subtitle = "${formatInt(cheapest.roundToInt())} ₴",
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !isGenerating,
                 onClick = onAcceptCheapest
@@ -468,12 +469,12 @@ private fun BudgetTooSmallActions(
             Spacer(Modifier.height(12.dp))
         }
         report.suggestedBudgetUah?.let { budget ->
-            OutlinedDietButton(
-                text = "Збільшити бюджет до ${formatInt(budget.roundToInt())} ₴ і скласти",
+            TwoLineDietButton(
+                title = "Збільшити бюджет до ${formatInt(budget.roundToInt())} ₴",
+                subtitle = "і скласти меню",
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !isGenerating,
-                borderColor = DietColors.PrimaryGreen,
-                textColor = DietColors.PrimaryGreen,
+                outlined = true,
                 onClick = onRaiseBudget
             )
         }

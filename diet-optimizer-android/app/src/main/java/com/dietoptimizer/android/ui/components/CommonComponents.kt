@@ -257,6 +257,74 @@ fun PrimaryGreenButton(
     }
 }
 
+/**
+ * Кнопка з двома рядками: [title] і під ним [subtitle] (сума, наслідок). Висота за вмістом (від 52 dp), текст
+ * переноситься, а не обрізається: на 360 dp і при великому шрифті нічого не ховається за «…».
+ */
+@Composable
+fun TwoLineDietButton(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    outlined: Boolean = false
+) {
+    val content: @Composable RowScope.() -> Unit = {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = title,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp,
+                lineHeight = 19.sp,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = subtitle,
+                fontWeight = FontWeight.Medium,
+                fontSize = 13.sp,
+                lineHeight = 17.sp,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+    val sized = modifier.heightIn(min = 52.dp)
+    val padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+    if (outlined) {
+        OutlinedButton(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = sized,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, if (enabled) DietColors.PrimaryGreen else DietColors.CardBorder),
+            contentPadding = padding,
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = DietColors.CardSurface,
+                contentColor = DietColors.PrimaryGreen,
+                disabledContainerColor = DietColors.CardSurface,
+                disabledContentColor = DietColors.TextSecondary.copy(alpha = 0.6f)
+            ),
+            content = content
+        )
+    } else {
+        Button(
+            onClick = onClick,
+            enabled = enabled,
+            modifier = sized,
+            shape = RoundedCornerShape(14.dp),
+            contentPadding = padding,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = DietColors.PrimaryGreen,
+                contentColor = Color.White,
+                disabledContainerColor = DietColors.PrimaryGreen.copy(alpha = 0.45f),
+                disabledContentColor = Color.White
+            ),
+            elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
+            content = content
+        )
+    }
+}
+
 @Composable
 fun OutlinedDietButton(
     text: String,
