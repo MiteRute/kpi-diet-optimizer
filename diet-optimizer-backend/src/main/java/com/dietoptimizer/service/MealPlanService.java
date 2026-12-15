@@ -1293,9 +1293,10 @@ public class MealPlanService {
         Selection selection = OfferSelector.selectCheapest(deficit, offersFor(offerCatalog, prod),
                 effectiveShelfLife(prod), prod.getDisplayUnit() != null ? prod.getDisplayUnit() : "г");
         int leftover = selection.purchasedG() + pantryUsed - totalNeeded;
-        boolean stale = selection.picks().isEmpty()
-                ? priceProvider.isPriceStale(prod)
-                : selection.picks().stream().anyMatch(pick -> pick.offer().isPriceStale());
+        // Нічого купувати (усе із запасів): ціна не важлива, тож і не «неактуальна»
+        boolean stale = selection.packages() > 0 && (selection.picks().isEmpty()
+                ? isCatalogPriceStale(prod)
+                : selection.picks().stream().anyMatch(pick -> pick.offer().isPriceStale()));
         return new CalculatedCartLine(prod, selection.packages(), totalNeeded, pantryUsed, Math.max(0, leftover),
                 selection.costUah(), stale, selection.purchasedG(), selection.picks());
     }
@@ -1362,7 +1363,7 @@ public class MealPlanService {
                             p.getFatPer100g(),
                             p.getCarbsPer100g(),
                             fiberPer100g,
-                            priceProvider.isPriceStale(p),
+                            isCatalogPriceStale(p),
                             shelfLife == ShelfLifeCategory.SHORT,
                             shelfLife,
                             p.getDisplayUnit() != null ? p.getDisplayUnit() : "г",
@@ -1501,7 +1502,17 @@ public class MealPlanService {
         }
         // Резервна пропозиція каталогу для продукту без пропозицій магазину
         return List.of(new OfferData(null, p.getId(), p.getName(), p.getPackageSizeG(), p.getPriceUah(), null,
-                p.isWeighted(), priceProvider.isPriceStale(p), true));
+                p.isWeighted(), isCatalogPriceStale(p), true));
+    }
+
+    /**
+     * Чи неактуальна резервна ціна каталогу. Коли ціни беруться з Сільпо, резерв означає, що товару в магазині
+     * не знайдено: «Оновити ціни» цю ціну не змінить, тож рядок позначено «Орієнтовна ціна (каталог)», а не
+     * «Ціна неактуальна» (і він не потрапляє в банер «не оновлювалися понад 7 днів»). Без Сільпо каталог:
+     * єдине джерело цін, і його давність має значення.
+     */
+    private boolean isCatalogPriceStale(Product p) {
+        return !offerSyncService.isEnabled() && priceProvider.isPriceStale(p);
     }
 
     /** Збережені упаковки рядка кошика; для старих планів без знімків: упаковки каталогу. */

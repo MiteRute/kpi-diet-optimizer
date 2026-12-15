@@ -550,4 +550,31 @@ class SilpoPriceMatcherTest {
         assertThat(SilpoPriceMatcher.dairySizeGroup(870)).isEqualTo(2);
         assertThat(SilpoPriceMatcher.fatPercent("Молоко 2,5% пляшка")).hasValue(2.5);
     }
+
+    @Test
+    @DisplayName("Fresh tomatoes and cucumbers: queries «Томат» / «Огірок» find the fresh weighted items, not pickles")
+    void freshTomatoAndCucumberQueries() {
+        // Відповіді Сільпо (Одеса, 2026-12-15) на запити «Томат» і «Огірок», скорочено
+        Product tomatoes = Product.builder()
+                .id(22L).name("Помідори свіжі").silpoSearchQuery("Томат").packageSizeG(50)
+                .priceUah(new BigDecimal("8.46")).unitWeightG(1).isWeighted(true).build();
+        assertThat(matcher.matchOffers(tomatoes, List.of(
+                item(67736L, "Томат сливка", "199", true, "100г"),
+                item(32589L, "Томат", "154", true, "100г"),
+                item(890253L, "Томати Хуторок мариновані", "159", false, "680г"),
+                item(980513L, "Томати Le Squisivoglie в'ялені зі спеціями", "134", false, "140г")
+        ), 5)).extracting(o -> o.candidate().externalId()).first().isEqualTo(32589L);
+
+        Product cucumbers = Product.builder()
+                .id(23L).name("Огірки свіжі").silpoSearchQuery("Огірок").packageSizeG(50)
+                .priceUah(new BigDecimal("8.20")).unitWeightG(1).isWeighted(true).build();
+        List<OfferMatch> cucumberOffers = matcher.matchOffers(cucumbers, List.of(
+                item(32547L, "Огірок", "164", true, "100г"),
+                item(417122L, "Огірок український", "199", true, "100г"),
+                item(412303L, "Огірок солоний", "281.36", true, "100г"),
+                item(302975L, "Огірки «Премія»® мариновані пастеризовані", "134", false, "680г")
+        ), 5);
+        assertThat(cucumberOffers).extracting(o -> o.candidate().externalId()).first().isEqualTo(32547L);
+        assertThat(cucumberOffers).extracting(o -> o.candidate().externalId()).doesNotContain(412303L, 302975L);
+    }
 }

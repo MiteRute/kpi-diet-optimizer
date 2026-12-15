@@ -1145,6 +1145,46 @@ class MealPlanServiceTest {
     }
 
     @Test
+    @DisplayName("Silpo on, product not found in the store: an old catalog price is an estimate, not «stale», after refresh")
+    void catalogFallbackIsNotStaleWhenSilpoIsOn() {
+        MealPlan plan = oatsPlan();
+        when(mealPlanRepository.findByIdAndUserId(20L, 1L)).thenReturn(Optional.of(plan));
+        when(profileRepository.findByUserId(1L)).thenReturn(Optional.of(profile));
+        when(offerSyncService.isEnabled()).thenReturn(true);
+        when(offerSyncService.syncOffers(any())).thenReturn(new OfferSyncResult(0, false, "ok"));
+        when(productOfferRepository.findByProductIdInAndIsAvailableTrue(any())).thenReturn(List.of());
+        lenient().when(priceProvider.isPriceStale(any())).thenReturn(true);
+
+        RefreshPricesResponse r = mealPlanService.refreshCartPrices(1L, 20L);
+
+        assertThat(r.shoppingCart()).singleElement().satisfies(line -> {
+            assertThat(line.isPriceStale()).isFalse();
+            assertThat(line.offers()).singleElement().satisfies(o -> {
+                assertThat(o.isCatalogFallback()).isTrue();
+                assertThat(o.isPriceStale()).isFalse();
+            });
+        });
+        assertThat(plan.getWarningsJson()).doesNotContain("STALE_PRICE");
+    }
+
+    @Test
+    @DisplayName("Silpo off: the catalog is the only price source, so an old catalog price stays «stale»")
+    void catalogFallbackIsStaleWhenSilpoIsOff() {
+        MealPlan plan = oatsPlan();
+        when(mealPlanRepository.findByIdAndUserId(20L, 1L)).thenReturn(Optional.of(plan));
+        when(profileRepository.findByUserId(1L)).thenReturn(Optional.of(profile));
+        when(offerSyncService.isEnabled()).thenReturn(false);
+        when(offerSyncService.syncOffers(any())).thenReturn(new OfferSyncResult(0, true, "off"));
+        when(productOfferRepository.findByProductIdInAndIsAvailableTrue(any())).thenReturn(List.of());
+        when(priceProvider.isPriceStale(any())).thenReturn(true);
+
+        RefreshPricesResponse r = mealPlanService.refreshCartPrices(1L, 20L);
+
+        assertThat(r.shoppingCart()).singleElement().satisfies(line -> assertThat(line.isPriceStale()).isTrue());
+        assertThat(plan.getWarningsJson()).contains("STALE_PRICE");
+    }
+
+    @Test
     @DisplayName("Refresh: prices above budget -> no silent re-plan, a proposal with numbers is returned")
     void refreshOverBudgetProposesReplan() {
         MealPlan plan = oatsPlan();

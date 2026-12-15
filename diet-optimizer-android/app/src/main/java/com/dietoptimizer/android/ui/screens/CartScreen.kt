@@ -126,7 +126,8 @@ fun CartScreen(
     }
 
     val cartItems = plan.shoppingCart
-    val staleCount = cartItems.count { it.isPriceStale }
+    // Лише те, що треба купити: позиція повністю із запасів на ціну не впливає
+    val staleCount = cartItems.count { it.isPriceStale && it.packagesToBuy > 0 }
     val budgetLimit = plan.budgetLimitUah ?: profile?.maxWeeklyBudgetUah ?: uiState.profileDraft.maxWeeklyBudgetUah.toDouble()
     val lastRefresh = uiState.lastRefreshPricesResponse?.takeIf { it.planId == plan.id }
     val refreshWarning = lastRefresh?.warning
@@ -626,15 +627,12 @@ internal fun CartTotalsTiles(positions: Int, packages: Int, spoilGrams: Int, spo
             fitLabelToOneLine = true,
             modifier = Modifier.weight(1f).fillMaxHeight().testTag("cartTile1")
         )
-        // Жовта плитка: швидкопсувні залишки, які можуть зіпсуватися до наступного тижня
+        // Швидкопсувні залишки, які можуть зіпсуватися до наступного тижня; кольори як у сусідніх плиток
         DarkHeroStatTile(
             label = "Може зіпсуватися",
             value = "$spoilGrams\u00A0г",
             secondaryValue = "${formatInt(spoilUah)}\u00A0₴",
             fitLabelToOneLine = true,
-            backgroundColor = DietColors.WarningBg,
-            labelColor = DietColors.WarningText,
-            valueColor = DietColors.WarningText,
             modifier = Modifier.weight(1.3f).fillMaxHeight().testTag("cartTile2")
         )
     }
